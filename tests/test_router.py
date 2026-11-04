@@ -1,0 +1,163 @@
+import json
+
+import httpx
+import pytest
+from pydantic import BaseModel
+
+from agentos.router import (
+    AgentOSError, ContextOverflow, ModelNotInstalled, OllamaUnavailable, StructuredOutputError,
+)
+from tests.conftest import make_router
+
+
+def ok_reply(content="привет", **extra):
+    data = {
+        "message": {"role": "assistant", "content": content},
+        "done_reason": "stop",
+        "prompt_eval_count": 20,
+        "eval_count": 10,
+        "eval_duration": 2_000_000_000,
+        "prompt_eval_duration": 1_000_000_000,
+        "load_duration": 3_000_000_000,
+        "total_duration": 6_000_000_000,
+    }
+    data.update(extra)
+    return httpx.Response(200, json=data)
+
+
+def test_chat_sends_role_settings(cfg):
+    seen = {}
+
+    def handler(req):
+        seen.update(json.loads(req.content))
+        return ok_reply()
+
+    r = make_router(cfg, handler)
+    res = r.chat("heavy", [{"role": "user", "content": "hi"}])
+    assert seen["model"] == "m-heavy"
+    assert seen["options"]["num_ctx"] == 1000
+    assert seen["think"] is True              # из роли
+    assert seen["stream"] is False
+    assert res.content == "привет"
+    assert res.tokens_per_s == pytest.approx(5.0)
+    assert res.load_s == pytest.approx(3.0)
+
+
+def test_think_override_and_omitted(cfg):
+    bodies = []
+
+    def handler(req):
+        bodies.append(json.loads(req.content))
+        return ok_reply()
+
+    r = make_router(cfg, handler)
+    r.chat("fast", [{"role": "user", "content": "x"}])
+    r.chat("heavy", [{"role": "user", "content": "x"}], think=False)
+    assert "think" not in bodies[0]           # у роли fast think не задан
+    assert bodies[1]["think"] is False        # явный аргумент важнее роли
+
+
+def test_unknown_role(cfg):
+    r = make_router(cfg, lambda req: ok_reply())
+    with pytest.raises(AgentOSError, match="Неизвестная роль"):
+        r.chat("nope", [])
+
+
+class Answer(BaseModel):
+    verdict: str
+    score: int
+
+
+def test_structured_ok_and_schema_sent(cfg):
+    seen = {}
+
+    def handler(req):
+        seen.update(json.loads(req.content))
+        return ok_reply('{"verdict": "ok", "score": 5}')
+
+    res = make_router(cfg, handler).chat("fast", [{"role": "user", "content": "q"}], schema=Answer)
+    assert res.parsed == Answer(verdict="ok", score=5)
+    assert seen["format"]["properties"]["score"]["type"] == "integer"
+
+
+def test_structured_retries_then_succeeds(cfg):
+    calls = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        calls.append(body)
+        return ok_reply("не json" if len(calls) == 1 else '{"verdict": "ok", "score": 1}')
+
+    res = make_router(cfg, handler).chat("fast", [{"role": "user", "content": "q"}], schema=Answer)
+    assert res.parsed.score == 1
+    assert len(calls) == 2
+    # вторая попытка содержит неудачный ответ и просьбу исправить
+    assert calls[1]["messages"][-2]["content"] == "не json"
+    assert "схеме" in calls[1]["messages"][-1]["content"]
+
+
+def test_structured_gives_up(cfg):
+    r = make_router(cfg, lambda req: ok_reply("мусор"))
+    with pytest.raises(StructuredOutputError):
+        r.chat("fast", [{"role": "user", "content": "q"}], schema=Answer, max_retries=1)
+
+
+def test_prompt_too_big_is_rejected_before_sending(cfg):
+    sent = []
+
+    def handler(req):
+        sent.append(1)
+        return ok_reply()
+
+    r = make_router(cfg, handler)
+    with pytest.raises(ContextOverflow):
+        r.chat("fast", [{"role": "user", "content": "я" * 5000}])   # ≈1667 ток > окна 1000
+    assert sent == []
+
+
+def test_server_side_truncation_detected(cfg):
+    r = make_router(cfg, lambda req: ok_reply(prompt_eval_count=1000))
+    with pytest.raises(ContextOverflow, match="обрезан"):
+        r.chat("fast", [{"role": "user", "content": "привет"}])
+
+
+def test_generation_cut_by_window(cfg):
+    r = make_router(cfg, lambda req: ok_reply(done_reason="length"))
+    with pytest.raises(ContextOverflow, match="неполный"):
+        r.chat("fast", [{"role": "user", "content": "привет"}])
+
+
+def test_ollama_down(cfg):
+    def handler(req):
+        raise httpx.ConnectError("refused")
+
+    with pytest.raises(OllamaUnavailable, match="mirrored"):
+        make_router(cfg, handler).ping()
+
+
+def test_model_missing(cfg):
+    r = make_router(cfg, lambda req: httpx.Response(404, json={"error": "model not found"}))
+    with pytest.raises(ModelNotInstalled):
+        r.chat("fast", [{"role": "user", "content": "x"}])
+
+
+def test_server_error_message_passed_through(cfg):
+    r = make_router(cfg, lambda req: httpx.Response(500, text="llama-server reported out-of-memory"))
+    with pytest.raises(AgentOSError, match="out-of-memory"):
+        r.chat("fast", [{"role": "user", "content": "x"}])
+
+
+def test_check_roles_and_latest_tag(cfg):
+    def handler(req):
+        return httpx.Response(200, json={"models": [{"name": "m-fast"}, {"name": "m-embed:latest"}]})
+
+    rows = make_router(cfg, handler).check_roles()
+    assert rows == [("fast", "m-fast", True), ("heavy", "m-heavy", False), ("embed", "m-embed", True)]
+
+
+def test_embed(cfg):
+    def handler(req):
+        assert req.url.path == "/api/embed"
+        return httpx.Response(200, json={"embeddings": [[0.1, 0.2], [0.3, 0.4]]})
+
+    assert make_router(cfg, handler).embed(["a", "b"]) == [[0.1, 0.2], [0.3, 0.4]]

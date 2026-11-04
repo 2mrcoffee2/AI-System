@@ -1,0 +1,218 @@
+"""Роутер моделей: единая точка доступа к локальным моделям через Ollama.
+
+Агенты просят модель по РОЛИ (fast / coder / heavy / small / embed), а не по имени.
+Контекст, температура и режим размышлений берутся из config.yaml и передаются
+в КАЖДОМ запросе, поэтому поведение не зависит от глобальных настроек Ollama.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+from pydantic import BaseModel, ValidationError
+
+from .config import Config, RoleCfg
+
+
+class AgentOSError(Exception):
+    """Базовая ошибка Agent-OS."""
+
+
+class OllamaUnavailable(AgentOSError):
+    """Ollama не отвечает по адресу из config.yaml."""
+
+
+class ModelNotInstalled(AgentOSError):
+    """Модель из конфига не установлена в Ollama."""
+
+
+class ContextOverflow(AgentOSError):
+    """Запрос не помещается в контекстное окно роли. Ollama молча обрезал бы его."""
+
+
+class StructuredOutputError(AgentOSError):
+    """Модель не смогла вернуть JSON по схеме за допустимое число попыток."""
+
+
+def estimate_tokens(text: str) -> int:
+    """Грубая оценка числа токенов (кириллица и код ~3 символа на токен)."""
+    return len(text) // 3 + 1
+
+
+@dataclass
+class ChatResult:
+    role: str
+    model: str
+    content: str
+    thinking: str = ""
+    done_reason: str = ""
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_s: float = 0.0
+    load_s: float = 0.0
+    prompt_eval_s: float = 0.0
+    eval_s: float = 0.0
+    parsed: Any = None
+    raw: dict = field(default_factory=dict, repr=False)
+
+    @property
+    def tokens_per_s(self) -> float:
+        return self.completion_tokens / self.eval_s if self.eval_s > 0 else 0.0
+
+    @property
+    def prompt_tokens_per_s(self) -> float:
+        return self.prompt_tokens / self.prompt_eval_s if self.prompt_eval_s > 0 else 0.0
+
+
+def _ns(value: Any) -> float:
+    return float(value or 0) / 1e9
+
+
+class Router:
+    def __init__(self, cfg: Config, client: httpx.Client | None = None):
+        self.cfg = cfg
+        self._base = cfg.ollama.base_url.rstrip("/")
+        self._client = client or httpx.Client()
+
+    # ---------- служебное ----------
+    def role(self, name: str) -> RoleCfg:
+        try:
+            return self.cfg.roles[name]
+        except KeyError:
+            raise AgentOSError(
+                f"Неизвестная роль '{name}'. Доступны: {', '.join(self.cfg.roles)}"
+            ) from None
+
+    def _request(self, method: str, path: str, *, body: dict | None = None,
+                 timeout: float = 30) -> dict:
+        url = self._base + path
+        try:
+            r = self._client.request(method, url, json=body, timeout=timeout)
+        except httpx.ConnectError as e:
+            raise OllamaUnavailable(
+                f"Ollama не отвечает на {self._base}. Запущена ли она в Windows? "
+                f"Из WSL нужен режим networkingMode=mirrored. ({e})"
+            ) from e
+        except httpx.TimeoutException as e:
+            raise AgentOSError(f"Тайм-аут {timeout:.0f} с на {path}") from e
+        if r.status_code == 404:
+            raise ModelNotInstalled(f"Ollama ответила 404 на {path}: {r.text[:300]}")
+        if r.status_code >= 400:
+            raise AgentOSError(f"Ollama вернула {r.status_code} на {path}: {r.text[:500]}")
+        return r.json()
+
+    def ping(self) -> str:
+        return self._request("GET", "/api/version").get("version", "?")
+
+    def installed_models(self) -> set[str]:
+        data = self._request("GET", "/api/tags")
+        return {m["name"] for m in data.get("models", [])}
+
+    def running(self) -> list[dict]:
+        return self._request("GET", "/api/ps").get("models", [])
+
+    def check_roles(self) -> list[tuple[str, str, bool]]:
+        installed = self.installed_models()
+        out = []
+        for name, rc in self.cfg.roles.items():
+            m = rc.model
+            ok = m in installed or (":" not in m and f"{m}:latest" in installed)
+            out.append((name, m, ok))
+        return out
+
+    # ---------- чат ----------
+    def chat(
+        self,
+        role: str,
+        messages: list[dict],
+        *,
+        schema: type[BaseModel] | None = None,
+        think: bool | None = None,
+        num_predict: int | None = None,
+        num_ctx: int | None = None,
+        max_retries: int = 2,
+    ) -> ChatResult:
+        """Один вызов модели роли. Со `schema` вернёт результат с заполненным `.parsed`."""
+        rc = self.role(role)
+        msgs = list(messages)
+        last_error = ""
+        for _ in range(max_retries + 1):
+            res = self._chat_once(role, rc, msgs, schema, think, num_predict, num_ctx)
+            if schema is None:
+                return res
+            try:
+                res.parsed = schema.model_validate_json(res.content)
+                return res
+            except ValidationError as e:
+                last_error = str(e).splitlines()[0] if str(e) else "невалидный JSON"
+                msgs = msgs + [
+                    {"role": "assistant", "content": res.content},
+                    {"role": "user", "content": (
+                        f"Ответ не соответствует схеме JSON ({last_error}). "
+                        "Верни ТОЛЬКО корректный JSON строго по схеме, без пояснений."
+                    )},
+                ]
+        raise StructuredOutputError(
+            f"Роль '{role}' ({rc.model}) не вернула валидный JSON за {max_retries + 1} попыток: {last_error}"
+        )
+
+    def _chat_once(self, role, rc, msgs, schema, think, num_predict, num_ctx) -> ChatResult:
+        ctx = num_ctx or rc.num_ctx
+        est = sum(estimate_tokens(m.get("content", "")) for m in msgs)
+        if est > ctx * 0.95:
+            raise ContextOverflow(
+                f"Запрос ≈{est} токенов, окно роли '{role}' = {ctx}. "
+                "Сократите вход (карта репозитория, диффы) или увеличьте num_ctx в config.yaml."
+            )
+
+        options: dict[str, Any] = {"num_ctx": ctx, "temperature": rc.temperature}
+        if num_predict:
+            options["num_predict"] = num_predict
+        body: dict[str, Any] = {
+            "model": rc.model,
+            "messages": msgs,
+            "stream": False,
+            "options": options,
+            "keep_alive": self.cfg.ollama.keep_alive,
+        }
+        eff_think = think if think is not None else rc.think
+        if eff_think is not None:
+            body["think"] = eff_think
+        if schema is not None:
+            body["format"] = schema.model_json_schema()
+
+        data = self._request("POST", "/api/chat", body=body, timeout=rc.timeout_s)
+        msg = data.get("message", {})
+        res = ChatResult(
+            role=role,
+            model=rc.model,
+            content=msg.get("content", ""),
+            thinking=msg.get("thinking", "") or "",
+            done_reason=data.get("done_reason", ""),
+            prompt_tokens=int(data.get("prompt_eval_count", 0) or 0),
+            completion_tokens=int(data.get("eval_count", 0) or 0),
+            total_s=_ns(data.get("total_duration")),
+            load_s=_ns(data.get("load_duration")),
+            prompt_eval_s=_ns(data.get("prompt_eval_duration")),
+            eval_s=_ns(data.get("eval_duration")),
+            raw=data,
+        )
+        # Ollama молча обрезает вход, если он не влез в окно: ловим это явно.
+        if res.prompt_tokens >= ctx - 8:
+            raise ContextOverflow(
+                f"Вход роли '{role}' занял {res.prompt_tokens} из {ctx} токенов и мог быть обрезан."
+            )
+        if res.done_reason == "length" and schema is None and not num_predict:
+            raise ContextOverflow(
+                f"Генерация роли '{role}' упёрлась в окно {ctx} токенов: ответ неполный."
+            )
+        return res
+
+    # ---------- эмбеддинги ----------
+    def embed(self, texts: list[str], role: str = "embed") -> list[list[float]]:
+        rc = self.role(role)
+        body = {"model": rc.model, "input": texts, "keep_alive": self.cfg.ollama.keep_alive}
+        data = self._request("POST", "/api/embed", body=body, timeout=rc.timeout_s)
+        return data.get("embeddings", [])

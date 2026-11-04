@@ -1,0 +1,216 @@
+"""Командная строка: agentos ping | roles | chat | bench | cloud | tools | tool | sandbox."""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+from pathlib import Path
+
+from .cloud import CloudBlocked, ask_cloud
+from .config import load_config
+from .project import load_project
+from .router import AgentOSError, Router
+from .tools import DockerExecutor, ToolError, Workspace, build_registry
+
+BENCH_PROMPT = "Напиши на Python функцию сортировки слиянием с докстрингом и тестами pytest."
+
+
+def _gpu_split(router: Router, model: str) -> str:
+    for m in router.running():
+        if m.get("name") == model or m.get("model") == model:
+            size, vram = m.get("size", 0), m.get("size_vram", 0)
+            ctx = m.get("context_length", "?")
+            if size:
+                pct = round(100 * vram / size)
+                return f"GPU {pct}% / CPU {100 - pct}%, окно {ctx}"
+    return "нет данных (модель уже выгружена)"
+
+
+def cmd_ping(router: Router, args) -> int:
+    print(f"Ollama отвечает, версия {router.ping()} ({router.cfg.ollama.base_url})")
+    return 0
+
+
+def cmd_roles(router: Router, args) -> int:
+    rows = router.check_roles()
+    bad = 0
+    for name, model, ok in rows:
+        rc = router.cfg.roles[name]
+        mark = "ok " if ok else "НЕТ"
+        bad += 0 if ok else 1
+        print(f"[{mark}] {name:<6} {model:<24} окно {rc.num_ctx:<6} {rc.description}")
+    if bad:
+        print(f"\nНе установлено моделей: {bad}. Установите: ollama pull <имя>")
+    return 1 if bad else 0
+
+
+def cmd_chat(router: Router, args) -> int:
+    prompt = " ".join(args.prompt) if args.prompt else sys.stdin.read()
+    if not prompt.strip():
+        print("Пустой запрос.", file=sys.stderr)
+        return 2
+    messages = []
+    if args.system:
+        messages.append({"role": "system", "content": args.system})
+    messages.append({"role": "user", "content": prompt})
+    think = True if args.think else (False if args.no_think else None)
+    res = router.chat(args.role, messages, think=think, num_predict=args.num_predict)
+    if res.thinking and args.show_thinking:
+        print("--- размышления ---\n" + res.thinking + "\n--- ответ ---")
+    print(res.content)
+    print(
+        f"\n[{res.model}: вход {res.prompt_tokens} ток, выход {res.completion_tokens} ток, "
+        f"{res.tokens_per_s:.1f} ток/с, загрузка {res.load_s:.0f} с]",
+        file=sys.stderr,
+    )
+    return 0
+
+
+def cmd_bench(router: Router, args) -> int:
+    roles = args.roles or [r for r in router.cfg.roles if r != "embed"]
+    print(f"Замер: до {args.num_predict} токенов на роль. Первый запуск включает загрузку модели.\n")
+    for role in roles:
+        rc = router.role(role)
+        print(f"== {role}: {rc.model} (окно {rc.num_ctx})")
+        try:
+            if role == "embed":
+                import time
+                t = time.time()
+                vecs = router.embed(["тест эмбеддингов"], role)
+                print(f"   размерность вектора {len(vecs[0]) if vecs else 0}, {time.time() - t:.1f} с")
+                continue
+            res = router.chat(
+                role, [{"role": "user", "content": BENCH_PROMPT}], num_predict=args.num_predict
+            )
+            print(
+                f"   генерация {res.tokens_per_s:.1f} ток/с | вход {res.prompt_tokens_per_s:.1f} ток/с "
+                f"| загрузка {res.load_s:.0f} с"
+            )
+            print(f"   размещение: {_gpu_split(router, rc.model)}")
+        except AgentOSError as e:
+            print(f"   ОШИБКА: {e}")
+    return 0
+
+
+def cmd_cloud(router: Router, args) -> int:
+    cfg = router.cfg
+    project = load_project(args.project, cfg)
+
+    def confirm(text: str) -> bool:
+        print("=== В ОБЛАКО УЙДЁТ РОВНО ЭТО ===")
+        print(text)
+        print("===============================")
+        return input("Отправить? [y/N] ").strip().lower() in ("y", "yes", "д", "да")
+
+    try:
+        print(ask_cloud(cfg, project, " ".join(args.prompt), confirm=confirm))
+    except CloudBlocked as e:
+        print(f"Заблокировано: {e}", file=sys.stderr)
+        return 3
+    return 0
+
+
+def _task_dir(router: Router, args) -> Path:
+    if getattr(args, "workspace", None):
+        return Path(args.workspace)
+    return router.cfg.root / router.cfg.workspace_root / "scratch"
+
+
+def cmd_tools(router: Router, args) -> int:
+    reg, ws, _ = build_registry(router.cfg, _task_dir(router, args))
+    print(f"Рабочая папка: {ws.root}\n")
+    for name, desc, risky in reg.describe():
+        print(f"{name:<12}{'[risky]' if risky else '':<8}{desc}")
+    return 0
+
+
+def cmd_tool(router: Router, args) -> int:
+    reg, _, _ = build_registry(router.cfg, _task_dir(router, args))
+    res = reg.call(args.name, args.args)
+    print(res.output)
+    return 0 if res.ok else 1
+
+
+def cmd_sandbox(router: Router, args) -> int:
+    sb = router.cfg.sandbox
+    if args.action == "build":
+        ctx = router.cfg.root / "sandbox"
+        print(f"Сборка образа {sb.image} из {ctx} (нужен интернет, первый раз несколько минут)...")
+        return subprocess.call(["docker", "build", "-t", sb.image, str(ctx)])
+    if sb.mode != "docker":
+        print("sandbox.mode не docker: изоляции нет.", file=sys.stderr)
+        return 1
+    ws = Workspace(router.cfg.root / router.cfg.workspace_root / "_sandbox_check")
+    ex = DockerExecutor(ws, sb.image, sb.memory, sb.cpus, sb.allow_network)
+    res = ex.run("python --version && pytest --version && ruff --version && echo ГОТОВО", 120)
+    print(res.format(120))
+    if res.exit_code != 0:
+        return 1
+    net = ex.run("python -c \"import socket; socket.create_connection(('1.1.1.1', 53), 3)\"", 30)
+    if sb.allow_network:
+        print("Сеть в песочнице ВКЛЮЧЕНА (allow_network: true).")
+    elif net.exit_code != 0:
+        print("Сеть в песочнице закрыта: ок.")
+    else:
+        print("ВНИМАНИЕ: из песочницы есть выход в сеть, хотя allow_network: false!", file=sys.stderr)
+        return 1
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="agentos", description="Agent-OS")
+    p.add_argument("--config", help="путь к config.yaml")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("ping", help="проверить связь с Ollama").set_defaults(fn=cmd_ping)
+    sub.add_parser("roles", help="роли и установлены ли их модели").set_defaults(fn=cmd_roles)
+
+    c = sub.add_parser("chat", help="один запрос к роли")
+    c.add_argument("role")
+    c.add_argument("prompt", nargs="*")
+    c.add_argument("--system")
+    c.add_argument("--think", action="store_true")
+    c.add_argument("--no-think", action="store_true")
+    c.add_argument("--show-thinking", action="store_true")
+    c.add_argument("--num-predict", type=int)
+    c.set_defaults(fn=cmd_chat)
+
+    b = sub.add_parser("bench", help="скорость и размещение моделей (GPU/CPU)")
+    b.add_argument("roles", nargs="*")
+    b.add_argument("--num-predict", type=int, default=128)
+    b.set_defaults(fn=cmd_bench)
+
+    k = sub.add_parser("cloud", help="запрос в облако (только проект open, с подтверждением)")
+    k.add_argument("--project", default=".")
+    k.add_argument("prompt", nargs="+")
+    k.set_defaults(fn=cmd_cloud)
+
+    t = sub.add_parser("tools", help="список инструментов агента")
+    t.add_argument("--workspace")
+    t.set_defaults(fn=cmd_tools)
+
+    tc = sub.add_parser("tool", help="вызвать инструмент вручную (отладка)")
+    tc.add_argument("name")
+    tc.add_argument("--args", default="{}", help='аргументы JSON, например \'{"path": "a.py"}\'')
+    tc.add_argument("--workspace")
+    tc.set_defaults(fn=cmd_tool)
+
+    sbx = sub.add_parser("sandbox", help="песочница: build | check")
+    sbx.add_argument("action", choices=["build", "check"])
+    sbx.set_defaults(fn=cmd_sandbox)
+
+    args = p.parse_args(argv)
+    try:
+        router = Router(load_config(args.config))
+        return args.fn(router, args)
+    except (AgentOSError, ToolError) as e:
+        print(f"Ошибка: {e}", file=sys.stderr)
+        return 1
+    except FileNotFoundError as e:
+        print(f"Ошибка: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
