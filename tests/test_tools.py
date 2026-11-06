@@ -37,7 +37,8 @@ def test_workspace_blocks_escape(ws, tmp_path):
             ws.resolve(bad)
     (tmp_path / "secret.txt").write_text("s")
     (ws.root / "link").symlink_to(tmp_path / "secret.txt")
-    with pytest.raises(ToolError, match="за пределы"):
+    with pytest.raises(ToolError, match="Символические ссылки запрещены"):
+        # Символическая ссылка отвергается отдельно от обхода через ..
         ws.resolve("link")                       # симлинк наружу
 
 
