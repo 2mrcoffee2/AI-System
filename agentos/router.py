@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
+import re
 from typing import Any
 
 import httpx
@@ -41,6 +43,12 @@ def estimate_tokens(text: str) -> int:
     return len(text) // 3 + 1
 
 
+@dataclass(frozen=True)
+class ToolCall:
+    name: str
+    arguments: dict[str, Any]
+
+
 @dataclass
 class ChatResult:
     role: str
@@ -55,6 +63,7 @@ class ChatResult:
     prompt_eval_s: float = 0.0
     eval_s: float = 0.0
     parsed: Any = None
+    tool_calls: list[ToolCall] = field(default_factory=list)
     raw: dict = field(default_factory=dict, repr=False)
 
     @property
@@ -68,6 +77,37 @@ class ChatResult:
 
 def _ns(value: Any) -> float:
     return float(value or 0) / 1e9
+
+
+def parse_tool_calls(message: dict, tools: list[dict] | None) -> list[ToolCall]:
+    """Разобрать вызовы Ollama или текстовый резервный формат известных инструментов."""
+    known = {item.get("function", {}).get("name") for item in tools or []}
+    calls: list[ToolCall] = []
+    raw_calls = message.get("tool_calls") or []
+    if not raw_calls:
+        content = message.get("content", "") or ""
+        candidates = re.findall(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", content, re.DOTALL)
+        if not candidates:
+            candidates = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", content, re.DOTALL)
+        for candidate in candidates:
+            try:
+                raw_calls.append(json.loads(candidate))
+            except json.JSONDecodeError:
+                continue
+    for raw in raw_calls:
+        function = raw.get("function", raw) if isinstance(raw, dict) else {}
+        name = function.get("name")
+        if name not in known:
+            continue
+        arguments = function.get("arguments", {})
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except json.JSONDecodeError:
+                continue
+        if isinstance(arguments, dict):
+            calls.append(ToolCall(name, arguments))
+    return calls
 
 
 class Router:
@@ -161,7 +201,9 @@ class Router:
 
     def _chat_once(self, role, rc, msgs, schema, think, num_predict, num_ctx, tools) -> ChatResult:
         ctx = num_ctx or rc.num_ctx
-        est = sum(estimate_tokens(m.get("content", "")) for m in msgs)
+        est = sum(estimate_tokens(str(m.get("content", ""))) for m in msgs)
+        if tools:
+            est += estimate_tokens(json.dumps(tools, ensure_ascii=False))
         if est > ctx * 0.95:
             raise ContextOverflow(
                 f"Запрос ≈{est} токенов, окно роли '{role}' = {ctx}. "
@@ -200,6 +242,7 @@ class Router:
             load_s=_ns(data.get("load_duration")),
             prompt_eval_s=_ns(data.get("prompt_eval_duration")),
             eval_s=_ns(data.get("eval_duration")),
+            tool_calls=parse_tool_calls(msg, tools),
             raw=data,
         )
         # Ollama молча обрезает вход, если он не влез в окно: ловим это явно.

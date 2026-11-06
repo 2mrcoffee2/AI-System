@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 from agentos.router import (
     AgentOSError, ContextOverflow, ModelNotInstalled, OllamaUnavailable, StructuredOutputError,
+    ToolCall,
 )
 from tests.conftest import make_router
 
@@ -161,3 +162,40 @@ def test_embed(cfg):
         return httpx.Response(200, json={"embeddings": [[0.1, 0.2], [0.3, 0.4]]})
 
     assert make_router(cfg, handler).embed(["a", "b"]) == [[0.1, 0.2], [0.3, 0.4]]
+
+
+@pytest.mark.parametrize("message", [
+    {"tool_calls": [{"function": {"name": "read_file", "arguments": {"path": "a.py"}}}]},
+    {"tool_calls": [{"function": {"name": "read_file", "arguments": '{"path":"a.py"}'}}]},
+    {"content": '<tool_call>{"name":"read_file","arguments":{"path":"a.py"}}</tool_call>'},
+    {"content": '```json\n{"name":"read_file","arguments":{"path":"a.py"}}\n```'},
+])
+def test_known_tool_call_formats(cfg, message):
+    specs = [{"function": {"name": "read_file", "parameters": {"type": "object"}}}]
+
+    def handler(req):
+        assert json.loads(req.content)["tools"] == specs
+        return ok_reply(message=message)
+
+    result = make_router(cfg, handler).chat("fast", [], tools=specs)
+    assert result.tool_calls == [ToolCall("read_file", {"path": "a.py"})]
+
+
+def test_unknown_text_tool_is_ignored(cfg):
+    message = {"content": '<tool_call>{"name":"host_exec","arguments":{}}</tool_call>'}
+    specs = [{"function": {"name": "read_file"}}]
+    result = make_router(cfg, lambda req: ok_reply(message=message)).chat("fast", [], tools=specs)
+    assert result.tool_calls == []
+
+
+def test_tool_schema_counts_toward_context(cfg):
+    specs = [{"function": {"name": "read_file", "description": "x" * 4000}}]
+    sent = []
+
+    def handler(req):
+        sent.append(req)
+        return ok_reply()
+
+    with pytest.raises(ContextOverflow):
+        make_router(cfg, handler).chat("fast", [], tools=specs)
+    assert sent == []
