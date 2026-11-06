@@ -61,6 +61,7 @@ def test_finish_requires_successful_verification(tmp_path):
     with service.store.connection() as db:
         assert db.execute("SELECT status FROM tasks WHERE id=?", (task,)).fetchone()[0] == "done"
     assert attempts == ["python -m pytest -q"] * 2
+    assert (service.root / "runs" / task / "snapshots.git").is_dir()
 
 
 def test_budget_steps_status(tmp_path):

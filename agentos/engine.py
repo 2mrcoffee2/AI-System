@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from .tools.base import Tool
 from .state import Store
 from .router import ContextOverflow, estimate_tokens
-from .tools import Workspace, ToolRegistry, DockerExecutor
+from .tools import Workspace, ToolRegistry, DockerExecutor, Snapshots
 from .tools.fs import register_fs_tools
 from .tools.sandbox import register_shell_tools
 
@@ -55,6 +55,8 @@ class TaskService:
         task = self.store.create(request, criteria)
         self.store.transition(task, "running")
         ws = Workspace(self.root / "projects" / task)
+        snaps = Snapshots(ws, self.root / "runs" / task / "snapshots.git")
+        snaps.ensure_repo()
         reg = ToolRegistry()
         register_fs_tools(reg, ws)
         sb = self.router.cfg.sandbox
@@ -120,7 +122,9 @@ class TaskService:
                             self.store.transition(task, "stuck")
                             return task
                     else:
+                        snaps.snapshot(f"ход {step}")
                         continue
+                snaps.snapshot(f"ход {step}")
                 verify_cmd = "python -m pytest -q -p no:cacheprovider" if verify == "auto" else verify
                 action = self.store.begin_action(task, {"stage": "verify", "step": step, "command": verify_cmd})
                 result = executor.run(verify_cmd, min(sb.default_timeout_s, max(1, int(timeout_s - (time.monotonic()-started)))))
