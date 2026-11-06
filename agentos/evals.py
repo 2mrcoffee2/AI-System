@@ -8,6 +8,7 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import tempfile
 import time
 import uuid
 
@@ -144,3 +145,17 @@ def compare_eval_results(first: str | Path, second: str | Path) -> list[dict]:
     new = {row["id"]: row for row in json.loads(Path(second).read_text(encoding="utf-8"))["results"]}
     return [{"id": id_, "before": old[id_]["success"], "after": new[id_]["success"]}
             for id_ in sorted(old.keys() & new.keys()) if old[id_]["success"] != new[id_]["success"]]
+
+
+def validate_reference(task: EvalTask, executor_factory) -> tuple[bool, bool]:
+    """Проверить эталон и пустой старт через предоставленный исполнитель песочницы."""
+    if task.meta.expected_status == "gave_up":
+        return True, True
+    with tempfile.TemporaryDirectory(prefix="agentos-eval-") as directory:
+        root = Path(directory)
+        reference_ws = stage_eval(task, root / "reference")
+        _copy_tree(task.root / "reference", reference_ws)
+        reference_passes = verify_hidden(task, reference_ws, executor_factory(reference_ws)).exit_code == 0
+        empty_ws = stage_eval(task, root / "empty")
+        empty_fails = verify_hidden(task, empty_ws, executor_factory(empty_ws)).exit_code != 0
+        return reference_passes, empty_fails

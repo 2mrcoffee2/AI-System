@@ -1,6 +1,6 @@
 import pytest
 
-from agentos.evals import compare_eval_results, load_eval_task, save_eval_results, stage_eval, verify_hidden
+from agentos.evals import compare_eval_results, load_eval_task, save_eval_results, stage_eval, validate_reference, verify_hidden
 from agentos.tools.sandbox import ExecResult
 
 
@@ -43,3 +43,21 @@ def test_compare_finds_improvement_and_regression(tmp_path):
         {"id": "a", "before": False, "after": True},
         {"id": "b", "before": True, "after": False},
     ]
+
+
+def test_reference_validation_uses_isolated_workspaces(tmp_path):
+    task = load_eval_task(make_task(tmp_path))
+    (task.root / "reference").mkdir()
+    (task.root / "reference" / "result.py").write_text("VALUE = 1")
+    roots = []
+
+    class Executor:
+        def __init__(self, ws):
+            roots.append(ws.root)
+            self.ws = ws
+
+        def run(self, cmd, timeout_s):
+            return ExecResult(0 if (self.ws.root / "result.py").exists() else 1, "", "")
+
+    assert validate_reference(task, Executor) == (True, True)
+    assert roots[0] != roots[1]
