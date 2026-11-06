@@ -182,6 +182,31 @@ def cmd_run(router, args):
     return 0 if status == "done" else 1
 
 
+def cmd_run_report(router, args):
+    import json
+    from .engine import TaskService
+
+    events = TaskService(router).store.events(args.id, limit=1000)
+    metrics = [json.loads(event["payload"]) for event in events
+               if event["component"] == "model_metrics"]
+    if not metrics:
+        print("Метрики запуска не найдены.", file=sys.stderr)
+        return 1
+    print("Ход  Роль   Вход  Выход  Скорость  Рост входа")
+    previous = None
+    previous_out = 0
+    for step, item in enumerate(metrics):
+        incoming = item.get("prompt_tokens", 0)
+        outgoing = item.get("completion_tokens", 0)
+        seconds = item.get("eval_s", 0)
+        speed = outgoing / seconds if seconds else 0
+        growth = "да" if previous is not None and incoming > previous + previous_out else "нет"
+        print(f"{step:>3}  {item.get('role', '?'):<5}  {incoming:>5}  {outgoing:>5}  {speed:>8.1f}  {growth}")
+        previous = incoming
+        previous_out = outgoing
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="agentos", description="Agent-OS")
     p.add_argument("--config", help="путь к config.yaml")
@@ -195,6 +220,10 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--autonomy", choices=["ask-always", "ask-risky", "autonomous-in-sandbox"],
                      default="autonomous-in-sandbox")
     run.set_defaults(fn=cmd_run)
+
+    report = sub.add_parser("run-report", help="метрики токенов по ходам запуска")
+    report.add_argument("id")
+    report.set_defaults(fn=cmd_run_report)
 
     sub.add_parser("ping", help="проверить связь с Ollama").set_defaults(fn=cmd_ping)
     sub.add_parser("roles", help="роли и установлены ли их модели").set_defaults(fn=cmd_roles)
