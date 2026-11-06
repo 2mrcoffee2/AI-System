@@ -170,7 +170,7 @@ def cmd_run(router, args):
     for event in service.store.events(task):
         if event["component"] == "error":
             print(event["payload"])
-    return 0 if status == "completed" else 1
+    return 0 if status == "done" else 1
 
 
 def main(argv: list[str] | None = None) -> int:

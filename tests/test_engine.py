@@ -5,6 +5,7 @@ from agentos.config import Config
 from agentos.router import ChatResult
 from agentos.engine import TaskService
 from agentos.tools.sandbox import LocalExecutor
+from agentos.tools.sandbox import ExecResult
 
 def test_repair_loop(tmp_path):
     def calls(*items):
@@ -26,7 +27,37 @@ def test_repair_loop(tmp_path):
     service = TaskService(Fake(), tmp_path / 'data')
     task = service.run('Создай сложение', executor_factory=TestExecutor)
     with service.store.connection() as db:
-        assert db.execute('SELECT status FROM tasks WHERE id=?', (task,)).fetchone()[0] == 'completed'
+        assert db.execute('SELECT status FROM tasks WHERE id=?', (task,)).fetchone()[0] == 'done'
         results = [row[0] for row in db.execute("SELECT result FROM actions WHERE payload LIKE '%verify%'")]
     import json
     assert [json.loads(x)['exit_code'] for x in results] == [1, 0]
+
+
+def test_finish_requires_successful_verification(tmp_path):
+    finish = {"role": "assistant", "content": "", "tool_calls": [
+        {"function": {"name": "finish", "arguments": {"summary": "готово", "success": True}}}
+    ]}
+    script = iter([{"role": "assistant", "content": "план"}, finish, finish])
+
+    class Fake:
+        cfg = Config.model_validate({"roles": {"coder": {"model": "fake"}}})
+
+        def chat(self, role, messages, **kwargs):
+            msg = next(script)
+            return ChatResult(role, "fake", msg["content"], raw={"message": msg})
+
+    attempts = []
+
+    class Executor:
+        def __init__(self, ws):
+            pass
+
+        def run(self, cmd, timeout_s):
+            attempts.append(cmd)
+            return ExecResult(1 if len(attempts) == 1 else 0, "", "поправьте" if len(attempts) == 1 else "")
+
+    service = TaskService(Fake(), tmp_path / "data")
+    task = service.run("задача", verify="python -m pytest -q", executor_factory=Executor)
+    with service.store.connection() as db:
+        assert db.execute("SELECT status FROM tasks WHERE id=?", (task,)).fetchone()[0] == "done"
+    assert attempts == ["python -m pytest -q"] * 2

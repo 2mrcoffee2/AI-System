@@ -6,7 +6,7 @@ import json
 import sqlite3
 import uuid
 
-STATES = frozenset("queued running awaiting_approval pause_requested paused interrupted completed failed cancelled".split())
+STATES = frozenset("queued running awaiting_approval pause_requested paused interrupted completed failed cancelled done gave_up verify_failed stuck budget_steps budget_time context_exhausted error".split())
 
 class Store:
     def __init__(self, path):

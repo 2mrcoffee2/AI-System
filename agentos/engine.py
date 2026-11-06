@@ -6,10 +6,17 @@ import threading
 import re
 from dataclasses import asdict
 from pathlib import Path
+from pydantic import BaseModel, Field
+from .tools.base import Tool
 from .state import Store
 from .tools import Workspace, ToolRegistry, DockerExecutor
 from .tools.fs import register_fs_tools
 from .tools.sandbox import register_shell_tools
+
+
+class FinishArgs(BaseModel):
+    summary: str = Field(description="Итог выполненной задачи")
+    success: bool = Field(description="Удалось ли выполнить задачу")
 
 class TaskService:
     def __init__(self, router, data_dir=None):
@@ -17,7 +24,8 @@ class TaskService:
         self.root = Path(data_dir or os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser().resolve()
         self.store = Store(self.root / "state.sqlite")
 
-    def run(self, request, criteria="", role="coder", max_steps=24, timeout_s=1800, executor_factory=None):
+    def run(self, request, criteria="", role="coder", max_steps=24, timeout_s=1800,
+            executor_factory=None, verify="auto", max_verify_attempts=3):
         task = self.store.create(request, criteria)
         self.store.transition(task, "running")
         ws = Workspace(self.root / "projects" / task)
@@ -26,9 +34,12 @@ class TaskService:
         sb = self.router.cfg.sandbox
         executor = executor_factory(ws) if executor_factory else DockerExecutor(ws, sb.image, sb.memory, sb.cpus, False)
         register_shell_tools(reg, executor, sb.default_timeout_s, sb.max_timeout_s)
+        reg.register(Tool("finish", "Сообщить итог задачи; успех будет проверен командой.",
+                          FinishArgs, lambda a: a.summary))
         messages = [{"role": "system", "content": "Выполни программную задачу инструментами. Сначала составь краткий план и критерии, затем создай файлы и pytest-тесты. Исправляй ошибки. Когда файлы готовы, ответь без tool_calls: система самостоятельно запустит pytest. Не используй сеть."}, {"role": "user", "content": request + "\nКритерии: " + criteria}]
         started = time.monotonic()
         repeats = {}
+        verify_attempts = 0
         try:
             plan_action = self.store.begin_action(task, {"stage": "plan"})
             plan = self.router.chat(role, [{"role": "user", "content": "Составь краткий план и критерии проверки задачи: " + request + "\n" + criteria}], num_predict=512)
@@ -42,12 +53,21 @@ class TaskService:
                 msg = dict(response.raw.get("message") or {"role": "assistant", "content": response.content})
                 msg.pop("thinking", None)
                 messages.append(msg)
-                calls = msg.get("tool_calls") or []
+                calls = response.tool_calls or msg.get("tool_calls") or []
                 self.store.finish_action(action, {"message": msg})
                 if calls:
                     for call in calls:
-                        fn = call.get("function", {})
-                        name, args = fn.get("name", ""), fn.get("arguments", {})
+                        if hasattr(call, "name"):
+                            name, args = call.name, call.arguments
+                        else:
+                            fn = call.get("function", {})
+                            name, args = fn.get("name", ""), fn.get("arguments", {})
+                        if name == "finish":
+                            parsed = FinishArgs.model_validate(args)
+                            if not parsed.success:
+                                self.store.transition(task, "gave_up")
+                                return task
+                            break
                         key = json.dumps([name, args], sort_keys=True)
                         repeats[key] = repeats.get(key, 0) + 1
                         if repeats[key] > 3:
@@ -56,15 +76,24 @@ class TaskService:
                         result = reg.call(name, args)
                         self.store.finish_action(action, asdict(result))
                         messages.append({"role": "tool", "tool_name": name, "content": result.output})
-                    continue
-                action = self.store.begin_action(task, {"stage": "verify", "step": step, "command": "python -m pytest -q -p no:cacheprovider"})
-                result = executor.run("python -m pytest -q -p no:cacheprovider", min(sb.default_timeout_s, max(1, int(timeout_s - (time.monotonic()-started)))))
+                    else:
+                        continue
+                verify_cmd = "python -m pytest -q -p no:cacheprovider" if verify == "auto" else verify
+                action = self.store.begin_action(task, {"stage": "verify", "step": step, "command": verify_cmd})
+                result = executor.run(verify_cmd, min(sb.default_timeout_s, max(1, int(timeout_s - (time.monotonic()-started)))))
                 self.store.finish_action(action, asdict(result))
                 tests = list(ws.root.rglob("test_*.py")) + list(ws.root.rglob("*_test.py"))
                 passed_match = re.search(r"(\d+) passed", result.stdout + result.stderr)
                 passed = int(passed_match.group(1)) if passed_match else 0
-                if result.exit_code == 0 and not result.timed_out and tests and passed > 0:
-                    self.store.transition(task, "completed")
+                verified = result.exit_code == 0 and not result.timed_out
+                if verify == "auto":
+                    verified = verified and bool(tests) and passed > 0
+                if verified:
+                    self.store.transition(task, "done")
+                    return task
+                verify_attempts += 1
+                if verify_attempts >= max_verify_attempts:
+                    self.store.transition(task, "verify_failed")
                     return task
                 messages.append({"role": "user", "content": "Проверка НЕ пройдена. Исправь файлы: " + json.dumps(asdict(result), ensure_ascii=False)})
             raise RuntimeError("Превышен лимит шагов")
