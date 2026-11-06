@@ -10,7 +10,7 @@ from pathlib import Path
 from .cloud import CloudBlocked, ask_cloud
 from .config import load_config
 from .project import load_project
-from .router import AgentOSError, Router
+from .router import AgentOSError, Router, estimate_tokens
 from .tools import DockerExecutor, ToolError, Workspace, build_registry
 
 BENCH_PROMPT = "Напиши на Python функцию сортировки слиянием с докстрингом и тестами pytest."
@@ -80,8 +80,9 @@ def cmd_bench(router: Router, args) -> int:
                 vecs = router.embed(["тест эмбеддингов"], role)
                 print(f"   размерность вектора {len(vecs[0]) if vecs else 0}, {time.time() - t:.1f} с")
                 continue
+            prompt = BENCH_PROMPT if not args.long else BENCH_PROMPT + " " + " ".join(f"{i:05d}" for i in range(args.long // 2))
             res = router.chat(
-                role, [{"role": "user", "content": BENCH_PROMPT}], num_predict=args.num_predict
+                role, [{"role": "user", "content": prompt}], num_predict=args.num_predict, num_ctx=max(rc.num_ctx, estimate_tokens(prompt) + args.num_predict + 1024)
             )
             print(
                 f"   генерация {res.tokens_per_s:.1f} ток/с | вход {res.prompt_tokens_per_s:.1f} ток/с "
@@ -198,6 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     b = sub.add_parser("bench", help="скорость и размещение моделей (GPU/CPU)")
     b.add_argument("roles", nargs="*")
     b.add_argument("--num-predict", type=int, default=128)
+    b.add_argument("--long", type=int, choices=[4096, 8192], help="длина входа в токенах")
     b.set_defaults(fn=cmd_bench)
 
     k = sub.add_parser("cloud", help="запрос в облако (только проект open, с подтверждением)")
