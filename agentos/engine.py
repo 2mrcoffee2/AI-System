@@ -52,12 +52,12 @@ class TaskService:
 
     def run(self, request="", criteria="", role="coder", max_steps=24, timeout_s=1800,
             executor_factory=None, verify="auto", max_verify_attempts=3, resume=None,
-            autonomy="autonomous-in-sandbox", confirm=None):
+            autonomy="autonomous-in-sandbox", confirm=None, workspace=None, think=None):
         if autonomy not in {"ask-always", "ask-risky", "autonomous-in-sandbox"}:
             raise ValueError("Неизвестный уровень автономности")
         task = resume or self.store.create(request, criteria)
         self.store.transition(task, "running")
-        ws = Workspace(self.root / "projects" / task)
+        ws = Workspace(workspace or self.root / "projects" / task)
         snaps = Snapshots(ws, self.root / "runs" / task / "snapshots.git")
         snaps.ensure_repo()
         reg = ToolRegistry()
@@ -90,10 +90,12 @@ class TaskService:
                     return task
                 action = self.store.begin_action(task, {"stage": "model", "step": step, "role": role})
                 try:
-                    response = self._observed_chat(task, role, messages, tools=reg.ollama_specs(), step=step)
+                    response = self._observed_chat(task, role, messages, tools=reg.ollama_specs(),
+                                                   step=step, think=think)
                 except ContextOverflow:
                     messages[:] = compact_history(messages, int(self.router.role(role).num_ctx * 0.6))
-                    response = self._observed_chat(task, role, messages, tools=reg.ollama_specs(), step=step)
+                    response = self._observed_chat(task, role, messages, tools=reg.ollama_specs(),
+                                                   step=step, think=think)
                 msg = dict(response.raw.get("message") or {"role": "assistant", "content": response.content})
                 msg.pop("thinking", None)
                 messages.append(msg)

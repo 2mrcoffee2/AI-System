@@ -163,6 +163,10 @@ def cmd_run(router, args):
     from .engine import TaskService
     import json
 
+    if not args.prompt and not args.resume:
+        print("Укажите задачу или --resume ID.", file=sys.stderr)
+        return 2
+
     def confirm(name, arguments):
         print(f"Инструмент: {name}\nАргументы: {json.dumps(arguments, ensure_ascii=False, indent=2)}")
         return input("Разрешить действие? [y/N] ").strip().lower() in ("y", "yes", "д", "да")
@@ -170,10 +174,12 @@ def cmd_run(router, args):
     service = TaskService(router)
     service.store.recover()
     task = service.run(args.prompt or "", role=args.role, resume=args.resume,
-                       verify=args.verify or "auto", autonomy=args.autonomy, confirm=confirm)
+                       verify=args.verify or "auto", autonomy=args.autonomy, confirm=confirm,
+                       workspace=args.workspace, think=args.think)
     with service.store.connection() as db:
         status = db.execute("SELECT status FROM tasks WHERE id=?", (task,)).fetchone()[0]
-    print(f"Задача {task}: {status}\nФайлы: {service.root / 'projects' / task}")
+    result_path = Path(args.workspace) if args.workspace else service.root / "projects" / task
+    print(f"Задача {task}: {status}\nФайлы: {result_path}")
     if status in {"budget_steps", "budget_time", "error", "context_exhausted"}:
         print(f"Продолжить: agentos run --resume {task}")
     for event in service.store.events(task):
@@ -217,6 +223,10 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--role", default="coder")
     run.add_argument("--resume", metavar="ID")
     run.add_argument("--verify", metavar="COMMAND")
+    run.add_argument("--workspace")
+    thinking = run.add_mutually_exclusive_group()
+    thinking.add_argument("--think", dest="think", action="store_const", const=True, default=None)
+    thinking.add_argument("--no-think", dest="think", action="store_const", const=False)
     run.add_argument("--autonomy", choices=["ask-always", "ask-risky", "autonomous-in-sandbox"],
                      default="autonomous-in-sandbox")
     run.set_defaults(fn=cmd_run)
