@@ -57,7 +57,7 @@ class Snapshots:
     def snapshot(self, label: str) -> str | None:
         """Коммит всех допустимых изменений; чужой .git не читается."""
         self.ensure_repo()
-        self._git("add", "-A", "--", ".", ":(exclude).git", ":(exclude).git/**")
+        self._git("add", "-A", "--", ".", ":(exclude).git", ":(exclude).git/**", ":(exclude,glob)**/.env*")
         if not self._git("status", "--porcelain", "--untracked-files=no").strip():
             return None
         self._git("commit", "-q", "-m", label)
@@ -74,7 +74,7 @@ class Snapshots:
     def diff_since(self, ref: str = "HEAD") -> str:
         self._check_ref(ref)
         self.ensure_repo()
-        self._git("add", "-A", "--", ".", ":(exclude).git", ":(exclude).git/**")
+        self._git("add", "-A", "--", ".", ":(exclude).git", ":(exclude).git/**", ":(exclude,glob)**/.env*")
         return self._git("diff", "--cached", "--no-color", ref).strip()
 
     def rollback(self, ref: str) -> None:
@@ -82,7 +82,7 @@ class Snapshots:
         self._check_ref(ref)
         self.ensure_repo()
         self._git("reset", "-q", "--hard", ref)
-        self._git("clean", "-fdq", "-e", ".git")
+        self._git("clean", "-fdq", "-e", ".git", "-e", ".env", "-e", ".env.*", "-e", "**/.env*")
 
     @staticmethod
     def _check_ref(ref: str) -> None:
