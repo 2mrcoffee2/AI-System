@@ -215,7 +215,7 @@ def cmd_run_report(router, args):
 
 def cmd_eval(router, args):
     from datetime import datetime
-    from .evals import compare_eval_results, load_eval_task, run_eval_task, save_eval_results
+    from .evals import compare_eval_results, load_eval_task, run_eval_task, save_eval_results, validate_reference
 
     if args.eval_action == "compare":
         for row in compare_eval_results(args.first, args.second):
@@ -226,6 +226,18 @@ def cmd_eval(router, args):
     tasks = [load_eval_task(path) for path in sorted(root.iterdir()) if path.is_dir()]
     if args.tasks:
         tasks = [task for task in tasks if task.id in args.tasks or set(args.tasks) & set(task.meta.tags)]
+    if args.eval_action == "validate":
+        def executor_factory(ws):
+            sb = router.cfg.sandbox
+            return DockerExecutor(ws, sb.image, sb.memory, sb.cpus, False)
+
+        failed = 0
+        for task in tasks:
+            reference_ok, empty_fails = validate_reference(task, executor_factory)
+            print(f"{task.id}: эталон={'ok' if reference_ok else 'ошибка'}, "
+                  f"пустое решение={'отклонено' if empty_fails else 'принято ошибочно'}")
+            failed += not (reference_ok and empty_fails)
+        return 1 if failed else 0
     results = []
     for task in tasks:
         for _ in range(args.repeat):
@@ -271,6 +283,8 @@ def main(argv: list[str] | None = None) -> int:
     evcompare.add_argument("first")
     evcompare.add_argument("second")
     evcompare.set_defaults(fn=cmd_eval)
+    evvalidate = evsub.add_parser("validate")
+    evvalidate.set_defaults(fn=cmd_eval)
 
     sub.add_parser("ping", help="проверить связь с Ollama").set_defaults(fn=cmd_ping)
     sub.add_parser("roles", help="роли и установлены ли их модели").set_defaults(fn=cmd_roles)
