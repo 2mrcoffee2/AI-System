@@ -158,10 +158,29 @@ def cmd_sandbox(router: Router, args) -> int:
     return 0
 
 
+def cmd_run(router, args):
+    from .engine import TaskService
+    service = TaskService(router)
+    service.store.recover()
+    task = service.run(args.prompt, role=args.role)
+    with service.store.connection() as db:
+        status = db.execute("SELECT status FROM tasks WHERE id=?", (task,)).fetchone()[0]
+    print(f"Задача {task}: {status}\nФайлы: {service.root / 'projects' / task}")
+    for event in service.store.events(task):
+        if event["component"] == "error":
+            print(event["payload"])
+    return 0 if status == "completed" else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="agentos", description="Agent-OS")
     p.add_argument("--config", help="путь к config.yaml")
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    run = sub.add_parser("run", help="выполнить программную задачу в Docker")
+    run.add_argument("prompt")
+    run.add_argument("--role", default="coder")
+    run.set_defaults(fn=cmd_run)
 
     sub.add_parser("ping", help="проверить связь с Ollama").set_defaults(fn=cmd_ping)
     sub.add_parser("roles", help="роли и установлены ли их модели").set_defaults(fn=cmd_roles)

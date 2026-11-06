@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from .base import ToolError
 
@@ -25,6 +25,16 @@ class Workspace:
         """Путь внутри рабочей папки. Выход наружу (.., абсолютный путь, симлинк) запрещён."""
         if not rel or not rel.strip():
             raise ToolError("Путь не задан.")
+        raw = Path(rel)
+        if raw.is_absolute() or PureWindowsPath(rel).drive or ".." in raw.parts or "\\" in rel:
+            raise ToolError("Выход за пределы рабочей папки запрещён: используйте относительный путь без .. и обратных разделителей.")
+        current = self.root
+        for part in raw.parts:
+            current = current / part
+            if current.is_symlink():
+                raise ToolError("Символические ссылки запрещены: возможен выход за пределы рабочей папки.")
+        if any(part == ".git" or part == ".env" or part.startswith(".env.") for part in raw.parts):
+            raise ToolError("Это служебная область: доступ к метаданным и секретам запрещён.")
         p = (self.root / rel).resolve()  # resolve раскрывает и симлинки
         if p != self.root and self.root not in p.parents:
             raise ToolError(f"Путь '{rel}' выходит за пределы рабочей папки. Используйте путь внутри проекта.")

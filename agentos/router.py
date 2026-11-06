@@ -132,6 +132,7 @@ class Router:
         think: bool | None = None,
         num_predict: int | None = None,
         num_ctx: int | None = None,
+        tools: list[dict] | None = None,
         max_retries: int = 2,
     ) -> ChatResult:
         """Один вызов модели роли. Со `schema` вернёт результат с заполненным `.parsed`."""
@@ -139,7 +140,7 @@ class Router:
         msgs = list(messages)
         last_error = ""
         for _ in range(max_retries + 1):
-            res = self._chat_once(role, rc, msgs, schema, think, num_predict, num_ctx)
+            res = self._chat_once(role, rc, msgs, schema, think, num_predict, num_ctx, tools)
             if schema is None:
                 return res
             try:
@@ -158,7 +159,7 @@ class Router:
             f"Роль '{role}' ({rc.model}) не вернула валидный JSON за {max_retries + 1} попыток: {last_error}"
         )
 
-    def _chat_once(self, role, rc, msgs, schema, think, num_predict, num_ctx) -> ChatResult:
+    def _chat_once(self, role, rc, msgs, schema, think, num_predict, num_ctx, tools) -> ChatResult:
         ctx = num_ctx or rc.num_ctx
         est = sum(estimate_tokens(m.get("content", "")) for m in msgs)
         if est > ctx * 0.95:
@@ -177,6 +178,8 @@ class Router:
             "options": options,
             "keep_alive": self.cfg.ollama.keep_alive,
         }
+        if tools:
+            body["tools"] = tools
         eff_think = think if think is not None else rc.think
         if eff_think is not None:
             body["think"] = eff_think

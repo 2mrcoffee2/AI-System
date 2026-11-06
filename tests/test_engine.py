@@ -1,0 +1,32 @@
+import sys
+import shlex
+from types import SimpleNamespace
+from agentos.config import Config
+from agentos.router import ChatResult
+from agentos.engine import TaskService
+from agentos.tools.sandbox import LocalExecutor
+
+def test_repair_loop(tmp_path):
+    def calls(*items):
+        return {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": n, "arguments": a}} for n,a in items]}
+    script = iter([
+        {"role": "assistant", "content": "Создать и проверить"},
+        calls(("write_file", {"path": "calc.py", "content": "def add(a,b): return a-b"}), ("write_file", {"path": "test_calc.py", "content": "from calc import add\ndef test_add(): assert add(2,3)==5"})),
+        {"role": "assistant", "content": "Проверить"},
+        calls(("edit_file", {"path": "calc.py", "old": "a-b", "new": "a+b"})),
+        {"role": "assistant", "content": "Проверить снова"}])
+    class Fake:
+        cfg = Config.model_validate({"roles": {"coder": {"model": "fake"}}})
+        def chat(self, role, messages, **kwargs):
+            msg = next(script)
+            return ChatResult(role, "fake", msg['content'], raw={"message": msg})
+    class TestExecutor(LocalExecutor):
+        def run(self, cmd, timeout_s):
+            return super().run(cmd.replace("python -m", shlex.quote(sys.executable) + " -m"), timeout_s)
+    service = TaskService(Fake(), tmp_path / 'data')
+    task = service.run('Создай сложение', executor_factory=TestExecutor)
+    with service.store.connection() as db:
+        assert db.execute('SELECT status FROM tasks WHERE id=?', (task,)).fetchone()[0] == 'completed'
+        results = [row[0] for row in db.execute("SELECT result FROM actions WHERE payload LIKE '%verify%'")]
+    import json
+    assert [json.loads(x)['exit_code'] for x in results] == [1, 0]

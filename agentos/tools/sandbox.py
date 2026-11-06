@@ -55,6 +55,7 @@ class LocalExecutor(Executor):
         proc = subprocess.Popen(
             ["bash", "-c", cmd], cwd=self.ws.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, errors="replace", start_new_session=True,
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPYCACHEPREFIX": str(self.ws.root / ".agentos-pycache-disabled")},
         )
         try:
             out, err = proc.communicate(timeout=timeout_s)

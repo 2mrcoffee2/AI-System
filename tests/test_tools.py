@@ -1,3 +1,5 @@
+import sys
+import shlex
 """Тесты слоя инструментов. Не требуют ни Ollama, ни Docker."""
 
 import os
@@ -294,11 +296,11 @@ def test_stage2_end_to_end(tmp_path):
                                    "from calc import add\n\ndef test_add():\n    assert add(2, 3) == 5\n"}).ok
     first = snaps.snapshot("черновик")
 
-    run = reg.call("run_command", {"cmd": "python3 -m pytest -q -p no:cacheprovider 2>&1 | tail -15"})
+    run = reg.call("run_command", {"cmd": f"{shlex.quote(sys.executable)} -m pytest -q -p no:cacheprovider"})
     assert run.ok and "assert -1 == 5" in run.output          # модель видит провал теста
 
     assert reg.call("edit_file", {"path": "calc.py", "old": "a - b", "new": "a + b"}).ok
-    run = reg.call("run_command", {"cmd": "python3 -m pytest -q -p no:cacheprovider 2>&1 | tail -5"})
+    run = reg.call("run_command", {"cmd": f"{shlex.quote(sys.executable)} -m pytest -q -p no:cacheprovider"})
     assert "1 passed" in run.output
     assert "+    return a + b" in reg.call("git_diff", {"ref": first}).output
     assert snaps.snapshot("тест зелёный") and "тест зелёный" in reg.call("git_log", {}).output
