@@ -27,7 +27,7 @@ class Workspace:
         if not rel or not rel.strip():
             raise ToolError("Путь не задан.")
         raw = Path(rel)
-        if raw.is_absolute() or PureWindowsPath(rel).drive or ".." in raw.parts or "\" in rel:
+        if raw.is_absolute() or chr(92) in rel:
             raise ToolError("Выход за пределы рабочей папки запрещён: нужен относительный путь без .. и обратных разделителей.")
         current = self.root
         for part in raw.parts:
