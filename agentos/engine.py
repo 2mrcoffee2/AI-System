@@ -9,7 +9,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 from .tools.base import Tool
 from .state import Store
-from .router import ContextOverflow
+from .router import ContextOverflow, estimate_tokens
 from .tools import Workspace, ToolRegistry, DockerExecutor
 from .tools.fs import register_fs_tools
 from .tools.sandbox import register_shell_tools
@@ -18,6 +18,31 @@ from .tools.sandbox import register_shell_tools
 class FinishArgs(BaseModel):
     summary: str = Field(description="Итог выполненной задачи")
     success: bool = Field(description="Удалось ли выполнить задачу")
+
+
+def compact_history(messages: list[dict], token_limit: int) -> list[dict]:
+    """Скрыть старые результаты и большие аргументы, сохранив задачу и последний результат."""
+    compacted = [dict(message) for message in messages]
+    if sum(estimate_tokens(json.dumps(m, ensure_ascii=False)) for m in compacted) <= token_limit:
+        return compacted
+    tool_indexes = [i for i, message in enumerate(compacted) if message.get("role") == "tool"]
+    newest_tool = tool_indexes[-1] if tool_indexes else -1
+    for i in range(2, len(compacted)):
+        message = compacted[i]
+        if message.get("role") == "tool" and i != newest_tool:
+            message["content"] = "[старый результат инструмента скрыт]"
+        if message.get("role") == "assistant" and message.get("tool_calls"):
+            calls = json.loads(json.dumps(message["tool_calls"], ensure_ascii=False))
+            for call in calls:
+                arguments = call.get("function", {}).get("arguments")
+                if isinstance(arguments, dict):
+                    for key in ("content", "old", "new"):
+                        if key in arguments:
+                            arguments[key] = "[старый аргумент скрыт]"
+            message["tool_calls"] = calls
+        if sum(estimate_tokens(json.dumps(m, ensure_ascii=False)) for m in compacted) <= token_limit:
+            break
+    return compacted
 
 class TaskService:
     def __init__(self, router, data_dir=None):
@@ -53,7 +78,11 @@ class TaskService:
                     self.store.transition(task, "budget_time")
                     return task
                 action = self.store.begin_action(task, {"stage": "model", "step": step, "role": role})
-                response = self._observed_chat(task, role, messages, tools=reg.ollama_specs(), step=step)
+                try:
+                    response = self._observed_chat(task, role, messages, tools=reg.ollama_specs(), step=step)
+                except ContextOverflow:
+                    messages[:] = compact_history(messages, int(self.router.role(role).num_ctx * 0.6))
+                    response = self._observed_chat(task, role, messages, tools=reg.ollama_specs(), step=step)
                 msg = dict(response.raw.get("message") or {"role": "assistant", "content": response.content})
                 msg.pop("thinking", None)
                 messages.append(msg)

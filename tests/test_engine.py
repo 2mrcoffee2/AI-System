@@ -3,7 +3,7 @@ import shlex
 from types import SimpleNamespace
 from agentos.config import Config
 from agentos.router import ChatResult
-from agentos.engine import TaskService
+from agentos.engine import TaskService, compact_history
 from agentos.tools.sandbox import LocalExecutor
 from agentos.tools.sandbox import ExecResult
 
@@ -82,3 +82,18 @@ def test_budget_steps_status(tmp_path):
     task = service.run("задача", max_steps=1, max_verify_attempts=2, executor_factory=Executor)
     with service.store.connection() as db:
         assert db.execute("SELECT status FROM tasks WHERE id=?", (task,)).fetchone()[0] == "budget_steps"
+
+
+def test_compact_history_preserves_prefix_and_latest_tool():
+    messages = [
+        {"role": "system", "content": "правила"},
+        {"role": "user", "content": "задача"},
+        {"role": "assistant", "tool_calls": [{"function": {"name": "write_file", "arguments": {"content": "x" * 1000}}}]},
+        {"role": "tool", "content": "старый" * 500},
+        {"role": "tool", "content": "последний результат"},
+    ]
+    result = compact_history(messages, 100)
+    assert result[:2] == messages[:2]
+    assert result[-1] == messages[-1]
+    assert result[3]["content"] == "[старый результат инструмента скрыт]"
+    assert result[2]["tool_calls"][0]["function"]["arguments"]["content"] != "x" * 1000
