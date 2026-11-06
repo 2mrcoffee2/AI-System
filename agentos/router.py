@@ -86,9 +86,9 @@ def parse_tool_calls(message: dict, tools: list[dict] | None) -> list[ToolCall]:
     raw_calls = message.get("tool_calls") or []
     if not raw_calls:
         content = message.get("content", "") or ""
-        candidates = re.findall(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", content, re.DOTALL)
+        candidates = re.findall(r"<tool_call>\s*(.*?)\s*</tool_call>", content, re.DOTALL)
         if not candidates:
-            candidates = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", content, re.DOTALL)
+            candidates = re.findall(r"```(?:json)?\s*(.*?)\s*```", content, re.DOTALL)
         for candidate in candidates:
             try:
                 raw_calls.append(json.loads(candidate))
