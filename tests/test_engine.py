@@ -61,3 +61,24 @@ def test_finish_requires_successful_verification(tmp_path):
     with service.store.connection() as db:
         assert db.execute("SELECT status FROM tasks WHERE id=?", (task,)).fetchone()[0] == "done"
     assert attempts == ["python -m pytest -q"] * 2
+
+
+def test_budget_steps_status(tmp_path):
+    class Fake:
+        cfg = Config.model_validate({"roles": {"coder": {"model": "fake"}}})
+
+        def chat(self, role, messages, **kwargs):
+            msg = {"role": "assistant", "content": "план"}
+            return ChatResult(role, "fake", msg["content"], raw={"message": msg})
+
+    class Executor:
+        def __init__(self, ws):
+            pass
+
+        def run(self, cmd, timeout_s):
+            return ExecResult(1, "", "ошибка")
+
+    service = TaskService(Fake(), tmp_path / "data")
+    task = service.run("задача", max_steps=1, max_verify_attempts=2, executor_factory=Executor)
+    with service.store.connection() as db:
+        assert db.execute("SELECT status FROM tasks WHERE id=?", (task,)).fetchone()[0] == "budget_steps"

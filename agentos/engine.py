@@ -9,6 +9,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 from .tools.base import Tool
 from .state import Store
+from .router import ContextOverflow
 from .tools import Workspace, ToolRegistry, DockerExecutor
 from .tools.fs import register_fs_tools
 from .tools.sandbox import register_shell_tools
@@ -38,7 +39,9 @@ class TaskService:
                           FinishArgs, lambda a: a.summary))
         messages = [{"role": "system", "content": "Выполни программную задачу инструментами. Сначала составь краткий план и критерии, затем создай файлы и pytest-тесты. Исправляй ошибки. Когда файлы готовы, ответь без tool_calls: система самостоятельно запустит pytest. Не используй сеть."}, {"role": "user", "content": request + "\nКритерии: " + criteria}]
         started = time.monotonic()
-        repeats = {}
+        previous_key = None
+        repeat_count = 0
+        error_streak = 0
         verify_attempts = 0
         try:
             plan_action = self.store.begin_action(task, {"stage": "plan"})
@@ -47,7 +50,8 @@ class TaskService:
             messages.append({"role": "user", "content": "План: " + plan.content})
             for step in range(max_steps):
                 if time.monotonic() - started > timeout_s:
-                    raise RuntimeError("Превышен общий лимит времени")
+                    self.store.transition(task, "budget_time")
+                    return task
                 action = self.store.begin_action(task, {"stage": "model", "step": step, "role": role})
                 response = self._observed_chat(task, role, messages, tools=reg.ollama_specs(), step=step)
                 msg = dict(response.raw.get("message") or {"role": "assistant", "content": response.content})
@@ -69,13 +73,23 @@ class TaskService:
                                 return task
                             break
                         key = json.dumps([name, args], sort_keys=True)
-                        repeats[key] = repeats.get(key, 0) + 1
-                        if repeats[key] > 3:
-                            raise RuntimeError("Обнаружен цикл одинаковых действий")
+                        repeat_count = repeat_count + 1 if key == previous_key else 1
+                        previous_key = key
+                        if repeat_count >= 4:
+                            self.store.transition(task, "stuck")
+                            return task
+                        if repeat_count == 3:
+                            messages.append({"role": "user", "content": "Вы повторяете одинаковое действие. Смените подход."})
                         action = self.store.begin_action(task, {"stage": "tool", "step": step, "tool": name, "arguments": args})
                         result = reg.call(name, args)
+                        error_streak = error_streak + 1 if not result.ok else 0
+                        if error_streak == 3:
+                            messages.append({"role": "user", "content": "Три ошибки инструментов подряд. Смените подход."})
                         self.store.finish_action(action, asdict(result))
                         messages.append({"role": "tool", "tool_name": name, "content": result.output})
+                        if error_streak >= 5:
+                            self.store.transition(task, "stuck")
+                            return task
                     else:
                         continue
                 verify_cmd = "python -m pytest -q -p no:cacheprovider" if verify == "auto" else verify
@@ -96,11 +110,15 @@ class TaskService:
                     self.store.transition(task, "verify_failed")
                     return task
                 messages.append({"role": "user", "content": "Проверка НЕ пройдена. Исправь файлы: " + json.dumps(asdict(result), ensure_ascii=False)})
-            raise RuntimeError("Превышен лимит шагов")
+            self.store.transition(task, "budget_steps")
+            return task
+        except ContextOverflow:
+            self.store.transition(task, "context_exhausted")
+            return task
         except Exception as exc:
             with self.store.connection() as db:
                 self.store._event(db, task, "error", {"type": type(exc).__name__, "message": str(exc)})
-            self.store.transition(task, "failed")
+            self.store.transition(task, "error")
             return task
 
     def _observed_chat(self, task, role, messages, stage="model", step=None, **kwargs):
