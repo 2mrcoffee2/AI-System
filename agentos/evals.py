@@ -13,6 +13,7 @@ import uuid
 
 import yaml
 from pydantic import BaseModel, Field
+from typing import Literal
 
 from .tools import DockerExecutor, Workspace
 from .tools.sandbox import ExecResult
@@ -25,8 +26,8 @@ class EvalMeta(BaseModel):
     max_steps: int = Field(default=24, ge=1, le=200)
     timeout_s: int = Field(default=1800, ge=1)
     tags: list[str] = Field(default_factory=list)
-    difficulty: str = Field(default="medium")
-    expected_status: str = Field(default="done")
+    difficulty: Literal["easy", "medium", "hard"] = Field(default="medium")
+    expected_status: Literal["done", "gave_up"] = Field(default="done")
 
 
 @dataclass(frozen=True)
