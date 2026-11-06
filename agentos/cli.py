@@ -213,6 +213,32 @@ def cmd_run_report(router, args):
     return 0
 
 
+def cmd_eval(router, args):
+    from datetime import datetime
+    from .evals import compare_eval_results, load_eval_task, run_eval_task, save_eval_results
+
+    if args.eval_action == "compare":
+        for row in compare_eval_results(args.first, args.second):
+            direction = "улучшение" if row["after"] else "регрессия"
+            print(f"{row['id']}: {direction}")
+        return 0
+    root = router.cfg.root / "evals" / "tasks"
+    tasks = [load_eval_task(path) for path in sorted(root.iterdir()) if path.is_dir()]
+    if args.tasks:
+        tasks = [task for task in tasks if task.id in args.tasks or set(args.tasks) & set(task.meta.tags)]
+    results = []
+    for task in tasks:
+        for _ in range(args.repeat):
+            row = run_eval_task(task, router, args.role, router.cfg.root / "evals" / "runs")
+            results.append(row)
+            print(f"{row['id']:<24} {row['status']:<18} {'успех' if row['success'] else 'провал'} "
+                  f"ходы={row['steps']} токены={row['prompt_tokens'] + row['completion_tokens']} "
+                  f"время={row['elapsed_s']}с")
+    output = router.cfg.root / "evals" / "results" / f"{datetime.now():%Y%m%d-%H%M%S}-{args.role}.json"
+    print(f"Результаты: {save_eval_results(results, output)}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="agentos", description="Agent-OS")
     p.add_argument("--config", help="путь к config.yaml")
@@ -234,6 +260,18 @@ def main(argv: list[str] | None = None) -> int:
     report = sub.add_parser("run-report", help="метрики токенов по ходам запуска")
     report.add_argument("id")
     report.set_defaults(fn=cmd_run_report)
+
+    ev = sub.add_parser("eval", help="набор задач и сравнение прогонов")
+    evsub = ev.add_subparsers(dest="eval_action", required=True)
+    evrun = evsub.add_parser("run")
+    evrun.add_argument("--tasks", nargs="*")
+    evrun.add_argument("--role", default="fast")
+    evrun.add_argument("--repeat", type=int, default=1)
+    evrun.set_defaults(fn=cmd_eval)
+    evcompare = evsub.add_parser("compare")
+    evcompare.add_argument("first")
+    evcompare.add_argument("second")
+    evcompare.set_defaults(fn=cmd_eval)
 
     sub.add_parser("ping", help="проверить связь с Ollama").set_defaults(fn=cmd_ping)
     sub.add_parser("roles", help="роли и установлены ли их модели").set_defaults(fn=cmd_roles)

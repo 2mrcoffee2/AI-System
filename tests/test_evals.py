@@ -1,6 +1,6 @@
 import pytest
 
-from agentos.evals import load_eval_task, stage_eval, verify_hidden
+from agentos.evals import compare_eval_results, load_eval_task, save_eval_results, stage_eval, verify_hidden
 from agentos.tools.sandbox import ExecResult
 
 
@@ -32,3 +32,14 @@ def test_hidden_tests_are_staged_only_after_agent_finishes(tmp_path):
             return ExecResult(0, "1 passed", "")
 
     assert verify_hidden(task, ws, Executor()).exit_code == 0
+
+
+def test_compare_finds_improvement_and_regression(tmp_path):
+    first = save_eval_results([{"id": "a", "success": False}, {"id": "b", "success": True}],
+                              tmp_path / "first.json")
+    second = save_eval_results([{"id": "a", "success": True}, {"id": "b", "success": False}],
+                               tmp_path / "second.json")
+    assert compare_eval_results(first, second) == [
+        {"id": "a", "before": False, "after": True},
+        {"id": "b", "before": True, "after": False},
+    ]

@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import json
 from pathlib import Path
 import shutil
+import time
+import uuid
 
 import yaml
 from pydantic import BaseModel, Field
 
 from .tools import DockerExecutor, Workspace
 from .tools.sandbox import ExecResult
+from .engine import TaskService
 
 
 class EvalMeta(BaseModel):
@@ -76,3 +82,64 @@ def verify_hidden(task: EvalTask, ws: Workspace, executor: DockerExecutor) -> Ex
     target.mkdir(exist_ok=True)
     _copy_tree(hidden, Workspace(target))
     return executor.run(task.meta.hidden_verify, task.meta.timeout_s)
+
+
+def _file_digest(ws: Workspace) -> dict[str, str]:
+    """Состояние файлов без скрытых проверок и git-метаданных."""
+    result = {}
+    for path in ws.root.rglob("*"):
+        if not path.is_file() or path.is_symlink():
+            continue
+        rel = path.relative_to(ws.root).as_posix()
+        if rel.startswith("hidden_tests/") or ".git" in path.parts:
+            continue
+        result[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return result
+
+
+def run_eval_task(task: EvalTask, router, role: str, data_dir: str | Path) -> dict:
+    """Запустить агента, затем скрытые проверки и записать измерения."""
+    data = Path(data_dir).resolve()
+    ws = stage_eval(task, data / "workspaces" / (task.id + "-" + uuid.uuid4().hex[:8]))
+    original = _file_digest(ws)
+    service = TaskService(router, data)
+    started = time.monotonic()
+    task_id = service.run(task.prompt, role=role, max_steps=task.meta.max_steps,
+                          timeout_s=task.meta.timeout_s, verify=task.meta.verify, workspace=ws.root)
+    elapsed = time.monotonic() - started
+    with service.store.connection() as db:
+        status = db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()[0]
+    changed = _file_digest(ws) != original
+    hidden_passed = False
+    if task.meta.expected_status == "gave_up":
+        success = status == "gave_up"
+    else:
+        if status == "done" and changed:
+            sb = router.cfg.sandbox
+            executor = DockerExecutor(ws, sb.image, sb.memory, sb.cpus, False)
+            hidden_passed = verify_hidden(task, ws, executor).exit_code == 0
+        success = status == "done" and changed and hidden_passed
+    events = service.store.events(task_id, limit=1000)
+    metrics = [json.loads(event["payload"]) for event in events
+               if event["component"] == "model_metrics"]
+    return {"id": task.id, "task_id": task_id, "role": role, "success": success,
+            "status": status, "changed": changed, "hidden_passed": hidden_passed,
+            "steps": len([event for event in events if event["component"] == "checkpoint"]),
+            "prompt_tokens": sum(item.get("prompt_tokens", 0) for item in metrics),
+            "completion_tokens": sum(item.get("completion_tokens", 0) for item in metrics),
+            "elapsed_s": round(elapsed, 2)}
+
+
+def save_eval_results(results: list[dict], output: str | Path) -> Path:
+    path = Path(output)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"created": datetime.now(timezone.utc).isoformat(), "results": results}
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def compare_eval_results(first: str | Path, second: str | Path) -> list[dict]:
+    old = {row["id"]: row for row in json.loads(Path(first).read_text(encoding="utf-8"))["results"]}
+    new = {row["id"]: row for row in json.loads(Path(second).read_text(encoding="utf-8"))["results"]}
+    return [{"id": id_, "before": old[id_]["success"], "after": new[id_]["success"]}
+            for id_ in sorted(old.keys() & new.keys()) if old[id_]["success"] != new[id_]["success"]]
