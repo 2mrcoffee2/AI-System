@@ -163,10 +163,13 @@ def cmd_run(router, args):
     from .engine import TaskService
     service = TaskService(router)
     service.store.recover()
-    task = service.run(args.prompt, role=args.role)
+    task = service.run(args.prompt or "", role=args.role, resume=args.resume,
+                       verify=args.verify or "auto")
     with service.store.connection() as db:
         status = db.execute("SELECT status FROM tasks WHERE id=?", (task,)).fetchone()[0]
     print(f"Задача {task}: {status}\nФайлы: {service.root / 'projects' / task}")
+    if status in {"budget_steps", "budget_time", "error", "context_exhausted"}:
+        print(f"Продолжить: agentos run --resume {task}")
     for event in service.store.events(task):
         if event["component"] == "error":
             print(event["payload"])
@@ -179,8 +182,10 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     run = sub.add_parser("run", help="выполнить программную задачу в Docker")
-    run.add_argument("prompt")
+    run.add_argument("prompt", nargs="?")
     run.add_argument("--role", default="coder")
+    run.add_argument("--resume", metavar="ID")
+    run.add_argument("--verify", metavar="COMMAND")
     run.set_defaults(fn=cmd_run)
 
     sub.add_parser("ping", help="проверить связь с Ollama").set_defaults(fn=cmd_ping)

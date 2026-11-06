@@ -22,7 +22,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS actions(id TEXT PRIMARY KEY,
               task_id TEXT NOT NULL REFERENCES tasks(id), payload TEXT NOT NULL,
               status TEXT NOT NULL, result TEXT);
-            PRAGMA user_version=1;
+            CREATE TABLE IF NOT EXISTS checkpoints(task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+              step INTEGER NOT NULL, messages TEXT NOT NULL);
+            PRAGMA user_version=2;
             """)
 
     @contextmanager
@@ -92,3 +94,18 @@ class Store:
             return [dict(row) for row in db.execute(
                 "SELECT * FROM events WHERE task_id=? AND sequence>? ORDER BY sequence LIMIT ?",
                 (task_id, after, min(max(limit, 1), 1000)))]
+
+    def save_checkpoint(self, task_id: str, step: int, messages: list[dict]) -> None:
+        """Записать историю и событие одного хода одной транзакцией."""
+        with self.connection() as db:
+            db.execute("INSERT INTO checkpoints(task_id,step,messages) VALUES(?,?,?) "
+                       "ON CONFLICT(task_id) DO UPDATE SET step=excluded.step,messages=excluded.messages",
+                       (task_id, step, json.dumps(messages, ensure_ascii=False)))
+            self._event(db, task_id, "checkpoint", {"step": step})
+
+    def load_checkpoint(self, task_id: str) -> tuple[int, list[dict]]:
+        with self.connection() as db:
+            row = db.execute("SELECT step,messages FROM checkpoints WHERE task_id=?", (task_id,)).fetchone()
+        if row is None:
+            raise KeyError(task_id)
+        return row["step"], json.loads(row["messages"])

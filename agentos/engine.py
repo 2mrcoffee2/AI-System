@@ -50,9 +50,9 @@ class TaskService:
         self.root = Path(data_dir or os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser().resolve()
         self.store = Store(self.root / "state.sqlite")
 
-    def run(self, request, criteria="", role="coder", max_steps=24, timeout_s=1800,
-            executor_factory=None, verify="auto", max_verify_attempts=3):
-        task = self.store.create(request, criteria)
+    def run(self, request="", criteria="", role="coder", max_steps=24, timeout_s=1800,
+            executor_factory=None, verify="auto", max_verify_attempts=3, resume=None):
+        task = resume or self.store.create(request, criteria)
         self.store.transition(task, "running")
         ws = Workspace(self.root / "projects" / task)
         snaps = Snapshots(ws, self.root / "runs" / task / "snapshots.git")
@@ -64,18 +64,24 @@ class TaskService:
         register_shell_tools(reg, executor, sb.default_timeout_s, sb.max_timeout_s)
         reg.register(Tool("finish", "Сообщить итог задачи; успех будет проверен командой.",
                           FinishArgs, lambda a: a.summary))
-        messages = [{"role": "system", "content": "Выполни программную задачу инструментами. Сначала составь краткий план и критерии, затем создай файлы и pytest-тесты. Исправляй ошибки. Когда файлы готовы, ответь без tool_calls: система самостоятельно запустит pytest. Не используй сеть."}, {"role": "user", "content": request + "\nКритерии: " + criteria}]
+        if resume:
+            last_step, messages = self.store.load_checkpoint(task)
+            start_step = last_step + 1
+        else:
+            messages = [{"role": "system", "content": "Выполни программную задачу инструментами. Создай файлы и тесты, исправь ошибки, вызови finish. Не используй сеть."}, {"role": "user", "content": request + "\nКритерии: " + criteria}]
+            start_step = 0
         started = time.monotonic()
         previous_key = None
         repeat_count = 0
         error_streak = 0
         verify_attempts = 0
         try:
-            plan_action = self.store.begin_action(task, {"stage": "plan"})
-            plan = self.router.chat(role, [{"role": "user", "content": "Составь краткий план и критерии проверки задачи: " + request + "\n" + criteria}], num_predict=512)
-            self.store.finish_action(plan_action, {"plan": plan.content})
-            messages.append({"role": "user", "content": "План: " + plan.content})
-            for step in range(max_steps):
+            if not resume:
+                plan_action = self.store.begin_action(task, {"stage": "plan"})
+                plan = self.router.chat(role, [{"role": "user", "content": "Составь краткий план и критерии проверки задачи: " + request + "\n" + criteria}], num_predict=512)
+                self.store.finish_action(plan_action, {"plan": plan.content})
+                messages.append({"role": "user", "content": "План: " + plan.content})
+            for step in range(start_step, start_step + max_steps):
                 if time.monotonic() - started > timeout_s:
                     self.store.transition(task, "budget_time")
                     return task
@@ -123,6 +129,7 @@ class TaskService:
                             return task
                     else:
                         snaps.snapshot(f"ход {step}")
+                        self.store.save_checkpoint(task, step, messages)
                         continue
                 snaps.snapshot(f"ход {step}")
                 verify_cmd = "python -m pytest -q -p no:cacheprovider" if verify == "auto" else verify
@@ -143,6 +150,7 @@ class TaskService:
                     self.store.transition(task, "verify_failed")
                     return task
                 messages.append({"role": "user", "content": "Проверка НЕ пройдена. Исправь файлы: " + json.dumps(asdict(result), ensure_ascii=False)})
+                self.store.save_checkpoint(task, step, messages)
             self.store.transition(task, "budget_steps")
             return task
         except ContextOverflow:

@@ -98,3 +98,38 @@ def test_compact_history_preserves_prefix_and_latest_tool():
     assert result[-1] == messages[-1]
     assert result[3]["content"] == "[старый результат инструмента скрыт]"
     assert result[2]["tool_calls"][0]["function"]["arguments"]["content"] != "x" * 1000
+
+
+def test_resume_keeps_history_and_step_numbers(tmp_path):
+    script = iter([
+        {"role": "assistant", "content": "план"},
+        {"role": "assistant", "content": "", "tool_calls": [{"function": {
+            "name": "write_file", "arguments": {"path": "a.txt", "content": "готово"}}}]},
+        {"role": "assistant", "content": "", "tool_calls": [{"function": {
+            "name": "finish", "arguments": {"summary": "готово", "success": True}}}]},
+    ])
+    histories = []
+
+    class Fake:
+        cfg = Config.model_validate({"roles": {"coder": {"model": "fake"}}})
+
+        def chat(self, role, messages, **kwargs):
+            histories.append(list(messages))
+            msg = next(script)
+            return ChatResult(role, "fake", msg["content"], raw={"message": msg})
+
+    class Executor:
+        def __init__(self, ws):
+            pass
+
+        def run(self, cmd, timeout_s):
+            return ExecResult(0, "", "")
+
+    service = TaskService(Fake(), tmp_path / "data")
+    task = service.run("задача", max_steps=1, executor_factory=Executor)
+    resumed = service.run(resume=task, max_steps=1, verify="true", executor_factory=Executor)
+    assert resumed == task
+    assert any(m.get("tool_name") == "write_file" for m in histories[-1])
+    with service.store.connection() as db:
+        actions = [row[0] for row in db.execute("SELECT payload FROM actions WHERE task_id=?", (task,))]
+    assert any('"step": 1' in action for action in actions)
