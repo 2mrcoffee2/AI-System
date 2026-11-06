@@ -1,0 +1,54 @@
+"""Последовательное выполнение проверяемого плана с откатом шага."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+import hashlib
+import os
+from pathlib import Path
+
+from .engine import TaskService
+from .planner import Plan, PlanStep
+from .tools import Snapshots, Workspace
+
+
+def _default_run_step(router, data_dir: Path, ws: Workspace, step: PlanStep, context: str) -> str:
+    service = TaskService(router, data_dir)
+    prompt = f"Шаг: {step.title}\nФайлы: {', '.join(step.files)}\nКонтекст:\n{context}"
+    task_id = service.run(prompt, workspace=ws.root, verify=step.verify_cmd)
+    with service.store.connection() as db:
+        return db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()[0]
+
+
+def execute_plan(plan: Plan, router, workspace: str | Path, data_dir: str | Path,
+                 context: str = "", run_step: Callable[[PlanStep, Workspace, str], str] | None = None
+                 ) -> list[dict]:
+    """Выполнить готовые шаги; при ошибке вернуть рабочую папку к предыдущему снимку."""
+    ws = Workspace(workspace)
+    data = Path(data_dir).resolve()
+    digest = hashlib.sha256(os.fsencode(ws.root)).hexdigest()[:24]
+    snaps = Snapshots(ws, data / "orchestration" / (digest + ".git"))
+    snaps.ensure_repo()
+    snaps.snapshot("исходное состояние")
+    remaining = {step.id: step for step in plan.steps}
+    finished: set[str] = set()
+    results: list[dict] = []
+    while remaining:
+        ready = next(step for step in plan.steps if step.id in remaining
+                     and set(step.depends_on) <= finished)
+        before = snaps.head()
+        try:
+            status = (run_step(ready, ws, context) if run_step is not None
+                      else _default_run_step(router, data, ws, ready, context))
+        except Exception:
+            snaps.rollback(before)
+            raise
+        if status != "done":
+            snaps.rollback(before)
+            results.append({"id": ready.id, "status": status, "rolled_back": True})
+            break
+        snaps.snapshot(f"шаг {ready.id}: {ready.title}")
+        results.append({"id": ready.id, "status": "done", "rolled_back": False})
+        finished.add(ready.id)
+        del remaining[ready.id]
+    return results
