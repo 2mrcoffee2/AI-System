@@ -55,7 +55,7 @@ class LocalExecutor(Executor):
         proc = subprocess.Popen(
             ["bash", "-c", cmd], cwd=self.ws.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, errors="replace", start_new_session=True,
-            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPYCACHEPREFIX": str(self.ws.root / ".agentos-pycache-disabled")},
+            env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
         )
         try:
             out, err = proc.communicate(timeout=timeout_s)
@@ -76,6 +76,8 @@ class DockerExecutor(Executor):
             "docker", "run", "--rm", "--name", name,
             "--memory", self.memory, "--cpus", str(self.cpus), "--pids-limit", "256",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=512m", "--ulimit", "nofile=1024",
+            "-e", "PYTHONDONTWRITEBYTECODE=1",
             "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp",
             "-v", f"{self.ws.root}:/work", "-w", "/work",
         ]
