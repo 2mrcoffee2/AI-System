@@ -227,7 +227,7 @@ def test_local_executor_timeout_kills_children(ws):
 
 def test_docker_command_flags(ws):
     ex = DockerExecutor(ws, "img:1", memory="1g", cpus=1.5, allow_network=False)
-    cmd = ex.build_command("pytest -q", "n1")
+    cmd = "python -c " + repr("import value; print(value.X)")
     joined = " ".join(cmd)
     assert cmd[:3] == ["docker", "run", "--rm"]
     assert "--network none" in joined and "--cap-drop ALL" in joined
@@ -349,7 +349,7 @@ def test_stale_pyc_does_not_hide_same_size_edit(tmp_path):
     module = ws.root / "value.py"
     module.write_text("X = 1\n")
     ex = LocalExecutor(ws)
-    cmd = "python -c \\"import value; print(value.X)\\""
+    cmd = "python -c " + repr("import value; print(value.X)")
     assert ex.run(cmd, 10).stdout.strip() == "1"
     stamp = module.stat()
     module.write_text("X = 2\n")
