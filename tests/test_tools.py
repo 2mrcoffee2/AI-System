@@ -227,7 +227,7 @@ def test_local_executor_timeout_kills_children(ws):
 
 def test_docker_command_flags(ws):
     ex = DockerExecutor(ws, "img:1", memory="1g", cpus=1.5, allow_network=False)
-    cmd = "python -c " + repr("import value; print(value.X)")
+    cmd = ex.build_command("pytest -q", "n")
     joined = " ".join(cmd)
     assert cmd[:3] == ["docker", "run", "--rm"]
     assert "--network none" in joined and "--cap-drop ALL" in joined
