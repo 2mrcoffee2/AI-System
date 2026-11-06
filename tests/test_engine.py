@@ -25,7 +25,8 @@ def test_repair_loop(tmp_path):
         def run(self, cmd, timeout_s):
             return super().run(cmd.replace("python -m", shlex.quote(sys.executable) + " -m"), timeout_s)
     service = TaskService(Fake(), tmp_path / 'data')
-    task = service.run('Создай сложение', executor_factory=TestExecutor)
+    task = service.run('Создай сложение', executor_factory=TestExecutor,
+                       confirm=lambda name, arguments: True)
     with service.store.connection() as db:
         assert db.execute('SELECT status FROM tasks WHERE id=?', (task,)).fetchone()[0] == 'done'
         results = [row[0] for row in db.execute("SELECT result FROM actions WHERE payload LIKE '%verify%'")]
@@ -133,3 +134,24 @@ def test_resume_keeps_history_and_step_numbers(tmp_path):
     with service.store.connection() as db:
         actions = [row[0] for row in db.execute("SELECT payload FROM actions WHERE task_id=?", (task,))]
     assert any('"step": 1' in action for action in actions)
+
+
+def test_ask_always_denial_is_returned_to_model(tmp_path):
+    script = iter([
+        {"role": "assistant", "content": "план"},
+        {"role": "assistant", "content": "", "tool_calls": [{"function": {
+            "name": "write_file", "arguments": {"path": "a.txt", "content": "x"}}}]},
+    ])
+
+    class Fake:
+        cfg = Config.model_validate({"roles": {"coder": {"model": "fake"}}})
+
+        def chat(self, role, messages, **kwargs):
+            msg = next(script)
+            return ChatResult(role, "fake", msg["content"], raw={"message": msg})
+
+    service = TaskService(Fake(), tmp_path / "data")
+    task = service.run("задача", max_steps=1, autonomy="ask-always", confirm=lambda n, a: False)
+    assert not (service.root / "projects" / task / "a.txt").exists()
+    _, history = service.store.load_checkpoint(task)
+    assert "отклонено" in history[-1]["content"]

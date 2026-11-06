@@ -7,10 +7,10 @@ import re
 from dataclasses import asdict
 from pathlib import Path
 from pydantic import BaseModel, Field
-from .tools.base import Tool
+from .tools.base import Tool, ToolResult
 from .state import Store
 from .router import ContextOverflow, estimate_tokens
-from .tools import Workspace, ToolRegistry, DockerExecutor, Snapshots
+from .tools import Workspace, ToolRegistry, LocalExecutor, Snapshots, build_executor
 from .tools.fs import register_fs_tools
 from .tools.sandbox import register_shell_tools
 
@@ -51,7 +51,10 @@ class TaskService:
         self.store = Store(self.root / "state.sqlite")
 
     def run(self, request="", criteria="", role="coder", max_steps=24, timeout_s=1800,
-            executor_factory=None, verify="auto", max_verify_attempts=3, resume=None):
+            executor_factory=None, verify="auto", max_verify_attempts=3, resume=None,
+            autonomy="autonomous-in-sandbox", confirm=None):
+        if autonomy not in {"ask-always", "ask-risky", "autonomous-in-sandbox"}:
+            raise ValueError("Неизвестный уровень автономности")
         task = resume or self.store.create(request, criteria)
         self.store.transition(task, "running")
         ws = Workspace(self.root / "projects" / task)
@@ -60,7 +63,7 @@ class TaskService:
         reg = ToolRegistry()
         register_fs_tools(reg, ws)
         sb = self.router.cfg.sandbox
-        executor = executor_factory(ws) if executor_factory else DockerExecutor(ws, sb.image, sb.memory, sb.cpus, False)
+        executor = executor_factory(ws) if executor_factory else build_executor(self.router.cfg, ws)
         register_shell_tools(reg, executor, sb.default_timeout_s, sb.max_timeout_s)
         reg.register(Tool("finish", "Сообщить итог задачи; успех будет проверен командой.",
                           FinishArgs, lambda a: a.summary))
@@ -118,7 +121,14 @@ class TaskService:
                         if repeat_count == 3:
                             messages.append({"role": "user", "content": "Вы повторяете одинаковое действие. Смените подход."})
                         action = self.store.begin_action(task, {"stage": "tool", "step": step, "tool": name, "arguments": args})
-                        result = reg.call(name, args)
+                        tool = reg.get(name)
+                        needs_approval = (isinstance(executor, LocalExecutor)
+                                          or autonomy == "ask-always"
+                                          or autonomy == "ask-risky" and bool(tool and tool.risky))
+                        if needs_approval and not (confirm and confirm(name, args)):
+                            result = ToolResult(False, "Действие отклонено человеком. Выберите другой путь.")
+                        else:
+                            result = reg.call(name, args)
                         error_streak = error_streak + 1 if not result.ok else 0
                         if error_streak == 3:
                             messages.append({"role": "user", "content": "Три ошибки инструментов подряд. Смените подход."})

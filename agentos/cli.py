@@ -161,10 +161,16 @@ def cmd_sandbox(router: Router, args) -> int:
 
 def cmd_run(router, args):
     from .engine import TaskService
+    import json
+
+    def confirm(name, arguments):
+        print(f"Инструмент: {name}\nАргументы: {json.dumps(arguments, ensure_ascii=False, indent=2)}")
+        return input("Разрешить действие? [y/N] ").strip().lower() in ("y", "yes", "д", "да")
+
     service = TaskService(router)
     service.store.recover()
     task = service.run(args.prompt or "", role=args.role, resume=args.resume,
-                       verify=args.verify or "auto")
+                       verify=args.verify or "auto", autonomy=args.autonomy, confirm=confirm)
     with service.store.connection() as db:
         status = db.execute("SELECT status FROM tasks WHERE id=?", (task,)).fetchone()[0]
     print(f"Задача {task}: {status}\nФайлы: {service.root / 'projects' / task}")
@@ -186,6 +192,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--role", default="coder")
     run.add_argument("--resume", metavar="ID")
     run.add_argument("--verify", metavar="COMMAND")
+    run.add_argument("--autonomy", choices=["ask-always", "ask-risky", "autonomous-in-sandbox"],
+                     default="autonomous-in-sandbox")
     run.set_defaults(fn=cmd_run)
 
     sub.add_parser("ping", help="проверить связь с Ollama").set_defaults(fn=cmd_ping)
