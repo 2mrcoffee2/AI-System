@@ -34,6 +34,8 @@ pytest -q
 
 Для архива только закоммиченного кода выполните `bash scripts/make_snapshot.sh`. По умолчанию файл создаётся в `D:\AI_Agent_System\agent-os-snapshot.zip`; `.env`, `.venv` и кэши в него не попадают, поскольку не отслеживаются git.
 
+После отдельного согласия на проверки: `bash scripts/live_acceptance.sh --dry-run` показывает сценарии без запуска моделей; `bash scripts/overnight_baseline.sh --dry-run` показывает ночной план. Без `--dry-run` первый скрипт проводит живую приёмку, второй измеряет длинный вход и evals для трёх ролей и записывает вывод в `docs/BASELINE.md`. Для проверки Outbox задайте `AGENTOS_DRAFT_ID` существующего черновика; `message send` в этом сценарии работает только в `dry-run`.
+
 ## Первые команды (Ollama должна быть запущена в Windows)
 
 ```bash
