@@ -70,11 +70,23 @@
 | T10.2 | код | нет | нет |
 | T10.3 | код | нет | нет |
 | T10.4 | нет | нет | нет |
+| T11.1–T11.9 | код/документы частично | нет | нет |
+| T11.10 | нет | нет | нет |
+| T16.1–T16.10 | код | нет | нет |
+| T12.1–T12.2 | код, eval-набор отложен | нет | нет |
+| T12.3 | отложено: сценарии отказов | нет | нет |
+| T12.4–T12.8 | код, реальные измерения отложены | нет | нет |
+| T13.1–T13.4 | код, размеченные evals отложены | нет | нет |
+| T13.5 | отложено: evals | нет | нет |
+| T14.1–T14.5 | код/документы | нет | нет |
+| T15.1–T15.4 | код/документы, релизный тег отложен | нет | нет |
 
 ## Модули и хранилище
 
-`agentos/config.py`, `router.py`, `engine.py` задают настройки, Ollama и цикл агента. `agentos/tools/` содержит файловые операции, Docker без сети и git-снапшоты вне рабочей папки. `state.py` хранит задачи, действия, события, чекпоинты, шаги, сводки, рецепты и использование инструментов в SQLite (схема 5). `orchestrator.py`, `planner.py`, `execution.py`, `critic.py`, `escalation.py`, `delivery.py` реализуют путь от запроса до отчёта и архива.
+`agentos/config.py`, `router.py`, `engine.py` задают настройки, Ollama и цикл агента. `agentos/tools/` содержит файловые операции, Docker без сети и git-снапшоты вне рабочей папки. `state.py` хранит задачи, действия, события, чекпоинты, шаги, сводки, рецепты, реестр проектов и аудит в SQLite (схема 9). `orchestrator.py`, `planner.py`, `execution.py`, `critic.py`, `escalation.py`, `delivery.py` реализуют путь от запроса до отчёта и архива.
 
 `memory.py`, `code_index.py`, `recipes.py` отвечают за поиск и память. `forge.py`, `tool_forge.py`, `generated_registry.py`, `tool_lifecycle.py` — за сгенерированные инструменты. `web_tools.py`, `docs_research.py`, `cloud.py` — за внешний поиск, документы и подтверждаемое облако. `panel.py` и `panel.html` — за локальную панель. `dependencies.py` — за пакеты. `scene_tools.py`, `scene_pipeline.py`, `photo_scene.py` — за 3D. `communications.py`, `drafting.py`, `outbox.py`, `connectors.py` — за контакты и сообщения в отдельной БД.
 
 CLI сейчас содержит `run`, `run-report`, `eval`, `queue`, `skills`, `ping`, `roles`, `chat`, `bench`, `cloud`, `tools`, `tool`, `sandbox`, `panel`, `scene`, `message`. Установка: `pip install -e ".[dev]"` в `.venv` WSL. Эта команда в текущем цикле не выполнялась.
+
+После расширения CLI также содержит `project`, `ask`, `doctor`, `config`, `backup`, `restore`, `cleanup`, `health`; ключ `--version` доступен без подкоманды. Код S12–S16 ещё не проверен тестами и живыми прогонами.
