@@ -25,5 +25,8 @@ agentos = "agentos.cli:main"
 [tool.setuptools.packages.find]
 include = ["agentos*"]
 
+[tool.setuptools.package-data]
+agentos = ["panel.html"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

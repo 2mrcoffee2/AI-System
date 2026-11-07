@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import difflib
 import hmac
 import json
 import os
@@ -11,11 +12,13 @@ import threading
 import uuid
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .engine import TaskService
 from .state import Store
+from .tools import Workspace
+from .tools.base import ToolError
 
 
 class NewTask(BaseModel):
@@ -118,6 +121,14 @@ class PanelWorker:
                 approval.ready.set()
 
     def _confirm(self, task_id: str, name: str, arguments: dict) -> bool:
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except ValueError:
+                arguments = {"raw": arguments}
+        arguments = dict(arguments)
+        if name in {"write_file", "edit_file"}:
+            arguments["preview_diff"] = self._preview_diff(task_id, name, arguments)
         approval = _Approval(name, arguments)
         with self.lock:
             self.pending[task_id] = approval
@@ -129,6 +140,25 @@ class PanelWorker:
         with self.lock:
             self.pending.pop(task_id, None)
         return approval.answer is True and not self.cancel_events[task_id].is_set()
+
+    def _preview_diff(self, task_id: str, name: str, arguments: dict) -> str:
+        try:
+            target = Workspace(self.data_dir / "projects" / task_id).resolve(arguments["path"])
+            old = target.read_text(encoding="utf-8") if target.is_file() else ""
+            if name == "write_file":
+                new = arguments["content"]
+            else:
+                old_text = arguments["old"]
+                if old.count(old_text) != 1 and not arguments.get("replace_all"):
+                    return "Фрагмент для замены не найден однозначно"
+                new = old.replace(old_text, arguments["new"],
+                                  -1 if arguments.get("replace_all") else 1)
+            diff = difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True),
+                                        fromfile="до/" + arguments["path"],
+                                        tofile="после/" + arguments["path"])
+            return "".join(diff)[:12_000]
+        except (KeyError, OSError, ToolError, UnicodeError) as error:
+            return f"Предпросмотр недоступен: {type(error).__name__}"
 
     def _loop(self) -> None:
         while not self.stop_event.is_set():
@@ -182,6 +212,10 @@ def create_app(router, data_dir: str | Path, token: str | None = None) -> FastAP
     @app.on_event("shutdown")
     def shutdown() -> None:
         worker.stop()
+
+    @app.get("/", response_class=HTMLResponse)
+    def page() -> str:
+        return (Path(__file__).parent / "panel.html").read_text(encoding="utf-8")
 
     @app.post("/tasks", dependencies=[Depends(authorize)])
     def create_task(task: NewTask) -> dict:
