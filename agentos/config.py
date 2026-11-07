@@ -72,6 +72,7 @@ class DependenciesCfg(BaseModel):
 
 
 class Config(BaseModel):
+    version: int = 2
     ollama: OllamaCfg = Field(default_factory=OllamaCfg)
     roles: dict[str, RoleCfg]
     cloud: CloudCfg = Field(default_factory=CloudCfg)
@@ -115,9 +116,26 @@ def find_config(explicit: str | os.PathLike | None = None) -> Path:
     )
 
 
+def migrate_config(data: dict) -> tuple[dict, bool]:
+    """Поднять старую конфигурацию до версии 2 без изменения исходного файла."""
+    version = data.get("version", 1)
+    if not isinstance(version, int) or version < 1 or version > 2:
+        raise ValueError(f"Версия конфигурации {version} не поддерживается")
+    if version == 2:
+        return data, False
+    updated = dict(data)
+    updated["version"] = 2
+    updated.setdefault("projects", {})
+    updated["projects"] = {"allowed_roots": [], **updated["projects"]}
+    updated.setdefault("resources", {"min_free_memory_mb": 1024,
+                                     "min_free_disk_mb": 512})
+    return updated, True
+
+
 def load_config(path: str | os.PathLike | None = None) -> Config:
     cfg_path = find_config(path)
     data = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+    data, _ = migrate_config(data)
     cfg = Config.model_validate(data)
     cfg.root = cfg_path.parent
     _load_dotenv(cfg.root / ".env")

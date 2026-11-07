@@ -438,6 +438,35 @@ def cmd_doctor(router, args) -> int:
     return 0 if all(item.ok for item in findings) else 1
 
 
+def cmd_config(router, args) -> int:
+    """Проверить версию конфигурации и при запросе записать миграцию."""
+    import shutil
+    import yaml
+    from .config import Config, find_config, migrate_config
+
+    path = find_config(args.config)
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    migrated, changed = migrate_config(raw)
+    Config.model_validate(migrated)
+    print(f"Конфигурация корректна: версия {migrated['version']}")
+    if changed:
+        print("Доступна миграция с версии 1 на 2")
+    if changed and args.write:
+        backup = path.with_name(path.name + ".v1.bak")
+        if backup.exists():
+            raise FileExistsError(f"Резервная копия уже существует: {backup}")
+        shutil.copy2(path, backup)
+        temporary = path.with_name(path.name + ".tmp")
+        try:
+            temporary.write_text(yaml.safe_dump(migrated, allow_unicode=True,
+                                                sort_keys=False), encoding="utf-8", newline="\n")
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+        print(f"Миграция записана; исходный файл: {backup}")
+    return 0
+
+
 def cmd_project(router, args) -> int:
     """Управлять реестром без удаления файлов проекта."""
     from .engine import TaskService
@@ -597,6 +626,11 @@ def main(argv: list[str] | None = None) -> int:
     dispatch.add_argument("--template", help="имя шаблона сообщения")
     dispatch.set_defaults(fn=cmd_dispatch)
     sub.add_parser("doctor", help="проверить WSL, Ollama, Docker и ресурсы").set_defaults(fn=cmd_doctor)
+    config_command = sub.add_parser("config", help="проверить и обновить конфигурацию")
+    config_sub = config_command.add_subparsers(dest="config_action", required=True)
+    validate = config_sub.add_parser("validate")
+    validate.add_argument("--write", action="store_true", help="записать миграцию после резервного копирования")
+    validate.set_defaults(fn=cmd_config)
 
     project = sub.add_parser("project", help="реестр проектов Windows")
     project_sub = project.add_subparsers(dest="project_action", required=True)
@@ -786,7 +820,7 @@ def main(argv: list[str] | None = None) -> int:
     except (AgentOSError, ToolError, ValueError, PermissionError, KeyError, RuntimeError) as e:
         print(f"Ошибка: {e}", file=sys.stderr)
         return 1
-    except FileNotFoundError as e:
+    except (FileNotFoundError, FileExistsError) as e:
         print(f"Ошибка: {e}", file=sys.stderr)
         return 1
 
