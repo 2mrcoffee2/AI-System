@@ -501,6 +501,17 @@ def cmd_cleanup(router, args) -> int:
     return 0
 
 
+def cmd_health(router, args) -> int:
+    """Проверить локальные службы для планировщика и человека."""
+    from .health import check_health
+
+    data_dir = Path(os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser()
+    rows = check_health(router, data_dir, args.port)
+    for row in rows:
+        print(f"{'OK' if row.ok else 'НЕТ'} {row.component}: {row.detail}")
+    return 0 if all(row.ok for row in rows) else 1
+
+
 def cmd_project(router, args) -> int:
     """Управлять реестром без удаления файлов проекта."""
     from .engine import TaskService
@@ -675,6 +686,9 @@ def main(argv: list[str] | None = None) -> int:
     cleanup = sub.add_parser("cleanup", help="очистить старые рабочие папки и логи")
     cleanup.add_argument("--apply", action="store_true", help="после просмотра удалить старые данные")
     cleanup.set_defaults(fn=cmd_cleanup)
+    health = sub.add_parser("health", help="проверить здоровье панели и служб")
+    health.add_argument("--port", type=int, default=8765)
+    health.set_defaults(fn=cmd_health)
 
     project = sub.add_parser("project", help="реестр проектов Windows")
     project_sub = project.add_subparsers(dest="project_action", required=True)
