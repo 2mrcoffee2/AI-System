@@ -467,6 +467,20 @@ def cmd_config(router, args) -> int:
     return 0
 
 
+def cmd_backup(router, args) -> int:
+    """Создать архив или восстановить его в пустую папку."""
+    from .backup import create_backup, restore_backup
+
+    data_dir = Path(os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser()
+    if args.cmd == "backup":
+        result = create_backup(router.cfg.root, data_dir, args.path)
+        print(f"Резервная копия: {result}")
+    else:
+        result = restore_backup(args.archive, args.path)
+        print(f"Восстановлено в {result}; конфиг: {result / 'config.yaml'}, данные: {result / 'data'}")
+    return 0
+
+
 def cmd_project(router, args) -> int:
     """Управлять реестром без удаления файлов проекта."""
     from .engine import TaskService
@@ -631,6 +645,13 @@ def main(argv: list[str] | None = None) -> int:
     validate = config_sub.add_parser("validate")
     validate.add_argument("--write", action="store_true", help="записать миграцию после резервного копирования")
     validate.set_defaults(fn=cmd_config)
+    backup = sub.add_parser("backup", help="создать резервную копию состояния")
+    backup.add_argument("path")
+    backup.set_defaults(fn=cmd_backup)
+    restore = sub.add_parser("restore", help="восстановить архив в пустую папку")
+    restore.add_argument("archive")
+    restore.add_argument("path")
+    restore.set_defaults(fn=cmd_backup)
 
     project = sub.add_parser("project", help="реестр проектов Windows")
     project_sub = project.add_subparsers(dest="project_action", required=True)
