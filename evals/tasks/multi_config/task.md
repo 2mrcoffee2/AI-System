@@ -1,0 +1,1 @@
+Создайте проект из config_reader.py, cli.py, README.md и тестов. config_reader.py содержит load_config(text), принимающую JSON-строку и добавляющую значения по умолчанию host='127.0.0.1', port=8000. Исходные ключи сохраняются. cli.py читает JSON из stdin и печатает результат.

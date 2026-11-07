@@ -1,0 +1,4 @@
+verify: python -m pytest -q
+tags: [multistep, cli]
+difficulty: medium
+max_steps: 40
