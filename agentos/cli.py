@@ -230,12 +230,18 @@ def cmd_run(router, args):
     from .tools.sandbox import image_for_stack
     task = service.run(args.prompt or "", role=args.role, resume=args.resume,
                        verify=args.verify or "auto", autonomy=args.autonomy, confirm=confirm,
-                       workspace=args.workspace, think=args.think,
+                       workspace=args.workspace, think=args.think, project_id=args.project,
                        sandbox_image=(image_for_stack(args.stack, router.cfg.sandbox.image)
                                       if getattr(args, "stack", None) else None))
     with service.store.connection() as db:
         status = db.execute("SELECT status FROM tasks WHERE id=?", (task,)).fetchone()[0]
-    result_path = Path(args.workspace) if args.workspace else service.root / "projects" / task
+    task_project = service.store.task(task)["project_id"]
+    if task_project:
+        from .project import ProjectRegistry
+        result_path = Path(ProjectRegistry(service.store, service.root, router.cfg).show(
+            task_project)["wsl_path"])
+    else:
+        result_path = Path(args.workspace) if args.workspace else service.root / "projects" / task
     print(f"Задача {task}: {status}\nФайлы: {result_path}")
     if status in {"budget_steps", "budget_time", "error", "context_exhausted"}:
         print(f"Продолжить: agentos run --resume {task}")
@@ -560,6 +566,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--resume", metavar="ID")
     run.add_argument("--verify", metavar="COMMAND")
     run.add_argument("--workspace")
+    run.add_argument("--project", help="ID зарегистрированного проекта")
     run.add_argument("--stack", help="стек задачи, например 3d или node")
     run.add_argument("--orchestrate", action="store_true")
     run.add_argument("--no-ask", action="store_true")

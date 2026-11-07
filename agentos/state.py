@@ -80,7 +80,9 @@ class Store:
                 db.execute("ALTER TABLE tasks ADD COLUMN owner_pid INTEGER")
             if "owner_start" not in columns:
                 db.execute("ALTER TABLE tasks ADD COLUMN owner_start TEXT")
-            db.execute("PRAGMA user_version=8")
+            if "project_id" not in columns:
+                db.execute("ALTER TABLE tasks ADD COLUMN project_id TEXT")
+            db.execute("PRAGMA user_version=9")
 
     @contextmanager
     def connection(self):
@@ -98,11 +100,11 @@ class Store:
     def now():
         return datetime.now(timezone.utc).isoformat()
 
-    def create(self, request, criteria=""):
+    def create(self, request, criteria="", project_id=None):
         task_id = uuid.uuid4().hex
         with self.connection() as db:
-            db.execute("INSERT INTO tasks(id,request,criteria,status,created) VALUES(?,?,?,?,?)",
-                       (task_id, request, criteria, "queued", self.now()))
+            db.execute("INSERT INTO tasks(id,request,criteria,status,created,project_id) VALUES(?,?,?,?,?,?)",
+                       (task_id, request, criteria, "queued", self.now(), project_id))
             self._event(db, task_id, "state", {"status": "queued"})
         return task_id
 
@@ -123,9 +125,15 @@ class Store:
             db.execute("BEGIN IMMEDIATE")
             if panel_only:
                 row = db.execute("""SELECT tasks.* FROM tasks JOIN panel_jobs ON panel_jobs.task_id=tasks.id
-                    WHERE tasks.status='queued' ORDER BY tasks.created,tasks.id LIMIT 1""").fetchone()
+                    WHERE tasks.status='queued' AND NOT EXISTS
+                    (SELECT 1 FROM tasks AS active WHERE active.project_id=tasks.project_id
+                     AND active.id!=tasks.id AND active.status IN ('running','awaiting_approval','pause_requested'))
+                    ORDER BY tasks.created,tasks.id LIMIT 1""").fetchone()
             else:
-                row = db.execute("SELECT * FROM tasks WHERE status='queued' ORDER BY created, id LIMIT 1").fetchone()
+                row = db.execute("""SELECT * FROM tasks AS candidate WHERE status='queued' AND NOT EXISTS
+                    (SELECT 1 FROM tasks AS active WHERE active.project_id=candidate.project_id
+                     AND active.id!=candidate.id AND active.status IN ('running','awaiting_approval','pause_requested'))
+                    ORDER BY candidate.created,candidate.id LIMIT 1""").fetchone()
             if row is None:
                 return None
             pid = os.getpid()
@@ -149,6 +157,12 @@ class Store:
             current = row["status"]
             if status != current and status not in TRANSITIONS.get(current, set()):
                 raise ValueError(f"Недопустимый переход: {current} → {status}")
+            if status == "running":
+                project = db.execute("SELECT project_id FROM tasks WHERE id=?", (task_id,)).fetchone()[0]
+                if project and db.execute("""SELECT 1 FROM tasks WHERE project_id=? AND id!=?
+                    AND status IN ('running','awaiting_approval','pause_requested')""",
+                    (project, task_id)).fetchone():
+                    raise RuntimeError("В этом проекте уже выполняется другая задача записи")
             pid = os.getpid() if status in {"running", "awaiting_approval", "pause_requested"} else None
             db.execute("UPDATE tasks SET status=?,owner_pid=?,owner_start=? WHERE id=?",
                        (status, pid, _process_start(pid) if pid else None, task_id))

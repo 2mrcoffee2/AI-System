@@ -70,21 +70,37 @@ class TaskService:
             executor_factory=None, verify="auto", max_verify_attempts=3, resume=None,
             autonomy="autonomous-in-sandbox", confirm=None, workspace=None, think=None,
             use_memory=True, web_client=None, cancel_event=None, interrupt_event=None,
-            sandbox_image=None):
+            sandbox_image=None, project_id=None):
         if autonomy not in {"ask-always", "ask-risky", "autonomous-in-sandbox"}:
             raise ValueError("Неизвестный уровень автономности")
-        task = resume or self.store.create(request, criteria)
+        task = resume or self.store.create(request, criteria, project_id=project_id)
         if resume:
             saved = self.store.task(task)
             request = request or saved["request"]
             criteria = criteria or saved["criteria"]
+            if project_id and project_id != saved["project_id"]:
+                raise ValueError("Задача принадлежит другому проекту")
+            project_id = saved["project_id"]
+        registered = None
+        if project_id:
+            from .project import ProjectRegistry
+            registered = ProjectRegistry(self.store, self.root, self.router.cfg).show(project_id)
+            if registered["archived"]:
+                raise ValueError("Архивный проект недоступен для задачи")
+            if workspace and Path(workspace).resolve() != Path(registered["wsl_path"]).resolve():
+                raise ValueError("Рабочая папка не совпадает с проектом задачи")
+            workspace = registered["wsl_path"]
         self.store.transition(task, "running")
         ws = Workspace(workspace or self.root / "projects" / task)
         snaps = Snapshots(ws, self.root / "runs" / task / "snapshots.git")
         snaps.ensure_repo()
         reg = ToolRegistry()
         register_fs_tools(reg, ws)
-        project = load_project(ws.root, self.router.cfg)
+        if registered:
+            from .project import Project
+            project = Project(registered["name"], ws.root, registered["privacy"])
+        else:
+            project = load_project(ws.root, self.router.cfg)
         web = web_client or WebClient(
             self.router.cfg, project,
             confirm=lambda text: bool(confirm and confirm("web_request", {"text": text})),
@@ -96,7 +112,9 @@ class TaskService:
                                                   self.router, web))
         indexer = None
         if use_memory and hasattr(self.router, "embed"):
-            indexer = RepoIndexer(ws, VectorIndex(self.store.path, self.router))
+            memory_path = (self.root / "projects" / project_id / "memory.sqlite"
+                           if project_id else self.store.path)
+            indexer = RepoIndexer(ws, VectorIndex(memory_path, self.router))
             for file in ws.root.rglob("*"):
                 if file.is_file() and file.suffix in {".py", ".md"}:
                     try:
