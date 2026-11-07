@@ -43,12 +43,54 @@ def archive_workspace(ws: Workspace, output: Path) -> Path:
             if not path.is_file() or path.is_symlink():
                 continue
             rel = path.relative_to(ws.root).as_posix()
+            if any(part in {".agentos-deps", ".agentos-node", "node_modules", ".git"}
+                   for part in Path(rel).parts):
+                continue
             try:
                 ws.resolve(rel)
             except ToolError:
                 continue
             archive.write(path, rel)
     return output
+
+
+def ensure_delivery_files(ws: Workspace, stack: str) -> None:
+    """Добавить инструкции запуска и Dockerfile, когда структура сервиса известна."""
+    text = stack.lower()
+    readme = ws.resolve("README.md")
+    if not readme.exists():
+        if "node" in text or "typescript" in text or "javascript" in text:
+            launch = "npm install && npm start"
+        elif "fastapi" in text:
+            entry = "app" if ws.resolve("app.py").is_file() else "main"
+            launch = f"pip install -r requirements.txt && uvicorn {entry}:app"
+        elif "flask" in text:
+            entry = "app.py" if ws.resolve("app.py").is_file() else "main.py"
+            launch = f"pip install -r requirements.txt && flask --app {entry} run"
+        else:
+            launch = "Смотрите точку входа проекта и команды проверки в REPORT.md."
+        readme.write_text("# Проект Agent-OS\n\n## Запуск\n\n" + launch + "\n",
+                          encoding="utf-8", newline="\n")
+    dockerfile = ws.resolve("Dockerfile")
+    dockerignore = ws.resolve(".dockerignore")
+    if not dockerignore.exists():
+        dockerignore.write_text(".env\n.env.*\n.git\n.agentos-deps\n.agentos-node\nnode_modules\n",
+                                encoding="utf-8", newline="\n")
+    if dockerfile.exists():
+        return
+    if ("node" in text or "typescript" in text or "javascript" in text) and ws.resolve("package.json").is_file():
+        dockerfile.write_text(
+            "FROM node:22-bookworm-slim\nWORKDIR /app\nCOPY package*.json ./\n"
+            "RUN npm ci --ignore-scripts\nCOPY . .\nCMD [\"npm\", \"start\"]\n",
+            encoding="utf-8", newline="\n")
+    elif ("fastapi" in text or "flask" in text) and ws.resolve("requirements.txt").is_file():
+        entry = "app" if ws.resolve("app.py").is_file() else "main"
+        command = (f"uvicorn {entry}:app --host 0.0.0.0" if "fastapi" in text
+                   else f"flask --app {entry}.py run --host 0.0.0.0")
+        dockerfile.write_text(
+            "FROM python:3.12-slim\nWORKDIR /app\nCOPY requirements.txt ./\n"
+            "RUN pip install --no-cache-dir -r requirements.txt\nCOPY . .\n"
+            + f"CMD {command}\n", encoding="utf-8", newline="\n")
 
 
 def run_orchestrated(prompt: str, router, data_dir: str | Path, *, workspace: str | Path | None = None,
@@ -123,5 +165,6 @@ def run_orchestrated(prompt: str, router, data_dir: str | Path, *, workspace: st
         + "\n\n## Как запустить\n\nСмотрите README.md проекта и команды проверки выше.\n",
         encoding="utf-8",
     )
+    ensure_delivery_files(ws, spec.stack)
     archive = archive_workspace(ws, data / "deliveries" / (ws.root.name + ".zip"))
     return Delivery("done", ws.root, report, archive, results)
