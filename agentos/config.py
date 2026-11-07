@@ -24,12 +24,20 @@ class RoleCfg(BaseModel):
     description: str = ""
 
 
+class CloudProviderCfg(BaseModel):
+    name: str
+    base_url: str
+    model: str
+    api_key_env: str
+
+
 class CloudCfg(BaseModel):
     enabled: bool = False
     base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
     model: str = "gemini-3.5-flash"
     api_key_env: str = "GEMINI_API_KEY"
     timeout_s: float = 120
+    providers: list[CloudProviderCfg] = Field(default_factory=list)
 
 
 class ProjectsCfg(BaseModel):
