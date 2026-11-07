@@ -356,6 +356,22 @@ def cmd_panel(router, args) -> int:
     return 0
 
 
+def cmd_project_allow(router, args) -> int:
+    """Добавить корень только из интерактивного терминала человека."""
+    from .engine import TaskService
+    from .project import ProjectRegistry
+
+    if not sys.stdin.isatty():
+        raise PermissionError("Добавление разрешённого корня требует интерактивного терминала")
+    service = TaskService(router)
+    registry = ProjectRegistry(service.store, service.root, router.cfg)
+    print(f"Разрешить Agent-OS создавать проекты внутри {args.path}?")
+    if input("Введите ALLOW: ").strip() != "ALLOW":
+        raise PermissionError("Добавление корня отклонено")
+    print(registry.allow_root(args.path))
+    return 0
+
+
 def cmd_scene(router, args) -> int:
     """Запустить 3D-цикл по описанию или фото внутри рабочей папки."""
     from dataclasses import asdict
@@ -436,6 +452,12 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="agentos", description="Agent-OS")
     p.add_argument("--config", help="путь к config.yaml")
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    project = sub.add_parser("project", help="реестр проектов Windows")
+    project_sub = project.add_subparsers(dest="project_action", required=True)
+    allow = project_sub.add_parser("allow", help="разрешить корневую папку для проектов")
+    allow.add_argument("path")
+    allow.set_defaults(fn=cmd_project_allow)
 
     run = sub.add_parser("run", help="выполнить программную задачу в Docker")
     run.add_argument("prompt", nargs="?")

@@ -17,6 +17,7 @@ import yaml
 
 from .config import Config
 from .state import Store
+from .paths import ProjectPathError, to_windows_path, to_wsl_path
 
 PROJECT_FILE = ".agentos-project.yaml"
 
@@ -48,22 +49,44 @@ def load_project(path: str | Path, cfg: Config) -> Project:
 class ProjectRegistry:
     """Реестр папок Windows; запись не удаляет файлы проекта."""
 
-    def __init__(self, store: Store, data_dir: str | Path):
+    def __init__(self, store: Store, data_dir: str | Path, cfg: Config):
         self.store = store
         self.data_dir = Path(data_dir).expanduser().resolve()
+        self.cfg = cfg
 
-    def add(self, name: str, windows_path: str, wsl_path: str,
+    def allowed_roots(self) -> list[Path]:
+        with self.store.connection() as db:
+            recorded = [row["path"] for row in db.execute("SELECT path FROM allowed_roots")]
+        values = [*self.cfg.projects.allowed_roots, *recorded]
+        return [to_wsl_path(value, repo_root=self.cfg.root, data_dir=self.data_dir)
+                for value in values]
+
+    def allow_root(self, windows_path: str) -> str:
+        path = to_wsl_path(windows_path, repo_root=self.cfg.root, data_dir=self.data_dir)
+        if not path.is_dir():
+            raise ProjectPathError("Разрешённый корень должен существовать и быть папкой")
+        normalized = to_windows_path(path)
+        with self.store.connection() as db:
+            db.execute("INSERT OR IGNORE INTO allowed_roots(path,added) VALUES(?,?)",
+                       (normalized, self.store.now()))
+        return normalized
+
+    def add(self, name: str, windows_path: str,
             mode_sync: str = "mirror", privacy: str = "confidential") -> str:
         if not re.fullmatch(r"[^/\\\x00-\x1f]{1,100}", name.strip()):
             raise ValueError("Имя проекта должно быть коротким и не содержать разделителей")
         if mode_sync not in {"mirror", "direct"} or privacy not in {"confidential", "open"}:
             raise ValueError("Неизвестный режим проекта")
+        target = to_wsl_path(windows_path, repo_root=self.cfg.root, data_dir=self.data_dir)
+        if not any(root in target.parents for root in self.allowed_roots()):
+            raise ProjectPathError("Папка вне разрешённых корней; добавьте корень через agentos project allow")
+        normalized = to_windows_path(target)
         identifier = uuid.uuid4().hex
         work = (str(self.data_dir / "projects" / identifier / "work")
-                if mode_sync == "mirror" else wsl_path)
+                if mode_sync == "mirror" else str(target))
         with self.store.connection() as db:
             db.execute("INSERT INTO projects VALUES(?,?,?,?,?,?,?,0)",
-                       (identifier, name.strip(), windows_path, work,
+                       (identifier, name.strip(), normalized, work,
                         mode_sync, privacy, self.store.now()))
         return identifier
 

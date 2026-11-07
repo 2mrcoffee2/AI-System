@@ -74,6 +74,7 @@ cloud:
 
 projects:
   default_mode: confidential   # confidential | open
+  allowed_roots: []           # добавляйте корни командой agentos project allow
   # Слова, которые никогда не должны уйти в облако (названия проектов, кодовые имена, клиенты).
   sensitive_terms: []
 

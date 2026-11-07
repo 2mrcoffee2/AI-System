@@ -68,13 +68,15 @@ class Store:
               mode_sync TEXT NOT NULL, privacy TEXT NOT NULL,
               created TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS allowed_roots(
+              path TEXT PRIMARY KEY, added TEXT NOT NULL);
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(tasks)")}
             if "owner_pid" not in columns:
                 db.execute("ALTER TABLE tasks ADD COLUMN owner_pid INTEGER")
             if "owner_start" not in columns:
                 db.execute("ALTER TABLE tasks ADD COLUMN owner_start TEXT")
-            db.execute("PRAGMA user_version=6")
+            db.execute("PRAGMA user_version=7")
 
     @contextmanager
     def connection(self):
