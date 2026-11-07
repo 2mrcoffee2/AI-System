@@ -356,6 +356,26 @@ def cmd_panel(router, args) -> int:
     return 0
 
 
+def cmd_scene(router, args) -> int:
+    """Запустить 3D-цикл по описанию или фото внутри рабочей папки."""
+    from dataclasses import asdict
+    from .photo_scene import build_scene_from_photo
+    from .scene_pipeline import SceneRequirements, build_scene
+
+    workspace = Path(args.workspace).expanduser().resolve()
+    data_dir = Path(os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser()
+    if args.photo:
+        result = build_scene_from_photo(args.photo, router, data_dir, workspace,
+                                        backend=args.backend)
+    else:
+        requirements = SceneRequirements(description=args.description,
+                                         features=args.feature or [],
+                                         dimensions_mm=tuple(args.dimensions) if args.dimensions else None)
+        result = build_scene(requirements, router, data_dir, workspace, backend=args.backend)
+    print(asdict(result))
+    return 0 if result.status == "done" else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="agentos", description="Agent-OS")
     p.add_argument("--config", help="путь к config.yaml")
@@ -417,6 +437,16 @@ def main(argv: list[str] | None = None) -> int:
     panel = sub.add_parser("panel", help="локальная веб-панель на 127.0.0.1")
     panel.add_argument("--port", type=int, default=8765)
     panel.set_defaults(fn=cmd_panel)
+
+    scene = sub.add_parser("scene", help="создать 3D-объект по описанию или фото")
+    scene_source = scene.add_mutually_exclusive_group(required=True)
+    scene_source.add_argument("--description")
+    scene_source.add_argument("--photo", help="путь к фото внутри рабочей папки")
+    scene.add_argument("--workspace", required=True)
+    scene.add_argument("--backend", choices=["openscad", "blender"], default="openscad")
+    scene.add_argument("--feature", action="append")
+    scene.add_argument("--dimensions", type=float, nargs=3, metavar=("X", "Y", "Z"))
+    scene.set_defaults(fn=cmd_scene)
 
     sub.add_parser("ping", help="проверить связь с Ollama").set_defaults(fn=cmd_ping)
     sub.add_parser("roles", help="роли и установлены ли их модели").set_defaults(fn=cmd_roles)

@@ -11,7 +11,7 @@ class ModelManager:
 
     def switch(self, role: str) -> list[str]:
         target = self.router.role(role).model
-        heavy_models = {self.router.role(name).model for name in ("coder", "heavy")
+        heavy_models = {self.router.role(name).model for name in ("coder", "heavy", "vision")
                         if name in self.router.cfg.roles}
         unloaded = []
         for running in self.router.running():
