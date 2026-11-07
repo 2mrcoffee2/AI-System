@@ -9,7 +9,7 @@ import uuid
 
 STATES = frozenset("queued running awaiting_approval pause_requested paused interrupted completed failed cancelled done gave_up verify_failed stuck budget_steps budget_time context_exhausted error".split())
 TRANSITIONS = {
-    "queued": {"running", "cancelled"},
+    "queued": {"running", "paused", "cancelled"},
     "running": STATES - {"queued"},
     "awaiting_approval": {"running", "cancelled", "interrupted"},
     "pause_requested": {"paused", "interrupted", "cancelled"},

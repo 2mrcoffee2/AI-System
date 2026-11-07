@@ -90,6 +90,15 @@ class TaskService:
             if workspace and Path(workspace).resolve() != Path(registered["wsl_path"]).resolve():
                 raise ValueError("Рабочая папка не совпадает с проектом задачи")
             workspace = registered["wsl_path"]
+        from .resources import resource_problem
+        resource_cfg = self.router.cfg.resources
+        problem = resource_problem(self.root, resource_cfg.min_free_memory_mb,
+                                   resource_cfg.min_free_disk_mb)
+        if problem:
+            self.store.transition(task, "paused")
+            with self.store.connection() as db:
+                self.store._event(db, task, "resources", {"reason": problem})
+            return task
         self.store.transition(task, "running")
         ws = Workspace(workspace or self.root / "projects" / task)
         snaps = Snapshots(ws, self.root / "runs" / task / "snapshots.git")

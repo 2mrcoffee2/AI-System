@@ -49,6 +49,11 @@ class ProjectsCfg(BaseModel):
     sensitive_terms: list[str] = Field(default_factory=list)
 
 
+class ResourcesCfg(BaseModel):
+    min_free_memory_mb: int = Field(default=1024, ge=0)
+    min_free_disk_mb: int = Field(default=512, ge=0)
+
+
 class SandboxCfg(BaseModel):
     mode: Literal["docker", "local"] = "docker"   # local: БЕЗ изоляции, только если вы сами так решили
     image: str = "agentos-sandbox:py"
@@ -71,6 +76,7 @@ class Config(BaseModel):
     roles: dict[str, RoleCfg]
     cloud: CloudCfg = Field(default_factory=CloudCfg)
     projects: ProjectsCfg = Field(default_factory=ProjectsCfg)
+    resources: ResourcesCfg = Field(default_factory=ResourcesCfg)
     sandbox: SandboxCfg = Field(default_factory=SandboxCfg)
     dependencies: DependenciesCfg = Field(default_factory=DependenciesCfg)
     workspace_root: str = "workspace"
