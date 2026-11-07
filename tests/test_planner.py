@@ -26,6 +26,9 @@ def test_build_plan_uses_repo_map_and_dependencies():
     ]})
 
     class Fake:
+        def role(self, name):
+            return SimpleNamespace(num_ctx=8192)
+
         def chat(self, role, messages, **kwargs):
             assert role == "heavy" and kwargs["think"] is True
             assert "main.py" in messages[-1]["content"]

@@ -5,6 +5,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field, model_validator
 
 from .orchestrator import Spec
+from .context import ContextBuilder
 
 
 class PlanStep(BaseModel):
@@ -47,7 +48,8 @@ class Plan(BaseModel):
 
 def build_plan(spec: Spec, router, repo_map: str, recipes: str = "") -> Plan:
     """Запросить план у heavy с картой репозитория и проверить его граф."""
+    context = ContextBuilder(max(256, router.role("heavy").num_ctx // 2)).build(
+        spec=spec.model_dump_json(), repo_map=repo_map, recipes=recipes)
     messages = [{"role": "system", "content": "Составь небольшие проверяемые шаги. Каждый шаг меняет один файл или функцию. Верни JSON."},
-                {"role": "user", "content": spec.model_dump_json() + "\nКарта репозитория:\n" + repo_map
-                 + "\nРецепты:\n" + recipes}]
+                {"role": "user", "content": context}]
     return router.chat("heavy", messages, schema=Plan, think=True).parsed

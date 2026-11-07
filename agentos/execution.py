@@ -8,13 +8,15 @@ import os
 from pathlib import Path
 
 from .engine import TaskService
+from .context import ContextBuilder
 from .planner import Plan, PlanStep
 from .tools import Snapshots, Workspace
 
 
 def _default_run_step(router, data_dir: Path, ws: Workspace, step: PlanStep, context: str) -> str:
     service = TaskService(router, data_dir)
-    prompt = f"Шаг: {step.title}\nФайлы: {', '.join(step.files)}\nКонтекст:\n{context}"
+    prompt = ContextBuilder(max(256, router.role("coder").num_ctx // 2)).build(
+        spec=context, step=f"{step.title}\nФайлы: {', '.join(step.files)}")
     task_id = service.run(prompt, workspace=ws.root, verify=step.verify_cmd)
     with service.store.connection() as db:
         return db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()[0]
