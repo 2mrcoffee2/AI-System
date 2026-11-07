@@ -25,12 +25,13 @@ def cleanup_candidates(data_dir: str | Path, store: Store, days: int = 30,
         if task["status"] not in TERMINAL or datetime.fromisoformat(task["created"]) >= threshold:
             continue
         for path in (root / "runs" / task["id"], root / "projects" / task["id"]):
-            if path.is_dir() and task["id"] not in project_ids and not path.is_symlink():
+            if (path.is_dir() and task["id"] not in project_ids
+                    and not path.is_symlink() and root in path.resolve().parents):
                 candidates.append(path)
     wheelhouse = root / "wheelhouse"
     if wheelhouse.is_dir():
         for path in wheelhouse.iterdir():
-            if path.is_file() and not path.is_symlink() and datetime.fromtimestamp(
+            if path.is_file() and not path.is_symlink() and root in path.resolve().parents and datetime.fromtimestamp(
                     path.stat().st_mtime, timezone.utc) < threshold:
                 candidates.append(path)
     return candidates
@@ -42,7 +43,7 @@ def apply_cleanup(data_dir: str | Path, paths: list[Path]) -> int:
     removed = 0
     for path in paths:
         absolute = path.absolute()
-        if root not in absolute.parents or absolute.is_symlink():
+        if root not in absolute.parents or root not in absolute.resolve().parents or absolute.is_symlink():
             raise ValueError("Путь очистки вне каталога данных")
         if absolute.is_dir():
             shutil.rmtree(absolute)
