@@ -77,16 +77,22 @@ def restore_backup(archive_path: str | Path, target_dir: str | Path) -> Path:
         raise ValueError("Восстанавливать можно только в пустую папку")
     with ZipFile(archive_path) as archive:
         manifest = json.loads(archive.read("MANIFEST.json"))
+        if not isinstance(manifest, dict):
+            raise ValueError("Манифест архива повреждён")
         expected = set(manifest) | {"MANIFEST.json"}
         if set(archive.namelist()) != expected:
             raise ValueError("Состав архива не совпадает с манифестом")
+        if len(archive.infolist()) != len(expected):
+            raise ValueError("Повторяющиеся записи в архиве запрещены")
+        if sum(info.file_size for info in archive.infolist()) > 2 * 1024 * 1024 * 1024:
+            raise ValueError("Архив превышает общий лимит распаковки")
         payloads: dict[str, bytes] = {}
         for info in archive.infolist():
             name = info.filename
             parts = PurePosixPath(name).parts
             if (name != "MANIFEST.json" and
                     (not parts or name.startswith("/") or ".." in parts
-                     or "\\" in name or any(part == ".env" or part.startswith(".env.")
+                     or "\\" in name or ":" in name or any(part == ".env" or part.startswith(".env.")
                                               for part in parts))):
                 raise ValueError("Небезопасный путь в архиве")
             if info.external_attr >> 16 & 0o170000 == 0o120000:
