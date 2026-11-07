@@ -47,3 +47,10 @@ class Workspace:
     def rel(self, p: Path) -> str:
         r = p.resolve().relative_to(self.root)
         return str(r) if str(r) != "." else "."
+
+    def assert_no_secrets(self) -> None:
+        """Не монтировать в песочницу рабочую папку с секретными env-файлами."""
+        for path in self.root.rglob("*"):
+            name = path.name.casefold()
+            if name == ".env" or name.startswith(".env.") and name not in PUBLIC_ENV_TEMPLATES:
+                raise ToolError(f"Секретный файл {path.relative_to(self.root)} находится в рабочей папке.")

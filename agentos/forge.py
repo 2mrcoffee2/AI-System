@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from pathlib import Path, PurePosixPath, PureWindowsPath
+import json
 import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 import yaml
+
+from .tools import DockerExecutor, Workspace
+from .tools.base import ToolError
 
 
 class ToolRights(BaseModel):
@@ -82,3 +86,26 @@ def load_generated_tool(directory: str | Path) -> ToolManifest:
     if manifest.name != root.name:
         raise ValueError("Имя манифеста не совпадает с каталогом")
     return manifest
+
+
+def run_generated_tool(directory: str | Path, ws: Workspace, sandbox_cfg, arguments: dict) -> dict:
+    """Запустить main.py в Docker с закрытой сетью и JSON-контрактом."""
+    manifest = load_generated_tool(directory)
+    if manifest.input_schema.get("type") != "object" or manifest.output_schema.get("type") != "object":
+        raise ToolError("Инструмент должен принимать и возвращать JSON-объект.")
+    required = manifest.input_schema.get("required", [])
+    missing = [name for name in required if name not in arguments]
+    if missing:
+        raise ToolError("Не заданы аргументы: " + ", ".join(missing))
+    executor = DockerExecutor(ws, sandbox_cfg.image, sandbox_cfg.memory, sandbox_cfg.cpus, False)
+    result = executor.run_tool_json(Path(directory), json.dumps(arguments, ensure_ascii=False),
+                                    sandbox_cfg.max_timeout_s, manifest.rights.files)
+    if result.exit_code != 0 or result.timed_out:
+        raise ToolError(f"Инструмент завершился с кодом {result.exit_code}: {result.stderr[:400]}")
+    try:
+        output = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise ToolError("Инструмент вернул некорректный JSON.") from error
+    if not isinstance(output, dict):
+        raise ToolError("Инструмент должен вернуть JSON-объект.")
+    return output

@@ -7,8 +7,11 @@ Docker-контейнер: сеть выключена, лимиты памят�
 from __future__ import annotations
 
 import os
+from pathlib import Path
+import shutil
 import signal
 import subprocess
+import tempfile
 import uuid
 from dataclasses import dataclass
 
@@ -52,6 +55,7 @@ class LocalExecutor(Executor):
         self.ws = ws
 
     def run(self, cmd: str, timeout_s: int) -> ExecResult:
+        self.ws.assert_no_secrets()
         proc = subprocess.Popen(
             ["bash", "-c", cmd], cwd=self.ws.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, errors="replace", start_new_session=True,
@@ -71,7 +75,10 @@ class DockerExecutor(Executor):
                  allow_network: bool = False):
         self.ws, self.image, self.memory, self.cpus, self.allow_network = ws, image, memory, cpus, allow_network
 
-    def build_command(self, cmd: str, name: str) -> list[str]:
+    def build_command(self, cmd: str, name: str, *,
+                      readonly_mounts: list[tuple[Path, str]] | None = None,
+                      executable: list[str] | None = None,
+                      mount_workspace: bool = True) -> list[str]:
         args = [
             "docker", "run", "--rm", "--name", name,
             "--memory", self.memory, "--cpus", str(self.cpus), "--pids-limit", "256",
@@ -79,13 +86,51 @@ class DockerExecutor(Executor):
             "--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=512m", "--ulimit", "nofile=1024",
             "-e", "PYTHONDONTWRITEBYTECODE=1",
             "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp",
-            "-v", f"{self.ws.root}:/work", "-w", "/work",
+            "-w", "/work",
         ]
+        if mount_workspace:
+            args += ["-v", f"{self.ws.root}:/work"]
         if not self.allow_network:
             args += ["--network", "none"]
-        return args + [self.image, "bash", "-c", cmd]
+        for source, target in readonly_mounts or []:
+            args += ["-v", f"{source}:{target}:ro"]
+        return args + [self.image, *(executable or ["bash", "-c", cmd])]
+
+    def run_tool_json(self, tool_root: Path, input_json: str, timeout_s: int,
+                      allowed_files: list[str] | None = None) -> ExecResult:
+        """Передать JSON инструменту в stdin; Python исполняется только в Docker."""
+        root = tool_root.resolve()
+        if (self.allow_network or root == self.ws.root or self.ws.root in root.parents
+                or root in self.ws.root.parents):
+            raise ToolError("Сгенерированный инструмент требует отдельный каталог и Docker без сети.")
+        with tempfile.TemporaryDirectory(prefix="agentos-tool-input-") as directory:
+            staged = Path(directory)
+            for relative in allowed_files or []:
+                source = self.ws.resolve(relative)
+                if not source.is_file():
+                    raise ToolError(f"Разрешённый файл не найден: {relative}")
+                target = staged / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+            name = f"agentos-tool-{uuid.uuid4().hex[:8]}"
+            command = self.build_command("", name,
+                                         readonly_mounts=[(root, "/tool"), (staged, "/work")],
+                                         executable=["python", "/tool/main.py"],
+                                         mount_workspace=False)
+            try:
+                result = subprocess.run(command, input=input_json, capture_output=True,
+                                        text=True, errors="replace", timeout=timeout_s)
+            except subprocess.TimeoutExpired as error:
+                subprocess.run(["docker", "kill", name], capture_output=True)
+                return ExecResult(-9, _txt(error.stdout), _txt(error.stderr), timed_out=True)
+            except FileNotFoundError as error:
+                raise ToolError("Docker не найден.") from error
+        if result.returncode == 125:
+            raise ToolError(f"Docker не смог запустить инструмент: {result.stderr[:400]}")
+        return ExecResult(result.returncode, result.stdout, result.stderr)
 
     def run(self, cmd: str, timeout_s: int) -> ExecResult:
+        self.ws.assert_no_secrets()
         name = f"agentos-{uuid.uuid4().hex[:8]}"
         try:
             p = subprocess.run(

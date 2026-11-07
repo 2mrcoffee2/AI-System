@@ -365,3 +365,9 @@ def test_docker_command_is_read_only_without_bytecode(ws):
     assert "nofile=1024" in args
     assert "PYTHONDONTWRITEBYTECODE=1" in args
     assert args[args.index("--network") + 1] == "none"
+
+
+def test_executor_rejects_workspace_with_env_secret(ws):
+    (ws.root / ".env").write_text("KEY=hidden")
+    with pytest.raises(ToolError, match="Секретный файл"):
+        DockerExecutor(ws, "agentos-sandbox:py").run("true", 1)
