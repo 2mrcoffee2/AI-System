@@ -54,6 +54,12 @@ class ResourcesCfg(BaseModel):
     min_free_disk_mb: int = Field(default=512, ge=0)
 
 
+class LoggingCfg(BaseModel):
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    retention_days: int = Field(default=30, ge=1)
+    max_log_mb: int = Field(default=10, ge=1)
+
+
 class SandboxCfg(BaseModel):
     mode: Literal["docker", "local"] = "docker"   # local: БЕЗ изоляции, только если вы сами так решили
     image: str = "agentos-sandbox:py"
@@ -78,6 +84,7 @@ class Config(BaseModel):
     cloud: CloudCfg = Field(default_factory=CloudCfg)
     projects: ProjectsCfg = Field(default_factory=ProjectsCfg)
     resources: ResourcesCfg = Field(default_factory=ResourcesCfg)
+    logging: LoggingCfg = Field(default_factory=LoggingCfg)
     sandbox: SandboxCfg = Field(default_factory=SandboxCfg)
     dependencies: DependenciesCfg = Field(default_factory=DependenciesCfg)
     workspace_root: str = "workspace"

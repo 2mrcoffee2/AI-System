@@ -481,6 +481,26 @@ def cmd_backup(router, args) -> int:
     return 0
 
 
+def cmd_cleanup(router, args) -> int:
+    """Показать или применить политику хранения старых данных."""
+    from .engine import TaskService
+    from .retention import apply_cleanup, cleanup_candidates, rotate_logs
+
+    service = TaskService(router)
+    candidates = cleanup_candidates(service.root, service.store,
+                                    router.cfg.logging.retention_days)
+    for path in candidates:
+        print(path)
+    if args.apply:
+        if not sys.stdin.isatty():
+            raise PermissionError("Очистка требует интерактивного терминала")
+        if input(f"Удалить {len(candidates)} путей? Введите CLEAN: ").strip() != "CLEAN":
+            raise PermissionError("Очистка отклонена")
+        print(f"Удалено: {apply_cleanup(service.root, candidates)}")
+        print(f"Ротировано логов: {len(rotate_logs(router.cfg.root / 'logs', router.cfg.logging.max_log_mb * 1024 * 1024))}")
+    return 0
+
+
 def cmd_project(router, args) -> int:
     """Управлять реестром без удаления файлов проекта."""
     from .engine import TaskService
@@ -652,6 +672,9 @@ def main(argv: list[str] | None = None) -> int:
     restore.add_argument("archive")
     restore.add_argument("path")
     restore.set_defaults(fn=cmd_backup)
+    cleanup = sub.add_parser("cleanup", help="очистить старые рабочие папки и логи")
+    cleanup.add_argument("--apply", action="store_true", help="после просмотра удалить старые данные")
+    cleanup.set_defaults(fn=cmd_cleanup)
 
     project = sub.add_parser("project", help="реестр проектов Windows")
     project_sub = project.add_subparsers(dest="project_action", required=True)
@@ -836,7 +859,10 @@ def main(argv: list[str] | None = None) -> int:
 
     args = p.parse_args(argv)
     try:
-        router = Router(load_config(args.config))
+        import logging
+        cfg = load_config(args.config)
+        logging.basicConfig(level=getattr(logging, cfg.logging.level))
+        router = Router(cfg)
         return args.fn(router, args)
     except (AgentOSError, ToolError, ValueError, PermissionError, KeyError, RuntimeError) as e:
         from .errors import format_error

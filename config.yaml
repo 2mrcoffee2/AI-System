@@ -88,6 +88,11 @@ resources:
   min_free_memory_mb: 1024
   min_free_disk_mb: 512
 
+logging:
+  level: INFO
+  retention_days: 30
+  max_log_mb: 10
+
 # Песочница для выполнения кода агентов. Собрать образ: `agentos sandbox build`, проверить: `agentos sandbox check`.
 sandbox:
   mode: docker            # docker (изолировано) | local (без изоляции, не рекомендуется)
