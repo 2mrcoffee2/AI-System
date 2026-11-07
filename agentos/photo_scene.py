@@ -8,7 +8,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from .model_manager import ModelManager
-from .scene_pipeline import SceneRequirements, SceneResult, build_scene
+from .scene_pipeline import SceneRequirements, SceneResult, build_scene, vision_available
 from .tools.base import ToolError
 from .tools.workspace import Workspace
 
@@ -18,6 +18,7 @@ class PhotoDescription(BaseModel):
     features: list[str] = Field(default_factory=list)
     dimensions_mm: tuple[float, float, float] | None = None
     scale_evidence: str = ""
+    confidence: float = Field(default=0, ge=0, le=1)
 
 
 def describe_photo(path: str, workspace: str | Path, router,
@@ -28,8 +29,8 @@ def describe_photo(path: str, workspace: str | Path, router,
         raise ToolError("Нужно PNG или JPEG-фото в рабочей папке")
     if image.stat().st_size > 2_000_000:
         raise ToolError("Фото превышает лимит 2 МБ")
-    if "vision" not in router.cfg.roles:
-        raise ToolError("Для фото настройте локальную роль vision")
+    if not vision_available(router):
+        raise ToolError("Для фото нужна локальная модель: ollama pull qwen3-vl:4b")
     if model_manager:
         model_manager.switch("vision")
     encoded = base64.b64encode(image.read_bytes()).decode("ascii")
@@ -50,5 +51,14 @@ def build_scene_from_photo(path: str, router, data_dir: str | Path,
         features=description.features,
         dimensions_mm=description.dimensions_mm if description.scale_evidence.strip() else None,
     )
-    return build_scene(requirements, router, data_dir, workspace,
-                       backend=backend, max_attempts=max_attempts)
+    result = build_scene(requirements, router, data_dir, workspace,
+                         backend=backend, max_attempts=max_attempts)
+    assumption = ("Размеры взяты из фото с видимым масштабом."
+                  if description.scale_evidence.strip() and description.dimensions_mm
+                  else "На фото нет подтверждённого масштаба; абсолютные размеры не проверялись.")
+    report = Workspace(workspace).resolve("SCENE_REPORT.md")
+    report.write_text(f"# 3D по фото\n\nОписание: {description.description}\n\n"
+                      f"Уверенность: {description.confidence:.2f}\n\n"
+                      f"Допущения: {assumption}\n\nСтатус: {result.status}\n",
+                      encoding="utf-8", newline="\n")
+    return result

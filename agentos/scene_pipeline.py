@@ -42,6 +42,16 @@ class SceneResult:
     feedback: str
 
 
+def vision_available(router) -> bool:
+    """Проверить, установлена ли локальная визуальная модель."""
+    if "vision" not in router.cfg.roles:
+        return False
+    if not hasattr(router, "installed_models"):
+        return True
+    model = router.role("vision").model
+    return model in router.installed_models()
+
+
 def _geometry_feedback(data: dict, requirements: SceneRequirements) -> list[str]:
     problems = []
     if requirements.watertight and not data.get("watertight"):
@@ -60,8 +70,8 @@ def _geometry_feedback(data: dict, requirements: SceneRequirements) -> list[str]
 def review_image(path: Path, requirements: SceneRequirements, router,
                  model_manager: ModelManager | None = None) -> VisualReview:
     """Передать рендер только локальной визуальной роли Ollama."""
-    if "vision" not in router.cfg.roles:
-        raise ToolError("Для визуальной проверки настройте локальную роль vision")
+    if not vision_available(router):
+        raise ToolError("Визуальная модель не установлена: ollama pull qwen3-vl:4b")
     if path.stat().st_size > 2_000_000:
         raise ToolError("PNG превышает лимит 2 МБ для визуальной проверки")
     if model_manager:
@@ -87,6 +97,7 @@ def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
     script = "model.scad" if backend == "openscad" else "model.py"
     feedback = ""
     manager = ModelManager(router)
+    visual_ready = vision_available(router)
     for attempt in range(1, max_attempts + 1):
         manager.switch("coder")
         instruction = (f"Создай 3D-сцену в {script} для {backend}. Описание: {requirements.description}. "
@@ -104,14 +115,18 @@ def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
             image = json.loads(scene.render(RenderSceneArgs(script=script, backend=backend, format="png")))["path"]
             geometry = json.loads(scene.inspect(InspectMeshArgs(path=mesh)))
             problems = _geometry_feedback(geometry, requirements)
-            visual = review_image(ws.resolve(image), requirements, router, manager)
-            if not visual.passed or visual.missing_features:
-                problems.append(visual.explanation or "Не все визуальные признаки подтверждены")
-                problems.extend("Нет признака: " + item for item in visual.missing_features)
+            if visual_ready:
+                visual = review_image(ws.resolve(image), requirements, router, manager)
+                if not visual.passed or visual.missing_features:
+                    problems.append(visual.explanation or "Не все визуальные признаки подтверждены")
+                    problems.extend("Нет признака: " + item for item in visual.missing_features)
         except (ToolError, ValueError, OSError) as error:
             problems = [str(error)]
             mesh = image = None
         if not problems:
-            return SceneResult("done", attempt, ws.root, mesh, image, "")
+            if visual_ready:
+                return SceneResult("done", attempt, ws.root, mesh, image, "")
+            return SceneResult("geometry_only", attempt, ws.root, mesh, image,
+                               "Визуальная проверка не выполнена: установите qwen3-vl:4b")
         feedback = "; ".join(problems)
     return SceneResult("review_failed", max_attempts, ws.root, mesh, image, feedback)
