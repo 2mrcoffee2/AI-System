@@ -10,10 +10,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import re
+import uuid
 
 import yaml
 
 from .config import Config
+from .state import Store
 
 PROJECT_FILE = ".agentos-project.yaml"
 
@@ -40,3 +43,67 @@ def load_project(path: str | Path, cfg: Config) -> Project:
         # Неизвестное значение трактуем как самый строгий режим.
         mode = "confidential"
     return Project(name=p.name, path=p, mode=mode)
+
+
+class ProjectRegistry:
+    """Реестр папок Windows; запись не удаляет файлы проекта."""
+
+    def __init__(self, store: Store, data_dir: str | Path):
+        self.store = store
+        self.data_dir = Path(data_dir).expanduser().resolve()
+
+    def add(self, name: str, windows_path: str, wsl_path: str,
+            mode_sync: str = "mirror", privacy: str = "confidential") -> str:
+        if not re.fullmatch(r"[^/\\\x00-\x1f]{1,100}", name.strip()):
+            raise ValueError("Имя проекта должно быть коротким и не содержать разделителей")
+        if mode_sync not in {"mirror", "direct"} or privacy not in {"confidential", "open"}:
+            raise ValueError("Неизвестный режим проекта")
+        identifier = uuid.uuid4().hex
+        work = (str(self.data_dir / "projects" / identifier / "work")
+                if mode_sync == "mirror" else wsl_path)
+        with self.store.connection() as db:
+            db.execute("INSERT INTO projects VALUES(?,?,?,?,?,?,?,0)",
+                       (identifier, name.strip(), windows_path, work,
+                        mode_sync, privacy, self.store.now()))
+        return identifier
+
+    def list(self, include_archived: bool = False) -> list[dict]:
+        clause = "" if include_archived else "WHERE archived=0"
+        with self.store.connection() as db:
+            return [dict(row) for row in db.execute(
+                f"SELECT * FROM projects {clause} ORDER BY name")]
+
+    def show(self, identifier: str | None = None) -> dict:
+        if identifier is None:
+            with self.store.connection() as db:
+                row = db.execute("SELECT value FROM settings WHERE key='current_project'").fetchone()
+            if row is None:
+                raise KeyError("Текущий проект не выбран")
+            identifier = row["value"]
+        with self.store.connection() as db:
+            row = db.execute("SELECT * FROM projects WHERE id=?", (identifier,)).fetchone()
+        if row is None:
+            raise KeyError(identifier)
+        return dict(row)
+
+    def use(self, identifier: str) -> dict:
+        project = self.show(identifier)
+        if project["archived"]:
+            raise ValueError("Архивный проект нельзя выбрать")
+        with self.store.connection() as db:
+            db.execute("""INSERT INTO settings(key,value) VALUES('current_project',?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value""", (identifier,))
+        return project
+
+    def archive(self, identifier: str) -> None:
+        self.show(identifier)
+        with self.store.connection() as db:
+            db.execute("UPDATE projects SET archived=1 WHERE id=?", (identifier,))
+            db.execute("DELETE FROM settings WHERE key='current_project' AND value=?", (identifier,))
+
+    def remove(self, identifier: str) -> None:
+        """Удалить только строку реестра, оставив обе папки на месте."""
+        self.show(identifier)
+        with self.store.connection() as db:
+            db.execute("DELETE FROM settings WHERE key='current_project' AND value=?", (identifier,))
+            db.execute("DELETE FROM projects WHERE id=?", (identifier,))
