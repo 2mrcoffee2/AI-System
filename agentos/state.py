@@ -24,7 +24,14 @@ class Store:
               status TEXT NOT NULL, result TEXT);
             CREATE TABLE IF NOT EXISTS checkpoints(task_id TEXT PRIMARY KEY REFERENCES tasks(id),
               step INTEGER NOT NULL, messages TEXT NOT NULL);
-            PRAGMA user_version=2;
+            CREATE TABLE IF NOT EXISTS steps(task_id TEXT NOT NULL REFERENCES tasks(id),
+              step_id TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL,
+              PRIMARY KEY(task_id, step_id));
+            CREATE TABLE IF NOT EXISTS summaries(task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+              text TEXT NOT NULL, created TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS recipes(name TEXT PRIMARY KEY, text TEXT NOT NULL,
+              updated TEXT NOT NULL);
+            PRAGMA user_version=3;
             """)
 
     @contextmanager
@@ -131,3 +138,27 @@ class Store:
         if row is None:
             raise KeyError(task_id)
         return row["step"], json.loads(row["messages"])
+
+    def save_step(self, task_id: str, step_id: str, status: str, payload: dict) -> None:
+        with self.connection() as db:
+            db.execute("INSERT INTO steps(task_id,step_id,status,payload) VALUES(?,?,?,?) "
+                       "ON CONFLICT(task_id,step_id) DO UPDATE SET status=excluded.status,payload=excluded.payload",
+                       (task_id, step_id, status, json.dumps(payload, ensure_ascii=False)))
+            self._event(db, task_id, "step", {"step_id": step_id, "status": status})
+
+    def save_summary(self, task_id: str, text: str) -> None:
+        with self.connection() as db:
+            db.execute("INSERT INTO summaries(task_id,text,created) VALUES(?,?,?) "
+                       "ON CONFLICT(task_id) DO UPDATE SET text=excluded.text,created=excluded.created",
+                       (task_id, text, self.now()))
+            self._event(db, task_id, "summary", {"chars": len(text)})
+
+    def save_recipe(self, name: str, text: str) -> None:
+        with self.connection() as db:
+            db.execute("INSERT INTO recipes(name,text,updated) VALUES(?,?,?) "
+                       "ON CONFLICT(name) DO UPDATE SET text=excluded.text,updated=excluded.updated",
+                       (name, text, self.now()))
+
+    def recipes(self) -> list[dict]:
+        with self.connection() as db:
+            return [dict(row) for row in db.execute("SELECT * FROM recipes ORDER BY name")]
