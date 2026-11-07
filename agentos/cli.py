@@ -409,6 +409,18 @@ def cmd_message(router, args) -> int:
     elif args.message_action == "unsubscribe":
         store.unsubscribe(args.contact_id)
         print("Получатель отписан")
+    elif args.message_action == "export":
+        import json
+        print(json.dumps(store.export_contact(args.contact_id), ensure_ascii=False, indent=2))
+    elif args.message_action == "delete":
+        if not sys.stdin.isatty():
+            raise ValueError("Удаление контакта требует интерактивного терминала")
+        contact = store.contact(args.contact_id)
+        print(f"Удалить контакт {contact['name']} ({contact['address']}) и его историю?")
+        if input("Введите DELETE: ").strip() != "DELETE":
+            raise PermissionError("Удаление отклонено")
+        store.delete_contact(args.contact_id)
+        print("Контакт удалён")
     else:
         print(f"Отписаны по IMAP: {sync_email_unsubscribes(store)}")
     return 0
@@ -512,6 +524,10 @@ def main(argv: list[str] | None = None) -> int:
     unsubscribe = msg_sub.add_parser("unsubscribe")
     unsubscribe.add_argument("contact_id")
     unsubscribe.set_defaults(fn=cmd_message)
+    for action in ("export", "delete"):
+        command = msg_sub.add_parser(action)
+        command.add_argument("contact_id")
+        command.set_defaults(fn=cmd_message)
     msg_sub.add_parser("sync-imap").set_defaults(fn=cmd_message)
 
     sub.add_parser("ping", help="проверить связь с Ollama").set_defaults(fn=cmd_ping)

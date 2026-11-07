@@ -77,6 +77,26 @@ class CommStore:
             raise KeyError(identifier)
         return dict(row)
 
+    def export_contact(self, identifier: str) -> dict:
+        """Выдать все локальные сведения о контакте без сетевой отправки."""
+        contact = self.contact(identifier)
+        with self.connection() as db:
+            drafts = [dict(row) for row in db.execute(
+                "SELECT * FROM drafts WHERE contact_id=? ORDER BY created_at", (identifier,))]
+            history = [dict(row) for row in db.execute(
+                "SELECT * FROM history WHERE contact_id=? ORDER BY timestamp", (identifier,))]
+        return {"contact": contact, "drafts": drafts, "history": history}
+
+    def delete_contact(self, identifier: str) -> None:
+        """Удалить контакт и связанные с ним черновики и историю одной транзакцией."""
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM contacts WHERE id=?", (identifier,)).fetchone() is None:
+                raise KeyError(identifier)
+            db.execute("DELETE FROM history WHERE contact_id=?", (identifier,))
+            db.execute("DELETE FROM drafts WHERE contact_id=?", (identifier,))
+            db.execute("DELETE FROM contacts WHERE id=?", (identifier,))
+
     def unsubscribe(self, identifier: str) -> None:
         with self.connection() as db:
             if not db.execute("UPDATE contacts SET unsubscribed_at=? WHERE id=?",
