@@ -26,3 +26,22 @@ def test_vector_index_returns_expected_fragment(tmp_path):
     result = index.search("сложение", limit=1)
     assert result[0]["path"] == "add.py"
     assert result[0]["start_line"] == 1
+
+
+def test_unchanged_chunk_is_not_reembedded(tmp_path):
+    class Fake:
+        def __init__(self):
+            self.calls = []
+
+        def embed(self, texts):
+            self.calls.extend(texts)
+            return [[float(len(text)), 1.0] for text in texts]
+
+    model = Fake()
+    index = VectorIndex(tmp_path / "state.sqlite", model)
+    index.add("module.py", [(1, 2, "def a():\n    return 1"),
+                            (4, 5, "def b():\n    return 2")])
+    index.add("module.py", [(1, 2, "def a():\n    return 1"),
+                            (4, 5, "def b():\n    return 3")])
+    assert model.calls == ["def a():\n    return 1", "def b():\n    return 2",
+                           "def b():\n    return 3"]

@@ -77,6 +77,13 @@ class Snapshots:
         self._git("add", "-A", "--", ".", ":(exclude).git", ":(exclude).git/**", ":(exclude,glob)**/.env*")
         return self._git("diff", "--cached", "--no-color", ref).strip()
 
+    def changed_paths(self, ref: str = "HEAD") -> list[str]:
+        """Список изменённых путей с момента снапшота для обновления индекса."""
+        self._check_ref(ref)
+        self.ensure_repo()
+        self._git("add", "-A", "--", ".", ":(exclude).git", ":(exclude).git/**", ":(exclude,glob)**/.env*")
+        return [path for path in self._git("diff", "--cached", "--name-only", "-z", ref).split("\0") if path]
+
     def rollback(self, ref: str) -> None:
         """Откатить снимок, сохранив чужой каталог .git рабочей папки."""
         self._check_ref(ref)

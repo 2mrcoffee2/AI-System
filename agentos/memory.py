@@ -74,14 +74,27 @@ class VectorIndex:
         return struct.pack(f"{len(vector)}f", *vector)
 
     def add(self, path: str, chunks: list[tuple[int, int, str]]) -> None:
-        vectors = self.router.embed([item[2] for item in chunks]) if chunks else []
-        if len(vectors) != len(chunks):
-            raise ValueError("Модель вернула не все эмбеддинги чанков")
         with self.connection() as db:
-            for row in db.execute("SELECT id FROM memory_chunks WHERE path=?", (path,)).fetchall():
-                db.execute("DELETE FROM memory_vectors WHERE rowid=?", (row["id"],))
-            db.execute("DELETE FROM memory_chunks WHERE path=?", (path,))
-            for (start, end, content), vector in zip(chunks, vectors):
+            old: dict[str, list[sqlite3.Row]] = {}
+            for row in db.execute("SELECT * FROM memory_chunks WHERE path=?", (path,)):
+                old.setdefault(row["content"], []).append(row)
+            changed = []
+            for start, end, content in chunks:
+                available = old.get(content, [])
+                if available:
+                    row = available.pop()
+                    db.execute("UPDATE memory_chunks SET start_line=?,end_line=? WHERE id=?",
+                               (start, end, row["id"]))
+                else:
+                    changed.append((start, end, content))
+            vectors = self.router.embed([item[2] for item in changed]) if changed else []
+            if len(vectors) != len(changed):
+                raise ValueError("Модель вернула не все эмбеддинги чанков")
+            for rows in old.values():
+                for row in rows:
+                    db.execute("DELETE FROM memory_vectors WHERE rowid=?", (row["id"],))
+                    db.execute("DELETE FROM memory_chunks WHERE id=?", (row["id"],))
+            for (start, end, content), vector in zip(changed, vectors):
                 self._ensure_vectors(db, len(vector))
                 cursor = db.execute("INSERT INTO memory_chunks(path,start_line,end_line,content) VALUES(?,?,?,?)",
                                     (path, start, end, content))
