@@ -18,6 +18,7 @@ import yaml
 from .config import Config
 from .state import Store
 from .paths import ProjectPathError, to_windows_path, to_wsl_path
+from .project_sync import ProjectSync
 
 PROJECT_FILE = ".agentos-project.yaml"
 
@@ -72,13 +73,16 @@ class ProjectRegistry:
         return normalized
 
     def add(self, name: str, windows_path: str,
-            mode_sync: str = "mirror", privacy: str = "confidential") -> str:
+            mode_sync: str = "mirror", privacy: str = "confidential",
+            template: str = "empty") -> str:
         if not re.fullmatch(r"[^/\\\x00-\x1f]{1,100}", name.strip()):
             raise ValueError("Имя проекта должно быть коротким и не содержать разделителей")
         if mode_sync not in {"mirror", "direct"} or privacy not in {"confidential", "open"}:
             raise ValueError("Неизвестный режим проекта")
         if privacy == "open":
             raise PermissionError("Открытый режим включается отдельно с подтверждением человека")
+        if template not in {"empty", "python", "node"}:
+            raise ValueError("Неизвестный шаблон проекта")
         target = to_wsl_path(windows_path, repo_root=self.cfg.root, data_dir=self.data_dir)
         if not any(root in target.parents for root in self.allowed_roots()):
             raise ProjectPathError("Папка вне разрешённых корней; добавьте корень через agentos project allow")
@@ -89,11 +93,39 @@ class ProjectRegistry:
         identifier = uuid.uuid4().hex
         work = (str(self.data_dir / "projects" / identifier / "work")
                 if mode_sync == "mirror" else str(target))
+        target.mkdir(parents=True, exist_ok=True)
+        if not any(target.iterdir()):
+            self._create_template(target, template, name.strip())
+        settings = target / ".agentos" / "project.yaml"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        if not settings.exists():
+            settings.write_text(f"name: {name.strip()!r}\nmode: {mode_sync}\nprivacy: confidential\n",
+                                encoding="utf-8", newline="\n")
+        if mode_sync == "mirror":
+            ProjectSync(target, work, self.data_dir / "projects" / identifier,
+                        self.cfg.projects.max_sync_file_mb).sync_in()
+        from .tools.gitsnap import Snapshots
+        from .tools.workspace import Workspace
+        snapshot = Snapshots(Workspace(work), self.data_dir / "runs" / identifier / "snapshots.git")
+        snapshot.snapshot("импорт проекта")
         with self.store.connection() as db:
             db.execute("INSERT INTO projects VALUES(?,?,?,?,?,?,?,0)",
                        (identifier, name.strip(), normalized, work,
                         mode_sync, privacy, self.store.now()))
         return identifier
+
+    @staticmethod
+    def _create_template(target: Path, template: str, name: str) -> None:
+        if template == "python":
+            (target / "README.md").write_text(f"# {name}\n", encoding="utf-8", newline="\n")
+            (target / "pyproject.toml").write_text(
+                "[project]\nname = \"new-project\"\nversion = \"0.1.0\"\nrequires-python = \">=3.12\"\n",
+                encoding="utf-8", newline="\n")
+        elif template == "node":
+            (target / "README.md").write_text(f"# {name}\n", encoding="utf-8", newline="\n")
+            (target / "package.json").write_text(
+                '{"name":"new-project","version":"0.1.0","private":true}\n',
+                encoding="utf-8", newline="\n")
 
     def list(self, include_archived: bool = False) -> list[dict]:
         clause = "" if include_archived else "WHERE archived=0"

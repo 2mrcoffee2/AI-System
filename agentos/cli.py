@@ -381,7 +381,8 @@ def cmd_project(router, args) -> int:
     registry = ProjectRegistry(service.store, service.root, router.cfg)
     action = args.project_action
     if action == "add":
-        print(registry.add(args.name, args.path, args.mode))
+        identifier = registry.add(args.name, args.path, args.mode, template=args.template)
+        print(f"Проект {identifier} импортирован; режим {args.mode}")
     elif action == "list":
         for row in registry.list(include_archived=args.all):
             print(f"{row['id']}  {row['name']}  {row['windows_path']}  "
@@ -532,6 +533,7 @@ def main(argv: list[str] | None = None) -> int:
     add.add_argument("path")
     add.add_argument("--name", required=True)
     add.add_argument("--mode", choices=["mirror", "direct"], default="mirror")
+    add.add_argument("--template", choices=["python", "node", "empty"], default="empty")
     add.set_defaults(fn=cmd_project)
     project_list = project_sub.add_parser("list")
     project_list.add_argument("--all", action="store_true")

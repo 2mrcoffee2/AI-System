@@ -11,6 +11,13 @@ import shutil
 import uuid
 
 EXCLUDED = frozenset({".git", "node_modules", ".venv", "__pycache__", ".agentos-trash"})
+PUBLIC_ENV_TEMPLATES = frozenset({".env.example", ".env.sample", ".env.template"})
+
+
+def _excluded(name: str) -> bool:
+    lowered = name.casefold()
+    return (name in EXCLUDED or lowered == ".env"
+            or lowered.startswith(".env.") and lowered not in PUBLIC_ENV_TEMPLATES)
 
 
 def _digest(path: Path) -> str:
@@ -28,11 +35,11 @@ def _files(root: Path, limit: int) -> dict[str, str]:
         return result
     for directory, dirs, files in os.walk(root, followlinks=False):
         base = Path(directory)
-        dirs[:] = [name for name in dirs if name not in EXCLUDED
+        dirs[:] = [name for name in dirs if not _excluded(name)
                    and not (base / name).is_symlink()]
         for name in files:
             path = base / name
-            if (name in EXCLUDED or path.is_symlink() or not path.is_file()
+            if (_excluded(name) or path.is_symlink() or not path.is_file()
                     or path.stat().st_size > limit):
                 continue
             result[path.relative_to(root).as_posix()] = _digest(path)
@@ -41,7 +48,7 @@ def _files(root: Path, limit: int) -> dict[str, str]:
 
 def _safe_path(root: Path, relative: str) -> Path:
     parts = Path(relative).parts
-    if not parts or any(part in {".", ".."} or part in EXCLUDED for part in parts):
+    if not parts or any(part in {".", ".."} or _excluded(part) for part in parts):
         raise ValueError("Недопустимый путь синхронизации")
     current = root
     for part in parts:
