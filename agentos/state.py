@@ -115,10 +115,16 @@ class Store:
                        ("finished", json.dumps(result), action_id))
             self._event(db, row["task_id"], "action", {"action_id": action_id, "status": "finished"})
 
-    def recover(self):
+    def recover(self, panel_only: bool = False):
         with self.connection() as db:
-            rows = db.execute("SELECT id FROM tasks WHERE status IN ('running','pause_requested')").fetchall()
-            db.execute("UPDATE actions SET status='unknown' WHERE status='running'")
+            if panel_only:
+                rows = db.execute("""SELECT id FROM tasks WHERE status IN ('running','pause_requested')
+                    AND id IN (SELECT task_id FROM panel_jobs)""").fetchall()
+            else:
+                rows = db.execute("SELECT id FROM tasks WHERE status IN ('running','pause_requested')").fetchall()
+            for row in rows:
+                db.execute("UPDATE actions SET status='unknown' WHERE task_id=? AND status='running'",
+                           (row["id"],))
             for row in rows:
                 db.execute("UPDATE tasks SET status='interrupted' WHERE id=?", (row["id"],))
                 self._event(db, row["id"], "recovery", {"status": "interrupted", "requires_reconciliation": True})

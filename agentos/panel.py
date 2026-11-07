@@ -64,7 +64,7 @@ class PanelWorker:
     def start(self) -> None:
         if self.thread and self.thread.is_alive():
             return
-        self.store.recover()
+        self.store.recover(panel_only=True)
         with self.store.connection() as db:
             rows = db.execute("""SELECT id FROM tasks WHERE status='interrupted'
                 AND id IN (SELECT task_id FROM panel_jobs)""").fetchall()
@@ -182,7 +182,7 @@ class PanelWorker:
                 service.run(resume=task_id, role=job["role"], verify=job["verify"],
                             workspace=self.data_dir / "projects" / task_id,
                             confirm=lambda name, args: self._confirm(task_id, name, args),
-                            cancel_event=cancel)
+                            cancel_event=cancel, interrupt_event=self.stop_event)
             except Exception as error:
                 with self.store.connection() as db:
                     self.store._event(db, task_id, "error", {"type": type(error).__name__})

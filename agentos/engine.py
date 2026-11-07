@@ -67,7 +67,7 @@ class TaskService:
     def run(self, request="", criteria="", role="coder", max_steps=24, timeout_s=1800,
             executor_factory=None, verify="auto", max_verify_attempts=3, resume=None,
             autonomy="autonomous-in-sandbox", confirm=None, workspace=None, think=None,
-            use_memory=True, web_client=None, cancel_event=None):
+            use_memory=True, web_client=None, cancel_event=None, interrupt_event=None):
         if autonomy not in {"ask-always", "ask-risky", "autonomous-in-sandbox"}:
             raise ValueError("Неизвестный уровень автономности")
         task = resume or self.store.create(request, criteria)
@@ -143,6 +143,9 @@ class TaskService:
                 self.store.finish_action(plan_action, {"plan": plan.content})
                 messages.append({"role": "user", "content": "План: " + plan.content})
             for step in range(start_step, start_step + max_steps):
+                if interrupt_event is not None and interrupt_event.is_set():
+                    self.store.transition(task, "interrupted")
+                    return task
                 if cancel_event is not None and cancel_event.is_set():
                     self.store.transition(task, "cancelled")
                     return task
@@ -165,6 +168,9 @@ class TaskService:
                 self.store.finish_action(action, {"message": msg})
                 if calls:
                     for call in calls:
+                        if interrupt_event is not None and interrupt_event.is_set():
+                            self.store.transition(task, "interrupted")
+                            return task
                         if cancel_event is not None and cancel_event.is_set():
                             self.store.transition(task, "cancelled")
                             return task
@@ -231,6 +237,12 @@ class TaskService:
                 action = self.store.begin_action(task, {"stage": "verify", "step": step, "command": verify_cmd})
                 result = executor.run(verify_cmd, min(sb.default_timeout_s, max(1, int(timeout_s - (time.monotonic()-started)))))
                 self.store.finish_action(action, asdict(result))
+                if interrupt_event is not None and interrupt_event.is_set():
+                    self.store.transition(task, "interrupted")
+                    return task
+                if cancel_event is not None and cancel_event.is_set():
+                    self.store.transition(task, "cancelled")
+                    return task
                 tests = list(ws.root.rglob("test_*.py")) + list(ws.root.rglob("*_test.py"))
                 passed_match = re.search(r"(\d+) passed", result.stdout + result.stderr)
                 passed = int(passed_match.group(1)) if passed_match else 0
