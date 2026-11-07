@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import difflib
-import json
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import uuid
 
 from pydantic import BaseModel, Field
@@ -73,20 +73,18 @@ class DependencyBroker:
                        "--dest", str(cache), f"{name}=={args.version}"])
             install = ["python", "-m", "pip", "install", "--no-index", "--find-links", "/wheelhouse",
                        "--target", "/work/.agentos-deps", f"{name}=={args.version}"]
+            mounts = [(cache, "/wheelhouse")]
         else:
-            result = self._run(["npm", "pack", "--ignore-scripts", "--json", "--pack-destination",
-                                str(cache), f"{name}@{args.version}"])
-            try:
-                filename = json.loads(result.stdout)[0]["filename"]
-            except (ValueError, KeyError, IndexError, TypeError) as error:
-                raise ToolError("npm не вернул имя архива пакета") from error
-            archive = (cache / filename).resolve()
-            if archive.parent != cache or archive.suffix != ".tgz" or not archive.is_file():
-                raise ToolError("npm вернул недопустимый путь архива")
+            with tempfile.TemporaryDirectory(prefix="agentos-npm-download-") as directory:
+                self._run(["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund",
+                           "--prefix", directory, "--cache", str(cache),
+                           f"{name}@{args.version}"], timeout=300)
             install = ["npm", "install", "--offline", "--ignore-scripts", "--prefix",
-                       "/work/.agentos-node", "/wheelhouse/" + filename]
+                       "/work/.agentos-node", "--cache", "/npmcache", "--no-audit", "--no-fund",
+                       f"{name}@{args.version}"]
+            mounts = [(cache, "/npmcache")]
         command = self.executor.build_command("", f"agentos-dependency-{uuid.uuid4().hex[:8]}",
-                                              readonly_mounts=[(cache, "/wheelhouse")],
+                                              readonly_mounts=mounts,
                                               executable=install)
         self._run(command)
         return f"Установлен {args.ecosystem}-пакет {name} версии {args.version} из локального кэша"
