@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import threading
 import uuid
 from urllib.parse import urlsplit
@@ -18,6 +19,8 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .engine import TaskService
+from .paths import ProjectPathError, to_windows_path, to_wsl_path
+from .project import ProjectRegistry
 from .state import Store
 from .tools import Workspace
 from .tools.base import ToolError
@@ -29,6 +32,14 @@ class NewTask(BaseModel):
     mode: str = Field(default="confidential", pattern="^(confidential|open)$")
     role: str = Field(default="coder", pattern="^(fast|coder|heavy)$")
     verify: str = Field(default="auto", max_length=500)
+    project_id: str | None = None
+
+
+class NewProject(BaseModel):
+    path: str = Field(min_length=3, max_length=1000)
+    name: str = Field(min_length=1, max_length=100)
+    mode: str = Field(default="mirror", pattern="^(mirror|direct)$")
+    template: str = Field(default="empty", pattern="^(empty|python|node)$")
 
 
 class ApprovalDecision(BaseModel):
@@ -204,6 +215,7 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
     if not secret:
         raise ValueError("Задайте AGENTOS_PANEL_TOKEN в .env")
     worker = PanelWorker(router, Path(data_dir).expanduser().resolve())
+    projects = ProjectRegistry(worker.store, worker.data_dir, router.cfg)
     app = FastAPI(title="Agent-OS")
     app.state.worker = worker
 
@@ -237,6 +249,73 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
     @app.get("/", response_class=HTMLResponse)
     def page() -> str:
         return (Path(__file__).parent / "panel.html").read_text(encoding="utf-8")
+
+    @app.get("/projects", dependencies=[Depends(authorize)])
+    def list_projects() -> list[dict]:
+        with worker.store.connection() as db:
+            counts = {row["project_id"]: row["count"] for row in db.execute(
+                "SELECT project_id,COUNT(*) AS count FROM tasks WHERE status IN "
+                "('queued','running','awaiting_approval') GROUP BY project_id")}
+        return [{**row, "active_tasks": counts.get(row["id"], 0)} for row in projects.list()]
+
+    @app.post("/projects", dependencies=[Depends(authorize)])
+    def add_project(project: NewProject) -> dict:
+        try:
+            identifier = projects.add(project.name, project.path, project.mode,
+                                      template=project.template)
+        except (ValueError, OSError, RuntimeError) as error:
+            raise HTTPException(400, str(error)) from error
+        return projects.use(identifier)
+
+    @app.post("/projects/{project_id}/use", dependencies=[Depends(authorize)])
+    def use_project(project_id: str) -> dict:
+        try:
+            return projects.use(project_id)
+        except KeyError as error:
+            raise HTTPException(404, "Проект не найден") from error
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+
+    @app.get("/fs/browse", dependencies=[Depends(authorize)])
+    def browse(path: str | None = None) -> dict:
+        if path is None:
+            return {"path": None, "directories": [to_windows_path(root)
+                    for root in projects.allowed_roots()]}
+        try:
+            directory = to_wsl_path(path, repo_root=router.cfg.root,
+                                    data_dir=worker.data_dir)
+            if not any(directory == root or root in directory.parents
+                       for root in projects.allowed_roots()):
+                raise ProjectPathError("Папка вне разрешённых корней")
+            if not directory.is_dir():
+                raise ProjectPathError("Папка не существует")
+            children = [to_windows_path(item) for item in sorted(directory.iterdir())
+                        if item.is_dir() and not item.is_symlink()]
+            return {"path": to_windows_path(directory), "directories": children}
+        except (ProjectPathError, OSError) as error:
+            raise HTTPException(400, str(error)) from error
+
+    @app.post("/fs/select-windows", dependencies=[Depends(authorize)])
+    def select_windows() -> dict:
+        script = ("Add-Type -AssemblyName System.Windows.Forms; "
+                  "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                  "if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.SelectedPath) }")
+        try:
+            result = subprocess.run(["powershell.exe", "-NoProfile", "-Command", script],
+                                    capture_output=True, text=True, timeout=120, check=False)
+        except (FileNotFoundError, subprocess.TimeoutExpired) as error:
+            raise HTTPException(503, "Диалог Windows недоступен; введите путь вручную") from error
+        if result.returncode or not result.stdout.strip():
+            raise HTTPException(400, "Папка не выбрана")
+        selected = result.stdout.strip()
+        try:
+            folder = to_wsl_path(selected, repo_root=router.cfg.root,
+                                 data_dir=worker.data_dir)
+            if not any(root in folder.parents for root in projects.allowed_roots()):
+                raise ProjectPathError("Папка вне разрешённых корней")
+        except ProjectPathError as error:
+            raise HTTPException(400, str(error)) from error
+        return {"path": to_windows_path(folder)}
 
     @app.post("/tasks", dependencies=[Depends(authorize)])
     def create_task(task: NewTask) -> dict:
