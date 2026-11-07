@@ -288,6 +288,22 @@ def cmd_queue(router, args):
     return 0
 
 
+def cmd_skills(router, args):
+    from .engine import TaskService
+    from .recipes import RecipeManager
+
+    service = TaskService(router)
+    manager = RecipeManager(router.cfg.root / "skills", service.store, router)
+    if args.skills_action == "add":
+        source = Path(args.path)
+        print(manager.add(source.stem, source.read_text(encoding="utf-8")))
+    else:
+        manager.load()
+        for name in manager.list():
+            print(name)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="agentos", description="Agent-OS")
     p.add_argument("--config", help="путь к config.yaml")
@@ -334,6 +350,13 @@ def main(argv: list[str] | None = None) -> int:
     queue_run = queue_sub.add_parser("run")
     queue_run.add_argument("--role", default="coder")
     queue_run.set_defaults(fn=cmd_queue)
+
+    skills = sub.add_parser("skills", help="рецепты задач")
+    skills_sub = skills.add_subparsers(dest="skills_action", required=True)
+    skills_add = skills_sub.add_parser("add")
+    skills_add.add_argument("path")
+    skills_add.set_defaults(fn=cmd_skills)
+    skills_sub.add_parser("list").set_defaults(fn=cmd_skills)
 
     sub.add_parser("ping", help="проверить связь с Ollama").set_defaults(fn=cmd_ping)
     sub.add_parser("roles", help="роли и установлены ли их модели").set_defaults(fn=cmd_roles)

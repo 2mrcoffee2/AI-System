@@ -18,6 +18,8 @@ from .model_manager import ModelManager
 from .orchestrator import intake
 from .planner import build_plan
 from .project import load_project
+from .recipes import RecipeManager
+from .state import Store
 from .tools import DockerExecutor, Snapshots, ToolRegistry, Workspace
 from .tools.fs import register_fs_tools
 from .tools.base import ToolError
@@ -60,9 +62,12 @@ def run_orchestrated(prompt: str, router, data_dir: str | Path, *, workspace: st
     register_fs_tools(registry, ws)
     repo_map = registry.call("repo_map", {"max_chars": 6000}).output
     spec = intake(prompt, router, no_ask=no_ask, ask=ask)
+    recipes = RecipeManager(router.cfg.root / "skills", Store(data / "state.sqlite"), router)
+    recipes.load()
+    selected_recipes = recipes.select(spec.goal, max_tokens=800)
     models = ModelManager(router)
     models.switch("heavy")
-    plan = build_plan(spec, router, repo_map)
+    plan = build_plan(spec, router, repo_map, selected_recipes)
     models.switch("coder")
     sb = router.cfg.sandbox
     executor = DockerExecutor(ws, sb.image, sb.memory, sb.cpus, False)

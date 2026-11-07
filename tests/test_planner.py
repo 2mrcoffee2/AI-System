@@ -29,6 +29,7 @@ def test_build_plan_uses_repo_map_and_dependencies():
         def chat(self, role, messages, **kwargs):
             assert role == "heavy" and kwargs["think"] is True
             assert "main.py" in messages[-1]["content"]
+            assert "Python CLI" in messages[-1]["content"]
             return SimpleNamespace(parsed=expected)
 
-    assert build_plan(Spec(goal="задача"), Fake(), "main.py") == expected
+    assert build_plan(Spec(goal="задача"), Fake(), "main.py", "Python CLI") == expected

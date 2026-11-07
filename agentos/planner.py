@@ -45,8 +45,9 @@ class Plan(BaseModel):
         return self
 
 
-def build_plan(spec: Spec, router, repo_map: str) -> Plan:
+def build_plan(spec: Spec, router, repo_map: str, recipes: str = "") -> Plan:
     """Запросить план у heavy с картой репозитория и проверить его граф."""
     messages = [{"role": "system", "content": "Составь небольшие проверяемые шаги. Каждый шаг меняет один файл или функцию. Верни JSON."},
-                {"role": "user", "content": spec.model_dump_json() + "\nКарта репозитория:\n" + repo_map}]
+                {"role": "user", "content": spec.model_dump_json() + "\nКарта репозитория:\n" + repo_map
+                 + "\nРецепты:\n" + recipes}]
     return router.chat("heavy", messages, schema=Plan, think=True).parsed
