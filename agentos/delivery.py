@@ -167,5 +167,8 @@ def run_orchestrated(prompt: str, router, data_dir: str | Path, *, workspace: st
         encoding="utf-8",
     )
     ensure_delivery_files(ws, spec.stack)
+    from .cold_start import cold_start
+    if not cold_start(ws.root, sandbox_image, sb.memory, sb.cpus):
+        return Delivery("cold_start_failed", ws.root, report, None, results)
     archive = archive_workspace(ws, data / "deliveries" / (ws.root.name + ".zip"))
     return Delivery("done", ws.root, report, archive, results)
