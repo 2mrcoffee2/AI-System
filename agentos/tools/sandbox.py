@@ -107,11 +107,20 @@ class DockerExecutor(Executor):
             staged = Path(directory)
             for relative in allowed_files or []:
                 source = self.ws.resolve(relative)
-                if not source.is_file():
+                if not source.exists():
                     raise ToolError(f"Разрешённый файл не найден: {relative}")
-                target = staged / relative
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source, target)
+                files = source.rglob("*") if source.is_dir() else [source]
+                for file in files:
+                    if not file.is_file() or file.is_symlink():
+                        continue
+                    path = file.relative_to(self.ws.root).as_posix()
+                    try:
+                        self.ws.resolve(path)
+                    except ToolError:
+                        continue
+                    target = staged / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(file, target)
             name = f"agentos-tool-{uuid.uuid4().hex[:8]}"
             command = self.build_command("", name,
                                          readonly_mounts=[(root, "/tool"), (staged, "/work")],

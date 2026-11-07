@@ -31,6 +31,8 @@ class ToolRights(BaseModel):
     @classmethod
     def safe_files(cls, values: list[str]) -> list[str]:
         for value in values:
+            if value.startswith("$") and re.fullmatch(r"\$[a-z][a-z0-9_]*", value):
+                continue
             path = PurePosixPath(value)
             if (not value or path.is_absolute() or PureWindowsPath(value).drive
                     or ".." in path.parts or "\\" in value
@@ -100,8 +102,17 @@ def run_generated_tool(directory: str | Path, ws: Workspace, sandbox_cfg, argume
     if missing:
         raise ToolError("Не заданы аргументы: " + ", ".join(missing))
     executor = DockerExecutor(ws, sandbox_cfg.image, sandbox_cfg.memory, sandbox_cfg.cpus, False)
+    allowed_files = []
+    for entry in manifest.rights.files:
+        if entry.startswith("$"):
+            value = arguments.get(entry[1:])
+            if not isinstance(value, str):
+                raise ToolError(f"Нужен строковый путь в аргументе {entry[1:]}")
+            allowed_files.append(value)
+        else:
+            allowed_files.append(entry)
     result = executor.run_tool_json(Path(directory), json.dumps(arguments, ensure_ascii=False),
-                                    sandbox_cfg.max_timeout_s, manifest.rights.files)
+                                    sandbox_cfg.max_timeout_s, allowed_files)
     if result.exit_code != 0 or result.timed_out:
         raise ToolError(f"Инструмент завершился с кодом {result.exit_code}: {result.stderr[:400]}")
     try:

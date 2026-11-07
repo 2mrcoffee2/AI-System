@@ -74,3 +74,16 @@ rights: {network: false, files: [allowed.txt]}
     assert "--network" in command and command[command.index("--network") + 1] == "none"
     assert not any(str(ws.root) in part for part in command)
     assert kwargs["input"] == '{"query": "test"}'
+
+
+def test_dynamic_file_right_rejects_escape(tmp_path):
+    root = make_tool(tmp_path, """name: sample_tool
+version: 0.1.0
+description: Пример
+input_schema: {type: object, required: [path]}
+output_schema: {type: object}
+rights: {network: false, files: [$path]}
+""")
+    ws = Workspace(tmp_path / "workspace")
+    with pytest.raises(Exception, match="за пределы"):
+        run_generated_tool(root, ws, SandboxCfg(), {"path": "../secret"})
