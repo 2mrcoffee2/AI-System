@@ -43,7 +43,8 @@ def archive_workspace(ws: Workspace, output: Path) -> Path:
             if not path.is_file() or path.is_symlink():
                 continue
             rel = path.relative_to(ws.root).as_posix()
-            if any(part in {".agentos-deps", ".agentos-node", "node_modules", ".git"}
+            if any(part in {".agentos-deps", ".agentos-node", "node_modules", ".git",
+                            "__pycache__", ".pytest_cache", ".venv"}
                    for part in Path(rel).parts):
                 continue
             try:
