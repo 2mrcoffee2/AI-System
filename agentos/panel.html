@@ -30,6 +30,7 @@
     <section class="panel">
       <h2>Проекты</h2><div id="projects"></div>
       <label for="project-path">Папка Windows</label><input id="project-path" placeholder="D:\Projects\shop">
+      <button id="browse-folders" class="secondary">Обзор подпапок</button><div id="folder-list"></div>
       <button id="choose-folder" class="secondary">Выбрать папку Windows</button>
       <label for="project-name">Название</label><input id="project-name">
       <div class="row"><select id="project-mode"><option value="mirror">Mirror</option><option value="direct">Direct</option></select><select id="project-template"><option value="empty">Пустой</option><option value="python">Python</option><option value="node">Node</option></select></div>
@@ -209,6 +210,17 @@ async function selectTask(id) {
 $('connect').onclick = async () => { token = $('token').value; sessionStorage.setItem('agentos-token', token); try { await refreshList(); showError(''); } catch (error) { showError(error); } };
 $('create').onclick = async () => { try { const task = await api('/tasks', { method: 'POST', body: JSON.stringify({ request: $('request').value, criteria: $('criteria').value, mode: $('mode').value, role: $('role').value, verify: $('verify').value, project_id: currentProject }) }); await refreshList(); await selectTask(task.id); showError(''); } catch (error) { showError(error); } };
 $('choose-folder').onclick = async () => { try { const result = await api('/fs/select-windows', { method: 'POST' }); $('project-path').value = result.path; } catch (error) { showError(error); } };
+$('browse-folders').onclick = async () => { try {
+  const path = $('project-path').value.trim();
+  const result = await api('/fs/browse' + (path ? '?path=' + encodeURIComponent(path) : ''));
+  $('folder-list').replaceChildren();
+  for (const folder of result.directories) {
+    const row = document.createElement('div'); row.className = 'item'; row.textContent = folder;
+    row.onclick = () => { $('project-path').value = folder; $('browse-folders').click(); };
+    $('folder-list').append(row);
+  }
+  showError('');
+} catch (error) { showError(error); } };
 $('add-project').onclick = async () => { try { const project = await api('/projects', { method: 'POST', body: JSON.stringify({ path: $('project-path').value, name: $('project-name').value, mode: $('project-mode').value, template: $('project-template').value }) }); await selectProject(project.id); showError(''); } catch (error) { showError(error); } };
 for (const tab of ['tasks', 'files', 'changes', 'settings']) $('tab-' + tab).onclick = () => showProjectTab(tab).catch(showError);
 $('apply-changes').onclick = async () => { if (!syncPlan || !currentProject) return; try { const result = await api('/projects/' + currentProject + '/changes', { method: 'POST', body: JSON.stringify({ digest: syncPlan.digest, approved: true }) }); $('project-view').textContent = JSON.stringify(result, null, 2); $('apply-changes').classList.add('hidden'); } catch (error) { showError(error); } };
