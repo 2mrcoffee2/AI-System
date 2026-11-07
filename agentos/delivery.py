@@ -61,7 +61,8 @@ def run_orchestrated(prompt: str, router, data_dir: str | Path, *, workspace: st
     ws = Workspace(workspace or data / "projects" / uuid.uuid4().hex)
     registry = ToolRegistry()
     register_fs_tools(registry, ws)
-    repo_map = registry.call("repo_map", {"max_chars": 6000}).output
+    repo_budget = min(12_000, max(3_000, router.role("heavy").num_ctx // 3))
+    repo_map = registry.call("repo_map", {"max_chars": repo_budget}).output
     spec = intake(prompt, router, no_ask=no_ask, ask=ask)
     sandbox_image = image_for_stack(spec.stack, router.cfg.sandbox.image)
     recipes = RecipeManager(router.cfg.root / "skills", Store(data / "state.sqlite"), router)

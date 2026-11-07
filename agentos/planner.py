@@ -50,6 +50,6 @@ def build_plan(spec: Spec, router, repo_map: str, recipes: str = "") -> Plan:
     """Запросить план у heavy с картой репозитория и проверить его граф."""
     context = ContextBuilder(max(256, router.role("heavy").num_ctx // 2)).build(
         spec=spec.model_dump_json(), repo_map=repo_map, recipes=recipes)
-    messages = [{"role": "system", "content": "Составь небольшие проверяемые шаги. Каждый шаг меняет один файл или функцию. Верни JSON."},
+    messages = [{"role": "system", "content": "Разбей проект на модули и небольшие проверяемые шаги с зависимостями. Каждый шаг меняет один файл или функцию; дифф шага должен быть небольшим. Верни JSON."},
                 {"role": "user", "content": context}]
     return router.chat("heavy", messages, schema=Plan, think=True).parsed

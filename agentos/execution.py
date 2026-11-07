@@ -29,6 +29,7 @@ def execute_plan(plan: Plan, router, workspace: str | Path, data_dir: str | Path
                  review: Callable[[PlanStep, str], bool] | None = None,
                  recover: Callable[[PlanStep, str], str] | None = None,
                  sandbox_image: str | None = None,
+                 max_diff_chars: int = 12_000,
                  ) -> list[dict]:
     """Выполнить готовые шаги; при ошибке вернуть рабочую папку к предыдущему снимку."""
     ws = Workspace(workspace)
@@ -50,8 +51,12 @@ def execute_plan(plan: Plan, router, workspace: str | Path, data_dir: str | Path
         except Exception:
             snaps.rollback(before)
             raise
-        if status == "done" and not snaps.diff_since(before):
-            status = "no_changes"
+        if status == "done":
+            diff = snaps.diff_since(before)
+            if not diff:
+                status = "no_changes"
+            elif len(diff) > max_diff_chars:
+                status = "diff_too_large"
         if status == "done" and review is not None:
             diff = snaps.diff_since(before)
             if not review(ready, diff):
@@ -63,6 +68,8 @@ def execute_plan(plan: Plan, router, workspace: str | Path, data_dir: str | Path
                 diff = snaps.diff_since(before)
                 if not diff:
                     status = "no_changes"
+                elif len(diff) > max_diff_chars:
+                    status = "diff_too_large"
                 elif review is not None and not review(ready, diff):
                     status = "critic_failed"
         if status != "done":
