@@ -4,6 +4,7 @@ import os
 import time
 import threading
 import re
+import hashlib
 from dataclasses import asdict
 from pathlib import Path
 from pydantic import BaseModel, Field
@@ -20,6 +21,7 @@ from .generated_registry import GeneratedRegistry
 from .tool_lifecycle import ToolLifecycle
 from .project import load_project
 from .web_tools import WebClient, register_web_tools
+from .docs_research import DocsResearch, register_docs_tools
 
 
 class FinishArgs(BaseModel):
@@ -85,6 +87,10 @@ class TaskService:
             confirm=lambda text: bool(confirm and confirm("web_request", {"text": text})),
         )
         register_web_tools(reg, web)
+        if hasattr(self.router, "embed"):
+            project_key = hashlib.sha256(str(ws.root).encode("utf-8")).hexdigest()
+            register_docs_tools(reg, DocsResearch(self.root / "docs" / project_key / "index.sqlite",
+                                                  self.router, web))
         indexer = None
         if use_memory and hasattr(self.router, "embed"):
             indexer = RepoIndexer(ws, VectorIndex(self.store.path, self.router))
@@ -177,7 +183,7 @@ class TaskService:
                             messages.append({"role": "user", "content": "Вы повторяете одинаковое действие. Смените подход."})
                         action = self.store.begin_action(task, {"stage": "tool", "step": step, "tool": name, "arguments": args})
                         tool = reg.get(name)
-                        web_request = name in {"web_search", "web_fetch"}
+                        web_request = name in {"web_search", "web_fetch", "study_library"}
                         needs_approval = ((isinstance(executor, LocalExecutor) and (project.is_open or not web_request))
                                           or (autonomy == "ask-always" and (project.is_open or not web_request))
                                           or (autonomy == "ask-risky" and (project.is_open or not web_request)
