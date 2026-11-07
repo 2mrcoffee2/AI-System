@@ -522,7 +522,15 @@ def cmd_project(router, args) -> int:
     action = args.project_action
     if action == "add":
         identifier = registry.add(args.name, args.path, args.mode, template=args.template)
-        print(f"Проект {identifier} импортирован; режим {args.mode}")
+        row = registry.show(identifier)
+        if args.mode == "mirror":
+            import json
+            manifest = service.root / "projects" / identifier / "sync-manifest.json"
+            copied = len(json.loads(manifest.read_text(encoding="utf-8"))["files"])
+            print(f"Проект {identifier}: скопировано файлов {copied}; рабочая папка {row['wsl_path']}")
+        else:
+            print(f"Проект {identifier}: работа прямо в {row['windows_path']}")
+            print("Предупреждение: direct может быть медленным на диске Windows")
     elif action == "list":
         for row in registry.list(include_archived=args.all):
             print(f"{row['id']}  {row['name']}  {row['windows_path']}  "
