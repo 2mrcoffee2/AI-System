@@ -129,6 +129,26 @@ class DockerExecutor(Executor):
             raise ToolError(f"Docker не смог запустить инструмент: {result.stderr[:400]}")
         return ExecResult(result.returncode, result.stdout, result.stderr)
 
+    def run_tool_tests(self, tool_root: Path, timeout_s: int) -> ExecResult:
+        """Проверить сгенерированный код внутри Docker без монтирования проекта."""
+        if self.allow_network:
+            raise ToolError("Тесты инструмента требуют Docker без сети.")
+        with tempfile.TemporaryDirectory(prefix="agentos-tool-test-") as directory:
+            name = f"agentos-tool-test-{uuid.uuid4().hex[:8]}"
+            command = self.build_command("", name,
+                                         readonly_mounts=[(tool_root.resolve(), "/tool"),
+                                                          (Path(directory), "/work")],
+                                         executable=["python", "-m", "pytest", "-q",
+                                                     "-p", "no:cacheprovider", "/tool/tests"],
+                                         mount_workspace=False)
+            try:
+                result = subprocess.run(command, capture_output=True, text=True,
+                                        errors="replace", timeout=timeout_s)
+            except subprocess.TimeoutExpired as error:
+                subprocess.run(["docker", "kill", name], capture_output=True)
+                return ExecResult(-9, _txt(error.stdout), _txt(error.stderr), timed_out=True)
+        return ExecResult(result.returncode, result.stdout, result.stderr)
+
     def run(self, cmd: str, timeout_s: int) -> ExecResult:
         self.ws.assert_no_secrets()
         name = f"agentos-{uuid.uuid4().hex[:8]}"
