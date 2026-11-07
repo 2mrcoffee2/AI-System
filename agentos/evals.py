@@ -99,7 +99,8 @@ def _file_digest(ws: Workspace) -> dict[str, str]:
     return result
 
 
-def run_eval_task(task: EvalTask, router, role: str, data_dir: str | Path) -> dict:
+def run_eval_task(task: EvalTask, router, role: str, data_dir: str | Path,
+                  use_memory: bool = True) -> dict:
     """Запустить агента, затем скрытые проверки и записать измерения."""
     data = Path(data_dir).resolve()
     ws = stage_eval(task, data / "workspaces" / (task.id + "-" + uuid.uuid4().hex[:8]))
@@ -107,7 +108,8 @@ def run_eval_task(task: EvalTask, router, role: str, data_dir: str | Path) -> di
     service = TaskService(router, data)
     started = time.monotonic()
     task_id = service.run(task.prompt, role=role, max_steps=task.meta.max_steps,
-                          timeout_s=task.meta.timeout_s, verify=task.meta.verify, workspace=ws.root)
+                          timeout_s=task.meta.timeout_s, verify=task.meta.verify,
+                          workspace=ws.root, use_memory=use_memory)
     elapsed = time.monotonic() - started
     with service.store.connection() as db:
         status = db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()[0]
@@ -124,7 +126,8 @@ def run_eval_task(task: EvalTask, router, role: str, data_dir: str | Path) -> di
     events = service.store.events(task_id, limit=1000)
     metrics = [json.loads(event["payload"]) for event in events
                if event["component"] == "model_metrics"]
-    return {"id": task.id, "task_id": task_id, "role": role, "success": success,
+    return {"id": task.id, "task_id": task_id, "role": role, "memory": use_memory,
+            "success": success,
             "status": status, "changed": changed, "hidden_passed": hidden_passed,
             "steps": len([event for event in events if event["component"] == "checkpoint"]),
             "prompt_tokens": sum(item.get("prompt_tokens", 0) for item in metrics),

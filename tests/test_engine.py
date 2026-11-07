@@ -174,3 +174,21 @@ def test_episodic_summary_is_saved_and_indexed(tmp_path):
         assert db.execute("SELECT text FROM summaries WHERE task_id=?", (task,)).fetchone()[0] == "создан файл"
     from agentos.memory import VectorIndex
     assert VectorIndex(service.store.path, service.router).search("файл")[0]["path"] == f"episodes/{task}.md"
+
+
+def test_memory_can_be_disabled_for_ab_eval(tmp_path):
+    class Fake:
+        cfg = Config.model_validate({"roles": {"coder": {"model": "coder"},
+                                               "small": {"model": "small"}}})
+
+        def chat(self, role, messages, **kwargs):
+            assert role == "coder"
+            return ChatResult(role, role, "план")
+
+        def embed(self, texts):
+            raise AssertionError("Эмбеддинг не должен вызываться")
+
+    service = TaskService(Fake(), tmp_path / "data")
+    task = service.run("задача", max_steps=0, use_memory=False)
+    with service.store.connection() as db:
+        assert db.execute("SELECT 1 FROM summaries WHERE task_id=?", (task,)).fetchone() is None

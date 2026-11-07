@@ -259,12 +259,14 @@ def cmd_eval(router, args):
     results = []
     for task in tasks:
         for _ in range(args.repeat):
-            row = run_eval_task(task, router, args.role, router.cfg.root / "evals" / "runs")
+            row = run_eval_task(task, router, args.role, router.cfg.root / "evals" / "runs",
+                                use_memory=args.memory)
             results.append(row)
             print(f"{row['id']:<24} {row['status']:<18} {'успех' if row['success'] else 'провал'} "
                   f"ходы={row['steps']} токены={row['prompt_tokens'] + row['completion_tokens']} "
                   f"время={row['elapsed_s']}с")
-    output = router.cfg.root / "evals" / "results" / f"{datetime.now():%Y%m%d-%H%M%S}-{args.role}.json"
+    mode = "memory" if args.memory else "no-memory"
+    output = router.cfg.root / "evals" / "results" / f"{datetime.now():%Y%m%d-%H%M%S}-{args.role}-{mode}.json"
     print(f"Результаты: {save_eval_results(results, output)}")
     return 0
 
@@ -332,6 +334,9 @@ def main(argv: list[str] | None = None) -> int:
     ev.add_argument("--tasks", nargs="*")
     ev.add_argument("--role", default="fast")
     ev.add_argument("--repeat", type=int, default=1)
+    memory = ev.add_mutually_exclusive_group()
+    memory.add_argument("--memory", dest="memory", action="store_true", default=True)
+    memory.add_argument("--no-memory", dest="memory", action="store_false")
     ev.set_defaults(fn=cmd_eval, eval_action="run")
     evsub = ev.add_subparsers(dest="eval_action")
     evcompare = evsub.add_parser("compare")

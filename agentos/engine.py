@@ -54,7 +54,8 @@ class TaskService:
 
     def run(self, request="", criteria="", role="coder", max_steps=24, timeout_s=1800,
             executor_factory=None, verify="auto", max_verify_attempts=3, resume=None,
-            autonomy="autonomous-in-sandbox", confirm=None, workspace=None, think=None):
+            autonomy="autonomous-in-sandbox", confirm=None, workspace=None, think=None,
+            use_memory=True):
         if autonomy not in {"ask-always", "ask-risky", "autonomous-in-sandbox"}:
             raise ValueError("Неизвестный уровень автономности")
         task = resume or self.store.create(request, criteria)
@@ -69,7 +70,7 @@ class TaskService:
         reg = ToolRegistry()
         register_fs_tools(reg, ws)
         indexer = None
-        if hasattr(self.router, "embed"):
+        if use_memory and hasattr(self.router, "embed"):
             indexer = RepoIndexer(ws, VectorIndex(self.store.path, self.router))
             for file in ws.root.rglob("*"):
                 if file.is_file() and file.suffix in {".py", ".md"}:
@@ -200,7 +201,8 @@ class TaskService:
             self.store.transition(task, "error")
             return task
         finally:
-            self._remember(task, request, messages)
+            if use_memory:
+                self._remember(task, request, messages)
 
     def _remember(self, task: str, request: str, messages: list[dict]) -> None:
         """Сохранить локальную сводку завершённой задачи и её эмбеддинг."""
