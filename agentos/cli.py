@@ -660,7 +660,9 @@ def cmd_message(router, args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from . import __version__
     p = argparse.ArgumentParser(prog="agentos", description="Agent-OS")
+    p.add_argument("--version", action="version", version=f"agentos {__version__}")
     p.add_argument("--config", help="путь к config.yaml")
     sub = p.add_subparsers(dest="cmd", required=True)
 
