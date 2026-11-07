@@ -1,0 +1,190 @@
+"""Ограниченные веб-поиск и загрузка на хосте с проверкой каждого адреса."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from html.parser import HTMLParser
+import http.client
+import ipaddress
+import socket
+import ssl
+from urllib.parse import quote, unquote, urljoin, urlsplit
+import xml.etree.ElementTree as ET
+
+from .privacy import scan
+from .project import Project
+from .config import Config
+from .tools.base import ToolError
+
+
+class WebBlocked(ToolError):
+    """Адрес или запрос отклонён политикой веб-доступа."""
+
+
+@dataclass(frozen=True)
+class WebPage:
+    url: str
+    markdown: str
+    fetched_at: str
+
+
+@dataclass(frozen=True)
+class SearchHit:
+    title: str
+    url: str
+    description: str
+
+
+class _Markdown(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.suppressed = 0
+        self.links: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in {"script", "style", "noscript"}:
+            self.suppressed += 1
+        elif not self.suppressed and tag == "a":
+            self.parts.append("[")
+            self.links.append(dict(attrs).get("href", ""))
+        elif not self.suppressed and tag in {"h1", "h2", "h3"}:
+            self.parts.append("\n" + "#" * int(tag[1]) + " ")
+        elif not self.suppressed and tag in {"p", "div", "br", "li", "h1", "h2", "h3"}:
+            self.parts.append("\n" + ("- " if tag == "li" else ""))
+
+    def handle_endtag(self, tag):
+        if tag in {"script", "style", "noscript"} and self.suppressed:
+            self.suppressed -= 1
+        elif not self.suppressed and tag == "a" and self.links:
+            self.parts.append("](" + self.links.pop() + ")")
+        elif not self.suppressed and tag in {"p", "div", "li", "h1", "h2", "h3"}:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if not self.suppressed:
+            self.parts.append(data)
+
+    def text(self) -> str:
+        return "\n".join(line.strip() for line in "".join(self.parts).splitlines() if line.strip())
+
+
+def _resolve_public(host: str) -> list[str]:
+    try:
+        addresses = {item[4][0] for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
+    except OSError as error:
+        raise WebBlocked("Не удалось разрешить адрес сайта") from error
+    if not addresses:
+        raise WebBlocked("Адрес не разрешён DNS")
+    return sorted(addresses)
+
+
+def _public_address(url: str, resolver) -> tuple[str, str, int]:
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError as error:
+        raise WebBlocked("Некорректный адрес сайта") from error
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+        raise WebBlocked("Разрешены только публичные HTTP(S)-адреса без учётных данных")
+    host = parsed.hostname.rstrip(".").lower()
+    if host == "localhost" or host.endswith(".localhost") or host.endswith(".local"):
+        raise WebBlocked("Локальные адреса запрещены")
+    try:
+        ips = [host] if ipaddress.ip_address(host) else []
+    except ValueError:
+        ips = resolver(host)
+    try:
+        public = bool(ips) and all(ipaddress.ip_address(ip).is_global for ip in ips)
+    except ValueError as error:
+        raise WebBlocked("DNS вернул некорректный IP-адрес") from error
+    if not public:
+        raise WebBlocked("Частные, локальные и link-local адреса запрещены")
+    return host, ips[0], port
+
+
+def _pinned_fetch(url: str, ip: str, max_bytes: int, timeout_s: float):
+    """Подключиться к проверенному IP, сохранив исходное имя для TLS и Host."""
+    parsed = urlsplit(url)
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    host = parsed.hostname
+    context = ssl.create_default_context()
+    connection = (http.client.HTTPSConnection(host, port, timeout=timeout_s, context=context)
+                  if parsed.scheme == "https" else http.client.HTTPConnection(host, port, timeout=timeout_s))
+    sock = socket.create_connection((ip, port), timeout=timeout_s)
+    connection.sock = (context.wrap_socket(sock, server_hostname=host)
+                       if parsed.scheme == "https" else sock)
+    target = parsed.path or "/"
+    if parsed.query:
+        target += "?" + parsed.query
+    try:
+        connection.request("GET", target, headers={"Host": host, "User-Agent": "Agent-OS/0.1"})
+        response = connection.getresponse()
+        body = response.read(max_bytes + 1)
+        return response.status, {key.lower(): value for key, value in response.getheaders()}, body
+    finally:
+        connection.close()
+
+
+class WebClient:
+    def __init__(self, cfg: Config, project: Project, confirm=None,
+                 resolver=_resolve_public, fetcher=_pinned_fetch,
+                 max_bytes: int = 2_000_000, timeout_s: float = 15):
+        self.cfg = cfg
+        self.project = project
+        self.confirm = confirm
+        self.resolver = resolver
+        self.fetcher = fetcher
+        self.max_bytes = max_bytes
+        self.timeout_s = timeout_s
+
+    def _authorize(self, text: str) -> None:
+        decoded = text
+        for _ in range(3):
+            decoded = unquote(decoded)
+        findings = scan(decoded, self.cfg.projects.sensitive_terms)
+        if findings:
+            raise WebBlocked("В запросе обнаружены секреты или конфиденциальные данные")
+        if not self.project.is_open and not (self.confirm and self.confirm(text)):
+            raise WebBlocked("Веб-запрос не подтверждён человеком")
+
+    def _fetch(self, url: str) -> tuple[str, bytes, str]:
+        for _ in range(6):
+            self._authorize(url)
+            _, ip, _ = _public_address(url, self.resolver)
+            try:
+                status, headers, body = self.fetcher(url, ip, self.max_bytes, self.timeout_s)
+            except (OSError, TimeoutError) as error:
+                raise WebBlocked(f"Ошибка загрузки сайта: {type(error).__name__}") from error
+            headers = {key.lower(): value for key, value in headers.items()}
+            if 300 <= status < 400 and "location" in headers:
+                url = urljoin(url, headers["location"])
+                continue
+            if 300 <= status < 400:
+                raise WebBlocked("Сайт вернул перенаправление без адреса")
+            if status >= 400:
+                raise WebBlocked(f"Сайт вернул HTTP {status}")
+            if len(body) > self.max_bytes:
+                raise WebBlocked("Ответ сайта превышает лимит размера")
+            return url, body, headers.get("content-type", "")
+        raise WebBlocked("Слишком много перенаправлений")
+
+    def fetch(self, url: str) -> WebPage:
+        final_url, body, content_type = self._fetch(url)
+        if content_type and not any(kind in content_type.lower() for kind in ("text/", "html", "xml", "json")):
+            raise WebBlocked("Поддерживаются только текстовые страницы")
+        text = body.decode("utf-8", "replace")
+        if "html" in content_type or text.lstrip().lower().startswith("<!doctype html"):
+            parser = _Markdown()
+            parser.feed(text)
+            text = parser.text()
+        return WebPage(final_url, text[:self.max_bytes], datetime.now(timezone.utc).isoformat())
+
+    def search(self, query: str, limit: int = 10) -> list[SearchHit]:
+        url = "https://www.bing.com/search?format=rss&q=" + quote(query)
+        _, body, _ = self._fetch(url)
+        root = ET.fromstring(body)
+        return [SearchHit(item.findtext("title", ""), item.findtext("link", ""),
+                          item.findtext("description", ""))
+                for item in root.findall("./channel/item")[:max(1, min(limit, 20))]]
