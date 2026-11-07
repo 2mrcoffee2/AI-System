@@ -1,0 +1,250 @@
+"""Локальный API и последовательный воркер задач Agent-OS."""
+
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import os
+from pathlib import Path
+import threading
+import uuid
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from .engine import TaskService
+from .state import Store
+
+
+class NewTask(BaseModel):
+    request: str = Field(min_length=1, max_length=20000)
+    criteria: str = Field(default="", max_length=4000)
+    mode: str = Field(default="confidential", pattern="^(confidential|open)$")
+    role: str = Field(default="coder", pattern="^(fast|coder|heavy)$")
+    verify: str = Field(default="auto", max_length=500)
+
+
+class ApprovalDecision(BaseModel):
+    approval_id: str
+    approved: bool
+
+
+class _Approval:
+    def __init__(self, name: str, arguments: dict):
+        self.id = uuid.uuid4().hex
+        self.name = name
+        self.arguments = arguments
+        self.answer: bool | None = None
+        self.ready = threading.Event()
+
+
+class PanelWorker:
+    """Один поток исполнения; подтверждения и отмена приходят через API."""
+
+    def __init__(self, router, data_dir: Path):
+        self.router = router
+        self.data_dir = data_dir
+        self.store = Store(data_dir / "state.sqlite")
+        self.pending: dict[str, _Approval] = {}
+        self.cancel_events: dict[str, threading.Event] = {}
+        self.lock = threading.Lock()
+        self.wake = threading.Event()
+        self.stop_event = threading.Event()
+        self.thread: threading.Thread | None = None
+        with self.store.connection() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS panel_jobs(
+                task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+                role TEXT NOT NULL, verify TEXT NOT NULL)""")
+
+    def start(self) -> None:
+        if self.thread and self.thread.is_alive():
+            return
+        self.store.recover()
+        with self.store.connection() as db:
+            rows = db.execute("""SELECT id FROM tasks WHERE status='interrupted'
+                AND id IN (SELECT task_id FROM panel_jobs)""").fetchall()
+        for row in rows:
+            self.store.transition(row["id"], "queued")
+        self.thread = threading.Thread(target=self._loop, daemon=True, name="agentos-panel-worker")
+        self.thread.start()
+
+    def stop(self) -> None:
+        self.stop_event.set()
+        self.wake.set()
+        with self.lock:
+            for approval in self.pending.values():
+                approval.answer = False
+                approval.ready.set()
+        if self.thread:
+            self.thread.join(timeout=2)
+
+    def add(self, task: NewTask) -> str:
+        task_id = self.store.create(task.request, task.criteria)
+        workspace = self.data_dir / "projects" / task_id
+        workspace.mkdir(parents=True, exist_ok=True)
+        (workspace / ".agentos-project.yaml").write_text(
+            f"mode: {task.mode}\n", encoding="utf-8", newline="\n")
+        with self.store.connection() as db:
+            db.execute("INSERT INTO panel_jobs VALUES(?,?,?)", (task_id, task.role, task.verify))
+        self.wake.set()
+        return task_id
+
+    def approvals(self, task_id: str) -> list[dict]:
+        with self.lock:
+            return [{"approval_id": item.id, "name": item.name, "arguments": item.arguments}
+                    for key, item in self.pending.items() if key == task_id]
+
+    def decide(self, task_id: str, decision: ApprovalDecision) -> bool:
+        with self.lock:
+            approval = self.pending.get(task_id)
+            if not approval or approval.id != decision.approval_id:
+                return False
+            approval.answer = decision.approved
+            approval.ready.set()
+            return True
+
+    def cancel(self, task_id: str) -> None:
+        task = self.store.task(task_id)
+        if task["status"] in {"queued", "interrupted"}:
+            self.store.transition(task_id, "cancelled")
+        elif task["status"] in {"running", "awaiting_approval"}:
+            self.cancel_events.setdefault(task_id, threading.Event()).set()
+        with self.lock:
+            approval = self.pending.get(task_id)
+            if approval:
+                approval.answer = False
+                approval.ready.set()
+
+    def _confirm(self, task_id: str, name: str, arguments: dict) -> bool:
+        approval = _Approval(name, arguments)
+        with self.lock:
+            self.pending[task_id] = approval
+        with self.store.connection() as db:
+            self.store._event(db, task_id, "approval", {"id": approval.id, "name": name})
+        while not approval.ready.wait(0.5):
+            if self.stop_event.is_set() or self.cancel_events[task_id].is_set():
+                break
+        with self.lock:
+            self.pending.pop(task_id, None)
+        return approval.answer is True and not self.cancel_events[task_id].is_set()
+
+    def _loop(self) -> None:
+        while not self.stop_event.is_set():
+            row = self.store.claim_next(panel_only=True)
+            if row is None:
+                self.wake.wait(0.5)
+                self.wake.clear()
+                continue
+            task_id = row["id"]
+            with self.store.connection() as db:
+                job = db.execute("SELECT * FROM panel_jobs WHERE task_id=?", (task_id,)).fetchone()
+            if job is None:
+                self.store.transition(task_id, "interrupted")
+                continue
+            cancel = self.cancel_events.setdefault(task_id, threading.Event())
+            if cancel.is_set():
+                self.store.transition(task_id, "cancelled")
+                continue
+            try:
+                service = TaskService(self.router, self.data_dir)
+                service.run(resume=task_id, role=job["role"], verify=job["verify"],
+                            workspace=self.data_dir / "projects" / task_id,
+                            confirm=lambda name, args: self._confirm(task_id, name, args),
+                            cancel_event=cancel)
+            except Exception as error:
+                with self.store.connection() as db:
+                    self.store._event(db, task_id, "error", {"type": type(error).__name__})
+                self.store.transition(task_id, "error")
+            finally:
+                self.cancel_events.pop(task_id, None)
+
+
+def create_app(router, data_dir: str | Path, token: str | None = None) -> FastAPI:
+    """Создать API, доступный только с токеном владельца."""
+    secret = token or os.environ.get("AGENTOS_PANEL_TOKEN", "")
+    if not secret:
+        raise ValueError("Задайте AGENTOS_PANEL_TOKEN в .env")
+    worker = PanelWorker(router, Path(data_dir).expanduser().resolve())
+    app = FastAPI(title="Agent-OS")
+    app.state.worker = worker
+
+    def authorize(authorization: str | None = Header(default=None)) -> None:
+        value = authorization or ""
+        if not value.startswith("Bearer ") or not hmac.compare_digest(value[7:], secret):
+            raise HTTPException(401, "Нужен токен панели")
+
+    @app.on_event("startup")
+    def startup() -> None:
+        worker.start()
+
+    @app.on_event("shutdown")
+    def shutdown() -> None:
+        worker.stop()
+
+    @app.post("/tasks", dependencies=[Depends(authorize)])
+    def create_task(task: NewTask) -> dict:
+        return {"id": worker.add(task)}
+
+    @app.get("/tasks", dependencies=[Depends(authorize)])
+    def list_tasks() -> list[dict]:
+        with worker.store.connection() as db:
+            return [dict(row) for row in db.execute(
+                "SELECT id,request,status,created FROM tasks ORDER BY created DESC LIMIT 100")]
+
+    @app.get("/tasks/{task_id}", dependencies=[Depends(authorize)])
+    def get_task(task_id: str) -> dict:
+        try:
+            task = worker.store.task(task_id)
+        except KeyError as error:
+            raise HTTPException(404, "Задача не найдена") from error
+        report = worker.data_dir / "projects" / task_id / "REPORT.md"
+        return {**task, "approvals": worker.approvals(task_id),
+                "report": report.read_text(encoding="utf-8") if report.is_file() else None}
+
+    @app.get("/tasks/{task_id}/events", dependencies=[Depends(authorize)])
+    async def events(task_id: str, request: Request, after: int = 0):
+        try:
+            worker.store.task(task_id)
+        except KeyError as error:
+            raise HTTPException(404, "Задача не найдена") from error
+
+        async def stream():
+            cursor = after
+            while not await request.is_disconnected():
+                rows = worker.store.events(task_id, after=cursor)
+                for row in rows:
+                    cursor = row["sequence"]
+                    yield f"id: {cursor}\nevent: update\ndata: {json.dumps(row, ensure_ascii=False)}\n\n"
+                await asyncio.sleep(0.5)
+
+        return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store"})
+
+    @app.post("/tasks/{task_id}/approve", dependencies=[Depends(authorize)])
+    def approve(task_id: str, decision: ApprovalDecision) -> dict:
+        if not worker.decide(task_id, decision):
+            raise HTTPException(404, "Подтверждение не найдено")
+        return {"ok": True}
+
+    @app.post("/tasks/{task_id}/cancel", dependencies=[Depends(authorize)])
+    def cancel(task_id: str) -> dict:
+        try:
+            worker.cancel(task_id)
+        except KeyError as error:
+            raise HTTPException(404, "Задача не найдена") from error
+        return {"ok": True}
+
+    @app.get("/evals", dependencies=[Depends(authorize)])
+    def evals() -> list[dict]:
+        results = router.cfg.root / "evals" / "results"
+        output = []
+        for path in sorted(results.glob("*.json"), reverse=True)[:20]:
+            try:
+                output.append({"name": path.name, "result": json.loads(path.read_text(encoding="utf-8"))})
+            except (OSError, ValueError):
+                continue
+        return output
+
+    return app

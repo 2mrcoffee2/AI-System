@@ -67,7 +67,7 @@ class TaskService:
     def run(self, request="", criteria="", role="coder", max_steps=24, timeout_s=1800,
             executor_factory=None, verify="auto", max_verify_attempts=3, resume=None,
             autonomy="autonomous-in-sandbox", confirm=None, workspace=None, think=None,
-            use_memory=True, web_client=None):
+            use_memory=True, web_client=None, cancel_event=None):
         if autonomy not in {"ask-always", "ask-risky", "autonomous-in-sandbox"}:
             raise ValueError("Неизвестный уровень автономности")
         task = resume or self.store.create(request, criteria)
@@ -143,6 +143,9 @@ class TaskService:
                 self.store.finish_action(plan_action, {"plan": plan.content})
                 messages.append({"role": "user", "content": "План: " + plan.content})
             for step in range(start_step, start_step + max_steps):
+                if cancel_event is not None and cancel_event.is_set():
+                    self.store.transition(task, "cancelled")
+                    return task
                 if time.monotonic() - started > timeout_s:
                     self.store.transition(task, "budget_time")
                     return task
@@ -162,6 +165,9 @@ class TaskService:
                 self.store.finish_action(action, {"message": msg})
                 if calls:
                     for call in calls:
+                        if cancel_event is not None and cancel_event.is_set():
+                            self.store.transition(task, "cancelled")
+                            return task
                         if hasattr(call, "name"):
                             name, args = call.name, call.arguments
                         else:
@@ -219,6 +225,9 @@ class TaskService:
                 if indexer is not None:
                     indexer.update_from_snapshot(snaps, before)
                 verify_cmd = "python -m pytest -q -p no:cacheprovider" if verify == "auto" else verify
+                if cancel_event is not None and cancel_event.is_set():
+                    self.store.transition(task, "cancelled")
+                    return task
                 action = self.store.begin_action(task, {"stage": "verify", "step": step, "command": verify_cmd})
                 result = executor.run(verify_cmd, min(sb.default_timeout_s, max(1, int(timeout_s - (time.monotonic()-started)))))
                 self.store.finish_action(action, asdict(result))

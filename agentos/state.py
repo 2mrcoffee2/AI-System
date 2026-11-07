@@ -72,10 +72,14 @@ class Store:
             return [dict(row) for row in db.execute(
                 "SELECT * FROM tasks WHERE status='queued' ORDER BY created, id")]
 
-    def claim_next(self) -> dict | None:
+    def claim_next(self, panel_only: bool = False) -> dict | None:
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM tasks WHERE status='queued' ORDER BY created, id LIMIT 1").fetchone()
+            if panel_only:
+                row = db.execute("""SELECT tasks.* FROM tasks JOIN panel_jobs ON panel_jobs.task_id=tasks.id
+                    WHERE tasks.status='queued' ORDER BY tasks.created,tasks.id LIMIT 1""").fetchone()
+            else:
+                row = db.execute("SELECT * FROM tasks WHERE status='queued' ORDER BY created, id LIMIT 1").fetchone()
             if row is None:
                 return None
             db.execute("UPDATE tasks SET status='running' WHERE id=?", (row["id"],))
