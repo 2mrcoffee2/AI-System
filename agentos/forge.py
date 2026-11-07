@@ -121,4 +121,6 @@ def run_generated_tool(directory: str | Path, ws: Workspace, sandbox_cfg, argume
         raise ToolError("Инструмент вернул некорректный JSON.") from error
     if not isinstance(output, dict):
         raise ToolError("Инструмент должен вернуть JSON-объект.")
+    if isinstance(output.get("error"), str):
+        raise ToolError(output["error"][:400])
     return output
