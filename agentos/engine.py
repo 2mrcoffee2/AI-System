@@ -7,12 +7,14 @@ import re
 from dataclasses import asdict
 from pathlib import Path
 from pydantic import BaseModel, Field
-from .tools.base import Tool, ToolResult
+from .tools.base import Tool, ToolError, ToolResult
 from .state import Store
 from .router import ContextOverflow, estimate_tokens
 from .tools import Workspace, ToolRegistry, LocalExecutor, Snapshots, build_executor
 from .tools.fs import register_fs_tools
 from .tools.sandbox import register_shell_tools
+from .code_index import RepoIndexer, register_find_code
+from .memory import VectorIndex
 
 
 class FinishArgs(BaseModel):
@@ -66,6 +68,16 @@ class TaskService:
         snaps.ensure_repo()
         reg = ToolRegistry()
         register_fs_tools(reg, ws)
+        indexer = None
+        if hasattr(self.router, "embed"):
+            indexer = RepoIndexer(ws, VectorIndex(self.store.path, self.router))
+            for file in ws.root.rglob("*"):
+                if file.is_file() and file.suffix in {".py", ".md"}:
+                    try:
+                        indexer.update_path(file.relative_to(ws.root).as_posix())
+                    except ToolError:
+                        continue
+            register_find_code(reg, indexer)
         sb = self.router.cfg.sandbox
         executor = executor_factory(ws) if executor_factory else build_executor(self.router.cfg, ws)
         register_shell_tools(reg, executor, sb.default_timeout_s, sb.max_timeout_s)
@@ -148,10 +160,16 @@ class TaskService:
                             self.store.transition(task, "stuck")
                             return task
                     else:
+                        before = snaps.head()
                         snaps.snapshot(f"ход {step}")
+                        if indexer is not None:
+                            indexer.update_from_snapshot(snaps, before)
                         self.store.save_checkpoint(task, step, messages)
                         continue
+                before = snaps.head()
                 snaps.snapshot(f"ход {step}")
+                if indexer is not None:
+                    indexer.update_from_snapshot(snaps, before)
                 verify_cmd = "python -m pytest -q -p no:cacheprovider" if verify == "auto" else verify
                 action = self.store.begin_action(task, {"stage": "verify", "step": step, "command": verify_cmd})
                 result = executor.run(verify_cmd, min(sb.default_timeout_s, max(1, int(timeout_s - (time.monotonic()-started)))))
