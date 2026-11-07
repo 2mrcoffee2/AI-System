@@ -376,6 +376,44 @@ def cmd_scene(router, args) -> int:
     return 0 if result.status == "done" else 1
 
 
+def cmd_message(router, args) -> int:
+    """Управлять контактами и черновиками; отправка требует интерактивного подтверждения."""
+    from .communications import CommStore
+    from .drafting import generate_draft
+    from .outbox import Outbox, sync_email_unsubscribes
+
+    data_dir = Path(os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser()
+    store = CommStore(data_dir / "communications.sqlite")
+    if args.message_action == "contact":
+        print(store.add_contact(args.name, args.channel, args.address,
+                                args.consented_at, args.consent_source))
+    elif args.message_action == "template":
+        store.save_template(args.name, args.body)
+        print("Шаблон сохранён")
+    elif args.message_action == "draft":
+        print(generate_draft(store, router, args.contact_id, args.template,
+                             args.topic, args.tone))
+    elif args.message_action == "preview":
+        print(Outbox(store).preview(args.draft_id))
+    elif args.message_action == "send":
+        if not sys.stdin.isatty():
+            raise ValueError("Отправка требует интерактивного терминала")
+
+        def confirm(text):
+            print("=== ТОЧНЫЙ ТЕКСТ И АДРЕС ОТПРАВКИ ===")
+            print(text)
+            print("====================================")
+            return input("Отправить? [y/N] ").strip().lower() in ("y", "yes", "д", "да")
+
+        print(Outbox(store).send(args.draft_id, confirm))
+    elif args.message_action == "unsubscribe":
+        store.unsubscribe(args.contact_id)
+        print("Получатель отписан")
+    else:
+        print(f"Отписаны по IMAP: {sync_email_unsubscribes(store)}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="agentos", description="Agent-OS")
     p.add_argument("--config", help="путь к config.yaml")
@@ -448,6 +486,34 @@ def main(argv: list[str] | None = None) -> int:
     scene.add_argument("--dimensions", type=float, nargs=3, metavar=("X", "Y", "Z"))
     scene.set_defaults(fn=cmd_scene)
 
+    message = sub.add_parser("message", help="контакты, черновики и подтверждаемая отправка")
+    msg_sub = message.add_subparsers(dest="message_action", required=True)
+    contact = msg_sub.add_parser("contact")
+    contact.add_argument("name")
+    contact.add_argument("channel", choices=["email", "telegram"])
+    contact.add_argument("address")
+    contact.add_argument("--consented-at", required=True)
+    contact.add_argument("--consent-source", required=True)
+    contact.set_defaults(fn=cmd_message)
+    template = msg_sub.add_parser("template")
+    template.add_argument("name")
+    template.add_argument("body")
+    template.set_defaults(fn=cmd_message)
+    draft = msg_sub.add_parser("draft")
+    draft.add_argument("contact_id")
+    draft.add_argument("template")
+    draft.add_argument("topic")
+    draft.add_argument("--tone", default="нейтральный")
+    draft.set_defaults(fn=cmd_message)
+    for action in ("preview", "send"):
+        command = msg_sub.add_parser(action)
+        command.add_argument("draft_id")
+        command.set_defaults(fn=cmd_message)
+    unsubscribe = msg_sub.add_parser("unsubscribe")
+    unsubscribe.add_argument("contact_id")
+    unsubscribe.set_defaults(fn=cmd_message)
+    msg_sub.add_parser("sync-imap").set_defaults(fn=cmd_message)
+
     sub.add_parser("ping", help="проверить связь с Ollama").set_defaults(fn=cmd_ping)
     sub.add_parser("roles", help="роли и установлены ли их модели").set_defaults(fn=cmd_roles)
 
@@ -494,7 +560,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         router = Router(load_config(args.config))
         return args.fn(router, args)
-    except (AgentOSError, ToolError) as e:
+    except (AgentOSError, ToolError, ValueError, PermissionError, KeyError, RuntimeError) as e:
         print(f"Ошибка: {e}", file=sys.stderr)
         return 1
     except FileNotFoundError as e:
