@@ -818,10 +818,12 @@ def main(argv: list[str] | None = None) -> int:
         router = Router(load_config(args.config))
         return args.fn(router, args)
     except (AgentOSError, ToolError, ValueError, PermissionError, KeyError, RuntimeError) as e:
-        print(f"Ошибка: {e}", file=sys.stderr)
+        from .errors import format_error
+        print(format_error(e), file=sys.stderr)
         return 1
     except (FileNotFoundError, FileExistsError) as e:
-        print(f"Ошибка: {e}", file=sys.stderr)
+        from .errors import format_error
+        print(format_error(e), file=sys.stderr)
         return 1
 
 
