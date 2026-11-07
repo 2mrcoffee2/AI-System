@@ -170,8 +170,13 @@ class WebClient:
 
     def _authorize(self, text: str) -> None:
         decoded = text
-        for _ in range(3):
-            decoded = unquote(decoded)
+        for _ in range(8):
+            next_text = unquote(decoded)
+            if next_text == decoded:
+                break
+            decoded = next_text
+        else:
+            raise WebBlocked("Слишком много уровней кодирования адреса")
         terms = list(self.cfg.projects.sensitive_terms)
         if not self.project.is_open:
             terms.append(self.project.name)
