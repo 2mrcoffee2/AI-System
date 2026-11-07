@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import difflib
 import hashlib
 import json
 import os
@@ -120,7 +121,17 @@ class ProjectSync:
             if before == after:
                 continue
             action = "delete" if after is None else ("add" if before is None else "modify")
-            changes.append({"path": relative, "action": action, "before": before, "after": after})
+            old_path = _safe_path(self.source, relative)
+            new_path = _safe_path(self.work, relative)
+            try:
+                old = old_path.read_text(encoding="utf-8").splitlines(keepends=True) if old_path.is_file() and old_path.stat().st_size < 256_000 else []
+                new = new_path.read_text(encoding="utf-8").splitlines(keepends=True) if new_path.is_file() and new_path.stat().st_size < 256_000 else []
+                preview = "".join(difflib.unified_diff(old, new, fromfile="Windows/" + relative,
+                                                      tofile="Копия/" + relative))[:24_000]
+            except (UnicodeError, OSError):
+                preview = "Двоичный файл или предпросмотр недоступен"
+            changes.append({"path": relative, "action": action, "before": before,
+                            "after": after, "diff": preview})
         payload = json.dumps(changes, ensure_ascii=False, sort_keys=True).encode("utf-8")
         return {"changes": changes, "digest": hashlib.sha256(payload).hexdigest()}
 

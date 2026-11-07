@@ -47,6 +47,11 @@ class ApprovalDecision(BaseModel):
     approved: bool
 
 
+class SyncDecision(BaseModel):
+    digest: str
+    approved: bool
+
+
 class _Approval:
     def __init__(self, name: str, arguments: dict):
         self.id = uuid.uuid4().hex
@@ -63,6 +68,7 @@ class PanelWorker:
         self.router = router
         self.data_dir = data_dir
         self.store = Store(data_dir / "state.sqlite")
+        self.projects = ProjectRegistry(self.store, data_dir, router.cfg)
         self.pending: dict[str, _Approval] = {}
         self.cancel_events: dict[str, threading.Event] = {}
         self.lock = threading.Lock()
@@ -97,11 +103,15 @@ class PanelWorker:
             self.thread.join(timeout=2)
 
     def add(self, task: NewTask) -> str:
-        task_id = self.store.create(task.request, task.criteria)
-        workspace = self.data_dir / "projects" / task_id
-        workspace.mkdir(parents=True, exist_ok=True)
-        (workspace / ".agentos-project.yaml").write_text(
-            f"mode: {task.mode}\n", encoding="utf-8", newline="\n")
+        project = self.projects.show(task.project_id) if task.project_id else None
+        if project and project["archived"]:
+            raise ValueError("Архивный проект недоступен")
+        task_id = self.store.create(task.request, task.criteria, project_id=task.project_id)
+        if not project:
+            workspace = self.data_dir / "projects" / task_id
+            workspace.mkdir(parents=True, exist_ok=True)
+            (workspace / ".agentos-project.yaml").write_text(
+                f"mode: {task.mode}\n", encoding="utf-8", newline="\n")
         with self.store.connection() as db:
             db.execute("INSERT INTO panel_jobs VALUES(?,?,?)", (task_id, task.role, task.verify))
         self.wake.set()
@@ -159,7 +169,9 @@ class PanelWorker:
 
     def _preview_diff(self, task_id: str, name: str, arguments: dict) -> str:
         try:
-            target = Workspace(self.data_dir / "projects" / task_id).resolve(arguments["path"])
+            project_id = self.store.task(task_id)["project_id"]
+            root = self.projects.show(project_id)["wsl_path"] if project_id else self.data_dir / "projects" / task_id
+            target = Workspace(root).resolve(arguments["path"])
             old = target.read_text(encoding="utf-8") if target.is_file() else ""
             if name == "write_file":
                 new = arguments["content"]
@@ -196,7 +208,7 @@ class PanelWorker:
             try:
                 service = TaskService(self.router, self.data_dir)
                 service.run(resume=task_id, role=job["role"], verify=job["verify"],
-                            workspace=self.data_dir / "projects" / task_id,
+                            workspace=(None if row["project_id"] else self.data_dir / "projects" / task_id),
                             confirm=lambda name, args: self._confirm(task_id, name, args),
                             autonomy="ask-risky", cancel_event=cancel,
                             interrupt_event=self.stop_event)
@@ -319,13 +331,20 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
 
     @app.post("/tasks", dependencies=[Depends(authorize)])
     def create_task(task: NewTask) -> dict:
-        return {"id": worker.add(task)}
+        try:
+            return {"id": worker.add(task)}
+        except KeyError as error:
+            raise HTTPException(404, "Проект не найден") from error
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
 
     @app.get("/tasks", dependencies=[Depends(authorize)])
-    def list_tasks() -> list[dict]:
+    def list_tasks(project_id: str | None = None) -> list[dict]:
         with worker.store.connection() as db:
             return [dict(row) for row in db.execute(
-                "SELECT id,request,status,created FROM tasks ORDER BY created DESC LIMIT 100")]
+                "SELECT id,request,status,created,project_id FROM tasks "
+                "WHERE (? IS NULL OR project_id=?) ORDER BY created DESC LIMIT 100",
+                (project_id, project_id))]
 
     @app.get("/tasks/{task_id}", dependencies=[Depends(authorize)])
     def get_task(task_id: str) -> dict:
@@ -333,7 +352,9 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             task = worker.store.task(task_id)
         except KeyError as error:
             raise HTTPException(404, "Задача не найдена") from error
-        report = worker.data_dir / "projects" / task_id / "REPORT.md"
+        root = (Path(projects.show(task["project_id"])["wsl_path"])
+                if task["project_id"] else worker.data_dir / "projects" / task_id)
+        report = root / "REPORT.md"
         return {**task, "approvals": worker.approvals(task_id),
                 "report": report.read_text(encoding="utf-8") if report.is_file() else None}
 
@@ -369,6 +390,64 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
         except KeyError as error:
             raise HTTPException(404, "Задача не найдена") from error
         return {"ok": True}
+
+    def project_sync(project_id: str):
+        from .project_sync import ProjectSync
+        project = projects.show(project_id)
+        if project["mode_sync"] != "mirror":
+            raise HTTPException(400, "Для direct синхронизация не нужна")
+        with worker.store.connection() as db:
+            busy = db.execute("SELECT 1 FROM tasks WHERE project_id=? AND status IN "
+                              "('running','awaiting_approval','pause_requested')", (project_id,)).fetchone()
+        if busy:
+            raise HTTPException(409, "Дождитесь завершения активной задачи")
+        source = to_wsl_path(project["windows_path"], repo_root=router.cfg.root,
+                             data_dir=worker.data_dir)
+        return ProjectSync(source, project["wsl_path"],
+                           worker.data_dir / "projects" / project_id,
+                           router.cfg.projects.max_sync_file_mb)
+
+    @app.get("/projects/{project_id}/changes", dependencies=[Depends(authorize)])
+    def changes(project_id: str) -> dict:
+        try:
+            return project_sync(project_id).plan()
+        except KeyError as error:
+            raise HTTPException(404, "Проект не найден") from error
+        except (ValueError, RuntimeError) as error:
+            raise HTTPException(400, str(error)) from error
+
+    @app.post("/projects/{project_id}/changes", dependencies=[Depends(authorize)])
+    def apply_changes(project_id: str, decision: SyncDecision) -> dict:
+        try:
+            return project_sync(project_id).sync_out(decision.digest,
+                                                       lambda _: decision.approved)
+        except KeyError as error:
+            raise HTTPException(404, "Проект не найден") from error
+        except (ValueError, RuntimeError) as error:
+            raise HTTPException(400, str(error)) from error
+
+    @app.get("/projects/{project_id}/files", dependencies=[Depends(authorize)])
+    def project_files(project_id: str, path: str = "") -> dict:
+        try:
+            root = Path(projects.show(project_id)["wsl_path"])
+            target = Workspace(root).resolve(path or ".")
+            if target.is_dir():
+                entries = []
+                for item in sorted(target.iterdir()):
+                    try:
+                        Workspace(root).resolve(item.relative_to(root).as_posix())
+                    except ToolError:
+                        continue
+                    if not item.is_symlink():
+                        entries.append(item.name)
+                return {"path": path, "entries": entries}
+            if target.stat().st_size > 256_000:
+                raise ValueError("Файл слишком велик для просмотра")
+            return {"path": path, "content": target.read_text(encoding="utf-8")}
+        except KeyError as error:
+            raise HTTPException(404, "Проект не найден") from error
+        except (ValueError, ToolError, OSError, UnicodeError) as error:
+            raise HTTPException(400, str(error)) from error
 
     @app.get("/evals", dependencies=[Depends(authorize)])
     def evals() -> list[dict]:
