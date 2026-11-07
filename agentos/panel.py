@@ -134,6 +134,7 @@ class PanelWorker:
         approval = _Approval(name, arguments)
         with self.lock:
             self.pending[task_id] = approval
+        self.store.transition(task_id, "awaiting_approval")
         with self.store.connection() as db:
             self.store._event(db, task_id, "approval", {"id": approval.id, "name": name})
         while not approval.ready.wait(0.5):
@@ -141,6 +142,8 @@ class PanelWorker:
                 break
         with self.lock:
             self.pending.pop(task_id, None)
+        if self.store.task(task_id)["status"] == "awaiting_approval":
+            self.store.transition(task_id, "running")
         return approval.answer is True and not self.cancel_events[task_id].is_set()
 
     def _preview_diff(self, task_id: str, name: str, arguments: dict) -> str:

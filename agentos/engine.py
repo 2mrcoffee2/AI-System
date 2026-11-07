@@ -226,6 +226,12 @@ class TaskService:
                             messages.append({"role": "user", "content": "Три ошибки инструментов подряд. Смените подход."})
                         self.store.finish_action(action, asdict(result))
                         messages.append({"role": "tool", "tool_name": name, "content": result.output})
+                        if interrupt_event is not None and interrupt_event.is_set():
+                            self.store.transition(task, "interrupted")
+                            return task
+                        if cancel_event is not None and cancel_event.is_set():
+                            self.store.transition(task, "cancelled")
+                            return task
                         if repeat_count >= 6:
                             self.store.transition(task, "stuck")
                             return task

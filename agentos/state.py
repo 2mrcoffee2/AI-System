@@ -137,7 +137,7 @@ class Store:
             current = row["status"]
             if status != current and status not in TRANSITIONS.get(current, set()):
                 raise ValueError(f"Недопустимый переход: {current} → {status}")
-            pid = os.getpid() if status == "running" else None
+            pid = os.getpid() if status in {"running", "awaiting_approval", "pause_requested"} else None
             db.execute("UPDATE tasks SET status=?,owner_pid=?,owner_start=? WHERE id=?",
                        (status, pid, _process_start(pid) if pid else None, task_id))
             self._event(db, task_id, "state", {"status": status})
@@ -162,10 +162,10 @@ class Store:
     def recover(self, panel_only: bool = False):
         with self.connection() as db:
             if panel_only:
-                rows = db.execute("""SELECT id,owner_pid,owner_start FROM tasks WHERE status IN ('running','pause_requested')
+                rows = db.execute("""SELECT id,owner_pid,owner_start FROM tasks WHERE status IN ('running','pause_requested','awaiting_approval')
                     AND id IN (SELECT task_id FROM panel_jobs)""").fetchall()
             else:
-                rows = db.execute("SELECT id,owner_pid,owner_start FROM tasks WHERE status IN ('running','pause_requested')").fetchall()
+                rows = db.execute("SELECT id,owner_pid,owner_start FROM tasks WHERE status IN ('running','pause_requested','awaiting_approval')").fetchall()
             rows = [row for row in rows if not _owner_alive(row["owner_pid"], row["owner_start"])]
             for row in rows:
                 db.execute("UPDATE actions SET status='unknown' WHERE task_id=? AND status='running'",
