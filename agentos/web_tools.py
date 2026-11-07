@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
 from html.parser import HTMLParser
 import http.client
 import ipaddress
 import socket
 import ssl
 import time
+from pathlib import Path
 from urllib.parse import quote, unquote, urljoin, urlsplit
 import xml.etree.ElementTree as ET
 import json
@@ -168,6 +170,16 @@ class WebClient:
         self.max_bytes = max_bytes
         self.timeout_s = timeout_s
 
+    def _audit(self, event: str, text: str, **details) -> None:
+        path = Path(self.cfg.root) / "logs" / "web_audit.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        record = {"timestamp": datetime.now(timezone.utc).isoformat(), "event": event,
+                  "project": self.project.name,
+                  "request_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                  **details}
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+
     def _authorize(self, text: str) -> None:
         decoded = text
         for _ in range(8):
@@ -176,27 +188,40 @@ class WebClient:
                 break
             decoded = next_text
         else:
+            self._audit("blocked", text, reason="encoding")
             raise WebBlocked("Слишком много уровней кодирования адреса")
         terms = list(self.cfg.projects.sensitive_terms)
         if not self.project.is_open:
             terms.append(self.project.name)
         findings = scan(decoded, terms)
         if findings:
+            self._audit("blocked", text, reason="privacy")
             raise WebBlocked("В запросе обнаружены секреты или конфиденциальные данные")
         if not self.project.is_open and not (self.confirm and self.confirm(text)):
+            self._audit("declined", text)
             raise WebBlocked("Веб-запрос не подтверждён человеком")
+        self._audit("approved", text)
 
     def _fetch(self, url: str) -> tuple[str, bytes, str]:
         deadline = time.monotonic() + self.timeout_s
         for _ in range(6):
             self._authorize(url)
-            _, ip, _ = _public_address(url, self.resolver)
+            try:
+                _, ip, _ = _public_address(url, self.resolver)
+            except WebBlocked:
+                self._audit("blocked", url, reason="address")
+                raise
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise WebBlocked("Превышено время загрузки сайта")
             try:
+                self._audit("sent", url)
                 status, headers, body = self.fetcher(url, ip, self.max_bytes, remaining)
+            except WebBlocked:
+                self._audit("error", url, error="WebBlocked")
+                raise
             except (OSError, TimeoutError) as error:
+                self._audit("error", url, error=type(error).__name__)
                 raise WebBlocked(f"Ошибка загрузки сайта: {type(error).__name__}") from error
             headers = {key.lower(): value for key, value in headers.items()}
             if 300 <= status < 400 and "location" in headers:
@@ -205,9 +230,12 @@ class WebClient:
             if 300 <= status < 400:
                 raise WebBlocked("Сайт вернул перенаправление без адреса")
             if status >= 400:
+                self._audit("error", url, status=status)
                 raise WebBlocked(f"Сайт вернул HTTP {status}")
             if len(body) > self.max_bytes:
+                self._audit("blocked", url, reason="size")
                 raise WebBlocked("Ответ сайта превышает лимит размера")
+            self._audit("ok", url, status=status, bytes=len(body))
             return url, body, headers.get("content-type", "")
         raise WebBlocked("Слишком много перенаправлений")
 
