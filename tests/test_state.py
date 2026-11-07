@@ -44,5 +44,5 @@ def test_migration_preserves_old_task(tmp_path):
     migrated.save_summary(task_id, "сводка")
     migrated.save_recipe("python-cli", "рецепт")
     with migrated.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 9
     assert migrated.recipes()[0]["name"] == "python-cli"

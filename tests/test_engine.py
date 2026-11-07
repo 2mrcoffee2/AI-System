@@ -1,11 +1,19 @@
 import sys
 import shlex
+import pytest
 from types import SimpleNamespace
 from agentos.config import Config
 from agentos.router import ChatResult
 from agentos.engine import TaskService, compact_history
 from agentos.tools.sandbox import LocalExecutor
 from agentos.tools.sandbox import ExecResult
+
+
+@pytest.fixture(autouse=True)
+def fake_critic(monkeypatch):
+    """Независимая модель Critic проверяется отдельно от цикла задачи."""
+    from agentos.critic import Verdict
+    monkeypatch.setattr("agentos.critic.review_step", lambda *args, **kwargs: Verdict.model_validate({"pass": True}))
 
 def test_repair_loop(tmp_path):
     def calls(*items):
@@ -23,7 +31,8 @@ def test_repair_loop(tmp_path):
             return ChatResult(role, "fake", msg['content'], raw={"message": msg})
     class TestExecutor(LocalExecutor):
         def run(self, cmd, timeout_s):
-            return super().run(cmd.replace("python -m", shlex.quote(sys.executable) + " -m"), timeout_s)
+            executable = f'"{sys.executable}"' if sys.platform == "win32" else shlex.quote(sys.executable)
+            return super().run(cmd.replace("python -m", executable + " -m"), timeout_s)
     service = TaskService(Fake(), tmp_path / 'data')
     task = service.run('Создай сложение', executor_factory=TestExecutor,
                        confirm=lambda name, arguments: True)

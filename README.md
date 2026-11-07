@@ -16,6 +16,12 @@
 
 ## Установка в WSL (Ubuntu)
 
+CI проверяет Ubuntu с Python 3.12. Обычные unit-тесты также поддерживаются в Windows с
+Python 3.12: `.\.venv\Scripts\python.exe -m pytest -q`. Режим `sandbox.mode: local`
+использует Bash в Linux и `cmd.exe` в Windows; это отладочный режим без изоляции.
+Docker-песочница запускает Linux-контейнер с отключённой сетью и непривилегированным
+пользователем: UID/GID хоста в Linux, `1000:1000` в Windows.
+
 Рабочая копия должна находиться в WSL `~/agent-os`. Обмен изменениями с GitHub выполняйте через `git push` и `git pull`; не копируйте исходники вручную через Windows-диск.
 
 В Ubuntu:
@@ -52,7 +58,10 @@ agentos chat fast "Напиши функцию дедупликации спис
 
 ## Облако (по умолчанию закрыто)
 
-1. В `config.yaml`: `cloud.enabled: true`, ключ в `.env` (`GEMINI_API_KEY=...`).
+1. Для личного включения скопируйте `config.yaml` в исключённый из Git `config.local.yaml`,
+   задайте там `cloud.enabled: true` и установите `AGENTOS_CONFIG` в путь к этому файлу.
+   Ключ храните только в `.env` (`GEMINI_API_KEY=...`). Поставляемый `config.yaml`
+   оставляйте с `cloud.enabled: false`.
 2. В папке проекта файл `.agentos-project.yaml` с `mode: open`. Без него проект `confidential`.
 3. Названия проектов и кодовые имена впишите в `projects.sensitive_terms`: запрос с ними не уйдёт никогда.
 4. `agentos cloud --project ~/my-open-project "Напиши функцию ..."` покажет точный текст и спросит `[y/N]`.

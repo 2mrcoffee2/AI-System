@@ -31,12 +31,19 @@ def reg(ws):
 
 
 # ---------- workspace ----------
-def test_workspace_blocks_escape(ws, tmp_path):
+def test_workspace_blocks_escape(ws, tmp_path, monkeypatch):
     for bad in ("../x", "/etc/passwd", "a/../../x"):
         with pytest.raises(ToolError, match="за пределы"):
             ws.resolve(bad)
     (tmp_path / "secret.txt").write_text("s")
-    (ws.root / "link").symlink_to(tmp_path / "secret.txt")
+    try:
+        (ws.root / "link").symlink_to(tmp_path / "secret.txt")
+    except OSError as error:
+        if os.name != "nt" or getattr(error, "winerror", None) != 1314:
+            raise
+        from pathlib import Path
+        original = Path.is_symlink
+        monkeypatch.setattr(Path, "is_symlink", lambda path: path == ws.root / "link" or original(path))
     with pytest.raises(ToolError, match="Символические ссылки запрещены"):
         # Символическая ссылка отвергается отдельно от обхода через ..
         ws.resolve("link")                       # симлинк наружу
@@ -213,7 +220,8 @@ def test_repo_map_budget(reg):
 def test_local_executor_runs_in_workspace(ws):
     ex = LocalExecutor(ws)
     (ws.root / "marker.txt").write_text("x")
-    res = ex.run("ls && echo err >&2; exit 3", 10)
+    command = "dir && echo err >&2 && exit /b 3" if os.name == "nt" else "ls && echo err >&2; exit 3"
+    res = ex.run(command, 10)
     assert res.exit_code == 3 and "marker.txt" in res.stdout and "err" in res.stderr
     text = res.format(10)
     assert "код возврата: 3" in text and "--- stderr ---" in text
@@ -221,7 +229,8 @@ def test_local_executor_runs_in_workspace(ws):
 
 def test_local_executor_timeout_kills_children(ws):
     ex = LocalExecutor(ws)
-    res = ex.run("sleep 30 & sleep 30", 1)
+    command = "powershell -NoProfile -Command Start-Sleep 30" if os.name == "nt" else "sleep 30 & sleep 30"
+    res = ex.run(command, 1)
     assert res.timed_out and "ТАЙМ-АУТ" in res.format(1)
 
 
@@ -232,7 +241,8 @@ def test_docker_command_flags(ws):
     assert cmd[:3] == ["docker", "run", "--rm"]
     assert "--network none" in joined and "--cap-drop ALL" in joined
     assert "--memory 1g" in joined and "--cpus 1.5" in joined and "no-new-privileges" in joined
-    assert f"{ws.root}:/work" in cmd and f"{os.getuid()}:{os.getgid()}" in joined
+    expected_user = f"{os.getuid()}:{os.getgid()}" if os.name != "nt" else "1000:1000"
+    assert f"{ws.root}:/work" in cmd and expected_user in joined
     assert cmd[-4:] == ["img:1", "bash", "-c", "pytest -q"]
     assert "--network" not in " ".join(DockerExecutor(ws, "i", allow_network=True).build_command("x", "n"))
 
@@ -297,11 +307,12 @@ def test_stage2_end_to_end(tmp_path):
                                    "from calc import add\n\ndef test_add():\n    assert add(2, 3) == 5\n"}).ok
     first = snaps.snapshot("черновик")
 
-    run = reg.call("run_command", {"cmd": f"{shlex.quote(sys.executable)} -m pytest -q -p no:cacheprovider"})
+    executable = f'"{sys.executable}"' if os.name == "nt" else shlex.quote(sys.executable)
+    run = reg.call("run_command", {"cmd": f"{executable} -m pytest -q -p no:cacheprovider"})
     assert run.ok and "assert -1 == 5" in run.output          # модель видит провал теста
 
     assert reg.call("edit_file", {"path": "calc.py", "old": "a - b", "new": "a + b"}).ok
-    run = reg.call("run_command", {"cmd": f"{shlex.quote(sys.executable)} -m pytest -q -p no:cacheprovider"})
+    run = reg.call("run_command", {"cmd": f"{executable} -m pytest -q -p no:cacheprovider"})
     assert "1 passed" in run.output
     assert "+    return a + b" in reg.call("git_diff", {"ref": first}).output
     assert snaps.snapshot("тест зелёный") and "тест зелёный" in reg.call("git_log", {}).output
@@ -311,7 +322,8 @@ def test_build_registry_respects_timeout_cap(tmp_path):
     cfg = Config.model_validate({"roles": {"fast": {"model": "m"}},
                                  "sandbox": {"mode": "local", "max_timeout_s": 1}})
     reg, _, _ = build_registry(cfg, tmp_path / "t")
-    out = reg.call("run_command", {"cmd": "sleep 20", "timeout_s": 999}).output
+    command = "powershell -NoProfile -Command Start-Sleep 20" if os.name == "nt" else "sleep 20"
+    out = reg.call("run_command", {"cmd": command, "timeout_s": 999}).output
     assert "ТАЙМ-АУТ" in out and "через 1 с" in out
 
 
@@ -349,7 +361,8 @@ def test_stale_pyc_does_not_hide_same_size_edit(tmp_path):
     module = ws.root / "value.py"
     module.write_text("X = 1\n")
     ex = LocalExecutor(ws)
-    cmd = "python -c " + repr("import value; print(value.X)")
+    cmd = "python -c " + ('"import value; print(value.X)"' if os.name == "nt" else
+                           repr("import value; print(value.X)"))
     assert ex.run(cmd, 10).stdout.strip() == "1"
     stamp = module.stat()
     module.write_text("X = 2\n")

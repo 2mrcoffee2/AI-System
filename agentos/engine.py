@@ -125,8 +125,9 @@ class TaskService:
         generated = None
         active_generated = {}
         generated_dir = self.router.cfg.root / "tools" / "generated"
-        if hasattr(self.router, "embed") and generated_dir.is_dir():
-            generated = GeneratedRegistry(generated_dir, self.root / "generated-index.sqlite", self.router)
+        if generated_dir.is_dir():
+            generated = GeneratedRegistry(generated_dir, self.root / "generated-index.sqlite", self.router,
+                                          use_memory=use_memory and hasattr(self.router, "embed"))
             generated.load_all()
 
             def find_tool(args: FindToolArgs) -> str:
@@ -350,7 +351,7 @@ class TaskService:
                 self.store._event(db, task, "memory_error", {"type": type(error).__name__})
 
     def _observed_chat(self, task, role, messages, stage="model", step=None, **kwargs):
-        model = self.router.role(role).model
+        model = self.router.cfg.roles[role].model
         started = time.monotonic()
         stop = threading.Event()
         def heartbeat():

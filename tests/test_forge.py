@@ -5,7 +5,7 @@ import pytest
 
 from agentos.forge import load_generated_tool, run_generated_tool
 from agentos.config import SandboxCfg
-from agentos.tools import Workspace
+from agentos.tools import ToolError, Workspace
 from agentos.tools import sandbox as sandbox_mod
 
 
@@ -13,7 +13,7 @@ def make_tool(tmp_path, manifest):
     root = tmp_path / "sample_tool"
     (root / "tests").mkdir(parents=True)
     (root / "main.py").write_text("print('{}')")
-    (root / "manifest.yaml").write_text(manifest)
+    (root / "manifest.yaml").write_text(manifest, encoding="utf-8")
     return root
 
 
@@ -61,7 +61,7 @@ rights: {network: false, files: [allowed.txt]}
 
     def fake_run(command, **kwargs):
         seen.append((command, kwargs))
-        staged = next(part.split(":", 1)[0] for part in command if part.endswith(":/work:ro"))
+        staged = next(part.removesuffix(":/work:ro") for part in command if part.endswith(":/work:ro"))
         from pathlib import Path
         assert (Path(staged) / "allowed.txt").read_text() == "public"
         assert not (Path(staged) / "private.txt").exists()
@@ -85,5 +85,5 @@ output_schema: {type: object}
 rights: {network: false, files: [$path]}
 """)
     ws = Workspace(tmp_path / "workspace")
-    with pytest.raises(Exception, match="за пределы"):
+    with pytest.raises(ToolError, match="за пределы"):
         run_generated_tool(root, ws, SandboxCfg(), {"path": "../secret"})

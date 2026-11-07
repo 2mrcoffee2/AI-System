@@ -69,7 +69,7 @@ def _iter_files(ws: Workspace, start):
         dirnames[:] = sorted(d for d in dirnames if not is_ignored_dir(d) and not (Path(dirpath) / d).is_symlink())
         for name in sorted(filenames):
             try:
-                yield ws.resolve(str((Path(dirpath) / name).relative_to(ws.root)))
+                yield ws.resolve((Path(dirpath) / name).relative_to(ws.root).as_posix())
             except ToolError:
                 continue
 
@@ -193,7 +193,7 @@ def register_fs_tools(reg: ToolRegistry, ws: Workspace) -> None:
                 return
             for e in sorted(d.iterdir(), key=lambda x: (x.is_file(), x.name.lower())):
                 try:
-                    ws.resolve(str(e.relative_to(ws.root)))
+                    ws.resolve(e.relative_to(ws.root).as_posix())
                 except ToolError:
                     continue
                 if e.is_dir() and is_ignored_dir(e.name):

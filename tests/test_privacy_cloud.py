@@ -164,3 +164,12 @@ def test_shipped_config_is_valid():
     cfg = load_config(Path(__file__).resolve().parent.parent / "config.yaml")
     assert {"fast", "coder", "heavy", "small", "embed"} <= set(cfg.roles)
     assert cfg.cloud.enabled is False
+
+
+def test_local_config_can_enable_cloud_without_changing_shipped_default(tmp_path, monkeypatch):
+    from pathlib import Path
+    local = tmp_path / "config.local.yaml"
+    local.write_text("roles:\n  fast:\n    model: m\ncloud:\n  enabled: true\n", encoding="utf-8")
+    monkeypatch.setenv("AGENTOS_CONFIG", str(local))
+    assert load_config().cloud.enabled is True
+    assert load_config(Path(__file__).resolve().parent.parent / "config.yaml").cloud.enabled is False

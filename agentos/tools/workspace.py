@@ -46,7 +46,7 @@ class Workspace:
 
     def rel(self, p: Path) -> str:
         r = p.resolve().relative_to(self.root)
-        return str(r) if str(r) != "." else "."
+        return r.as_posix() if str(r) != "." else "."
 
     def assert_no_secrets(self) -> None:
         """Не монтировать в песочницу рабочую папку с секретными env-файлами."""

@@ -11,6 +11,7 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import uuid
 from dataclasses import dataclass
@@ -56,16 +57,24 @@ class LocalExecutor(Executor):
 
     def run(self, cmd: str, timeout_s: int) -> ExecResult:
         self.ws.assert_no_secrets()
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        if os.name == "nt":
+            env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
         proc = subprocess.Popen(
-            ["bash", "-c", cmd], cwd=self.ws.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, errors="replace", start_new_session=True,
-            env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
+            cmd if os.name == "nt" else ["bash", "-c", cmd], shell=os.name == "nt",
+            cwd=self.ws.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8", errors="replace", start_new_session=True,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+            env=env,
         )
         try:
             out, err = proc.communicate(timeout=timeout_s)
             return ExecResult(proc.returncode, out, err)
         except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)  # убиваем всю группу, включая дочерние процессы
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+            else:
+                os.killpg(proc.pid, signal.SIGKILL)  # убиваем всю группу, включая дочерние процессы
             out, err = proc.communicate()
             return ExecResult(-9, out or "", err or "", timed_out=True)
 
@@ -87,7 +96,8 @@ class DockerExecutor(Executor):
             "-e", "PYTHONDONTWRITEBYTECODE=1",
             "-e", "PYTHONPATH=/work/.agentos-deps",
             "-e", "NODE_PATH=/work/.agentos-node/node_modules",
-            "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp",
+            "--user", f"{os.getuid()}:{os.getgid()}" if os.name != "nt" else "1000:1000",
+            "-e", "HOME=/tmp",
             "-w", "/work",
         ]
         if mount_workspace:
@@ -199,7 +209,7 @@ def _txt(x) -> str:
 
 
 class RunCommandArgs(BaseModel):
-    cmd: str = Field(description="Команда bash, выполняется в корне проекта (например: python -m pytest -q)")
+    cmd: str = Field(description="Команда оболочки песочницы, выполняется в корне проекта (например: python -m pytest -q)")
     timeout_s: int | None = Field(None, ge=1, description="Тайм-аут в секундах (по умолчанию из настроек)")
 
 
@@ -211,6 +221,6 @@ def register_shell_tools(reg: ToolRegistry, executor: Executor, default_timeout_
 
     reg.register(Tool(
         "run_command",
-        "Выполнить команду bash в изолированной песочнице в корне проекта: запуск скриптов, тестов, линтеров. Сеть выключена.",
+        "Выполнить команду в песочнице в корне проекта: запуск скриптов, тестов, линтеров. Сеть выключена.",
         RunCommandArgs, run_command, risky=True,
     ))

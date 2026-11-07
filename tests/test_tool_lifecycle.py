@@ -20,7 +20,7 @@ def test_promotion_requires_uses_and_human_confirmation(tmp_path, monkeypatch):
     (directory / "main.py").write_text("print('{}')")
     (directory / "manifest.yaml").write_text(
         "name: sample\nversion: 0.1.0\ndescription: пример\n"
-        "input_schema: {type: object}\noutput_schema: {type: object}\n")
+        "input_schema: {type: object}\noutput_schema: {type: object}\n", encoding="utf-8")
     store = Store(tmp_path / "state.sqlite")
     registry = GeneratedRegistry(root, tmp_path / "index.sqlite", Fake())
     registry.load_all()

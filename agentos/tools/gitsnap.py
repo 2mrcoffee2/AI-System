@@ -27,11 +27,13 @@ class Snapshots:
             raise ToolError("Каталог снапшотов должен находиться вне рабочей папки.")
 
     def _git(self, *args: str) -> str:
-        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1"}
+        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1",
+               "GIT_COMMIT_ENCODING": "UTF-8"}
         cmd = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
                "--git-dir=" + str(self.git_dir), "--work-tree=" + str(self.ws.root), *args]
         try:
-            p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=60, env=env)
+            p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=60, env=env)
         except FileNotFoundError as e:
             raise ToolError("git не установлен (sudo apt install git).") from e
         if p.returncode != 0:
@@ -44,7 +46,7 @@ class Snapshots:
         self.git_dir.parent.mkdir(parents=True, exist_ok=True)
         try:
             p = subprocess.run(["git", "init", "-q", "--bare", str(self.git_dir)],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, encoding="utf-8", timeout=60)
         except FileNotFoundError as e:
             raise ToolError("git не установлен (sudo apt install git).") from e
         if p.returncode != 0:

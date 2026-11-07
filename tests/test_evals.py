@@ -8,9 +8,9 @@ def make_task(tmp_path):
     root = tmp_path / "sample"
     (root / "setup").mkdir(parents=True)
     (root / "hidden_tests").mkdir()
-    (root / "task.md").write_text("Создайте файл result.py")
+    (root / "task.md").write_text("Создайте файл result.py", encoding="utf-8")
     (root / "meta.yaml").write_text("verify: python -m pytest -q\n")
-    (root / "setup" / "README.md").write_text("старт")
+    (root / "setup" / "README.md").write_text("старт", encoding="utf-8")
     (root / "hidden_tests" / "test_result.py").write_text("def test_result(): assert True")
     return root
 
