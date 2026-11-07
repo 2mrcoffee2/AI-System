@@ -15,8 +15,11 @@ def generate_draft(store: CommStore, router, contact_id: str, template_name: str
         raise ValueError("Получатель отписался")
     if not topic.strip() or len(topic) > 1000 or not tone.strip() or len(tone) > 100:
         raise ValueError("Укажите тему и краткий тон сообщения")
-    template = Template(store.template(template_name)).safe_substitute(
-        name=contact["name"], topic=topic, tone=tone)
+    try:
+        template = Template(store.template(template_name)).substitute(
+            name=contact["name"], topic=topic, tone=tone)
+    except (KeyError, ValueError) as error:
+        raise ValueError(f"В шаблоне неизвестное поле персонализации: {error}") from error
     prompt = ("Составь один черновик сообщения по шаблону. Не отправляй его. "
               f"Тон: {tone}. Имя получателя: {contact['name']}. Тема: {topic}.\n"
               f"Шаблон:\n{template}")
