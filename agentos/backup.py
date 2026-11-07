@@ -44,7 +44,15 @@ def create_backup(repo_root: str | Path, data_dir: str | Path, output: str | Pat
     manifest: dict[str, str] = {}
     with tempfile.TemporaryDirectory(prefix="agentos-backup-") as temporary:
         staged = Path(temporary)
-        files = _files(repo, data)
+        files = []
+        for source, name in _files(repo, data):
+            if source.suffix == ".sqlite":
+                target = staged / (hashlib.sha256(name.encode("utf-8")).hexdigest() + ".sqlite")
+                with sqlite3.connect(source) as original, sqlite3.connect(target) as copy:
+                    original.backup(copy)
+                files.append((target, name))
+            else:
+                files.append((source, name))
         for name in ("state.sqlite", "communications.sqlite"):
             source = data / name
             if not source.is_file():
