@@ -395,6 +395,31 @@ def cmd_project(router, args) -> int:
     elif action == "archive":
         registry.archive(args.id)
         print("Проект архивирован; файлы сохранены")
+    elif action in {"sync-in", "diff", "sync-out"}:
+        from .paths import to_wsl_path
+        from .project_sync import ProjectSync
+
+        row = registry.show(args.id)
+        if row["mode_sync"] != "mirror":
+            raise ValueError("Синхронизация доступна только для режима mirror")
+        source = to_wsl_path(row["windows_path"], repo_root=router.cfg.root,
+                             data_dir=service.root)
+        sync = ProjectSync(source, row["wsl_path"], service.root / "projects" / row["id"],
+                           router.cfg.projects.max_sync_file_mb)
+        if action == "sync-in":
+            print(sync.sync_in())
+        else:
+            import json
+            plan = sync.plan()
+            print(json.dumps(plan, ensure_ascii=False, indent=2))
+            if action == "sync-out":
+                if not sys.stdin.isatty():
+                    raise PermissionError("Перенос изменений требует интерактивного терминала")
+
+                def confirm(current):
+                    return input(f"Для применения введите {current['digest'][:12]}: ").strip() == current["digest"][:12]
+
+                print(sync.sync_out(plan["digest"], confirm))
     else:
         if not sys.stdin.isatty():
             raise PermissionError("Удаление записи требует интерактивного терминала")
@@ -507,6 +532,10 @@ def main(argv: list[str] | None = None) -> int:
     for action in ("use", "archive", "remove"):
         command = project_sub.add_parser(action)
         command.add_argument("id")
+        command.set_defaults(fn=cmd_project)
+    for action in ("sync-in", "diff", "sync-out"):
+        command = project_sub.add_parser(action)
+        command.add_argument("id", nargs="?")
         command.set_defaults(fn=cmd_project)
 
     run = sub.add_parser("run", help="выполнить программную задачу в Docker")

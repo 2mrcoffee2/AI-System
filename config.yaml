@@ -75,6 +75,7 @@ cloud:
 projects:
   default_mode: confidential   # confidential | open
   allowed_roots: []           # добавляйте корни командой agentos project allow
+  max_sync_file_mb: 50      # большие файлы остаются только в Windows
   # Слова, которые никогда не должны уйти в облако (названия проектов, кодовые имена, клиенты).
   sensitive_terms: []
 

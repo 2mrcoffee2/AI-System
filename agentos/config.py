@@ -43,6 +43,7 @@ class CloudCfg(BaseModel):
 class ProjectsCfg(BaseModel):
     default_mode: Literal["confidential", "open"] = "confidential"
     allowed_roots: list[str] = Field(default_factory=list)
+    max_sync_file_mb: int = Field(default=50, ge=1)
     # Слова, которые НИКОГДА не должны уйти в облако (названия проектов, кодовые имена, клиенты).
     sensitive_terms: list[str] = Field(default_factory=list)
 
