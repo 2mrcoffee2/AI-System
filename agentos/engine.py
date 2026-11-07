@@ -15,11 +15,18 @@ from .tools.fs import register_fs_tools
 from .tools.sandbox import register_shell_tools
 from .code_index import RepoIndexer, register_find_code
 from .memory import VectorIndex
+from .forge import run_generated_tool
+from .generated_registry import GeneratedRegistry
 
 
 class FinishArgs(BaseModel):
     summary: str = Field(description="Итог выполненной задачи")
     success: bool = Field(description="Удалось ли выполнить задачу")
+
+
+class FindToolArgs(BaseModel):
+    query: str = Field(min_length=1, description="Описание нужного инструмента")
+    top_k: int = Field(default=5, ge=1, le=8)
 
 
 def compact_history(messages: list[dict], token_limit: int) -> list[dict]:
@@ -79,6 +86,21 @@ class TaskService:
                     except ToolError:
                         continue
             register_find_code(reg, indexer)
+        generated = None
+        active_generated = {}
+        generated_dir = self.router.cfg.root / "tools" / "generated"
+        if hasattr(self.router, "embed") and generated_dir.is_dir():
+            generated = GeneratedRegistry(generated_dir, self.root / "generated-index.sqlite", self.router)
+            generated.load_all()
+
+            def find_tool(args: FindToolArgs) -> str:
+                selected = generated.search(args.query, args.top_k)
+                active_generated.clear()
+                active_generated.update((item.name, item) for item in selected)
+                return json.dumps(GeneratedRegistry.ollama_specs(selected), ensure_ascii=False)
+
+            reg.register(Tool("find_tool", "Найти готовый инструмент по описанию.",
+                              FindToolArgs, find_tool))
         sb = self.router.cfg.sandbox
         executor = executor_factory(ws) if executor_factory else build_executor(self.router.cfg, ws)
         register_shell_tools(reg, executor, sb.default_timeout_s, sb.max_timeout_s)
@@ -111,11 +133,12 @@ class TaskService:
                     return task
                 action = self.store.begin_action(task, {"stage": "model", "step": step, "role": role})
                 try:
-                    response = self._observed_chat(task, role, messages, tools=reg.ollama_specs(),
+                    specs = reg.ollama_specs() + GeneratedRegistry.ollama_specs(list(active_generated.values()))
+                    response = self._observed_chat(task, role, messages, tools=specs,
                                                    step=step, think=think)
                 except ContextOverflow:
                     messages[:] = compact_history(messages, int(self.router.role(role).num_ctx * 0.6))
-                    response = self._observed_chat(task, role, messages, tools=reg.ollama_specs(),
+                    response = self._observed_chat(task, role, messages, tools=specs,
                                                    step=step, think=think)
                 msg = dict(response.raw.get("message") or {"role": "assistant", "content": response.content})
                 msg.pop("thinking", None)
@@ -147,9 +170,15 @@ class TaskService:
                         tool = reg.get(name)
                         needs_approval = (isinstance(executor, LocalExecutor)
                                           or autonomy == "ask-always"
-                                          or autonomy == "ask-risky" and bool(tool and tool.risky))
+                                          or autonomy == "ask-risky" and bool(tool and tool.risky or name in active_generated))
                         if needs_approval and not (confirm and confirm(name, args)):
                             result = ToolResult(False, "Действие отклонено человеком. Выберите другой путь.")
+                        elif name in active_generated and generated is not None:
+                            try:
+                                output = run_generated_tool(generated_dir / name, ws, sb, args)
+                                result = ToolResult(True, json.dumps(output, ensure_ascii=False))
+                            except (ToolError, ValueError) as error:
+                                result = ToolResult(False, str(error))
                         else:
                             result = reg.call(name, args)
                         error_streak = error_streak + 1 if not result.ok else 0

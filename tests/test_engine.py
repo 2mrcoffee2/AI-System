@@ -192,3 +192,41 @@ def test_memory_can_be_disabled_for_ab_eval(tmp_path):
     task = service.run("задача", max_steps=0, use_memory=False)
     with service.store.connection() as db:
         assert db.execute("SELECT 1 FROM summaries WHERE task_id=?", (task,)).fetchone() is None
+
+
+def test_find_tool_exposes_only_selected_generated_schema(tmp_path):
+    directory = tmp_path / "tools" / "generated" / "sample_tool"
+    (directory / "tests").mkdir(parents=True)
+    (directory / "main.py").write_text("print('{}')")
+    (directory / "manifest.yaml").write_text(
+        "name: sample_tool\nversion: 0.1.0\ndescription: parser\n"
+        "input_schema: {type: object}\noutput_schema: {type: object}\n")
+    script = iter([
+        {"role": "assistant", "content": "план"},
+        {"role": "assistant", "content": "", "tool_calls": [{"function": {
+            "name": "find_tool", "arguments": {"query": "parser"}}}]},
+        {"role": "assistant", "content": "", "tool_calls": [{"function": {
+            "name": "finish", "arguments": {"summary": "невозможно", "success": False}}}]},
+    ])
+
+    class Fake:
+        def __init__(self):
+            self.cfg = Config.model_validate({"roles": {"coder": {"model": "fake"}}, "root": tmp_path})
+            self.seen = []
+
+        def role(self, name):
+            return self.cfg.roles[name]
+
+        def chat(self, role, messages, **kwargs):
+            self.seen.append(kwargs.get("tools", []))
+            msg = next(script)
+            return ChatResult(role, "fake", msg["content"], raw={"message": msg})
+
+        def embed(self, texts):
+            return [[1.0, 0.0] for _ in texts]
+
+    fake = Fake()
+    service = TaskService(fake, tmp_path / "data")
+    service.run("найди парсер", max_steps=2, use_memory=False)
+    names = [spec["function"]["name"] for spec in fake.seen[-1]]
+    assert "sample_tool" in names
