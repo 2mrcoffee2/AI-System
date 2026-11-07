@@ -172,6 +172,8 @@ class WebClient:
 
     def _audit(self, event: str, text: str, **details) -> None:
         path = Path(self.cfg.root) / "logs" / "web_audit.jsonl"
+        if self.project.id:
+            path = path.parent / "projects" / self.project.id / path.name
         path.parent.mkdir(parents=True, exist_ok=True)
         record = {"timestamp": datetime.now(timezone.utc).isoformat(), "event": event,
                   "project": self.project.name,

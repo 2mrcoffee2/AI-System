@@ -14,11 +14,11 @@ TRANSITIONS = {
     "awaiting_approval": {"running", "cancelled", "interrupted"},
     "pause_requested": {"paused", "interrupted", "cancelled"},
     "paused": {"queued", "running", "cancelled"},
-    "interrupted": {"queued", "running", "cancelled"},
-    "budget_steps": {"running", "cancelled"},
-    "budget_time": {"running", "cancelled"},
-    "context_exhausted": {"running", "cancelled"},
-    "error": {"running", "cancelled"},
+    "interrupted": {"queued", "running", "paused", "cancelled"},
+    "budget_steps": {"running", "paused", "cancelled"},
+    "budget_time": {"running", "paused", "cancelled"},
+    "context_exhausted": {"running", "paused", "cancelled"},
+    "error": {"running", "paused", "cancelled"},
 }
 
 

@@ -75,6 +75,8 @@ def _audit(cfg: Config, event: str, project: Project, prompt: str, **extra) -> N
     path = Path(cfg.audit_log)
     if not path.is_absolute():
         path = cfg.root / path
+    if project.id:
+        path = path.parent / "projects" / project.id / path.name
     path.parent.mkdir(parents=True, exist_ok=True)
     record = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),

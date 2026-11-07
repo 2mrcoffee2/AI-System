@@ -107,7 +107,7 @@ class TaskService:
         register_fs_tools(reg, ws)
         if registered:
             from .project import Project
-            project = Project(registered["name"], ws.root, registered["privacy"])
+            project = Project(registered["name"], ws.root, registered["privacy"], project_id)
         else:
             project = load_project(ws.root, self.router.cfg)
         web = web_client or WebClient(
@@ -352,7 +352,10 @@ class TaskService:
                                        num_predict=256).content
             self.store.save_summary(task, summary)
             if hasattr(self.router, "embed"):
-                VectorIndex(self.store.path, self.router).add(
+                project_id = self.store.task(task)["project_id"]
+                memory_path = (self.root / "projects" / project_id / "memory.sqlite"
+                               if project_id else self.store.path)
+                VectorIndex(memory_path, self.router).add(
                     f"episodes/{task}.md", [(1, 1, summary)])
         except Exception as error:
             with self.store.connection() as db:

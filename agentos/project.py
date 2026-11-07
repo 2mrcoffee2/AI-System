@@ -28,6 +28,7 @@ class Project:
     name: str
     path: Path
     mode: str  # confidential | open
+    id: str | None = None
 
     @property
     def is_open(self) -> bool:
@@ -88,6 +89,8 @@ class ProjectRegistry:
             raise ProjectPathError("Папка вне разрешённых корней; добавьте корень через agentos project allow")
         normalized = to_windows_path(target)
         with self.store.connection() as db:
+            if db.execute("SELECT 1 FROM projects WHERE name=?", (name.strip(),)).fetchone():
+                raise ValueError("Проект с таким именем уже существует")
             if db.execute("SELECT 1 FROM projects WHERE windows_path=?", (normalized,)).fetchone():
                 raise ValueError("Эта папка уже зарегистрирована")
         identifier = uuid.uuid4().hex
@@ -99,7 +102,9 @@ class ProjectRegistry:
         settings = target / ".agentos" / "project.yaml"
         settings.parent.mkdir(parents=True, exist_ok=True)
         if not settings.exists():
-            settings.write_text(f"name: {name.strip()!r}\nmode: {mode_sync}\nprivacy: confidential\n",
+            settings.write_text(yaml.safe_dump({"name": name.strip(), "mode": mode_sync,
+                                                "privacy": "confidential"},
+                                               allow_unicode=True, sort_keys=False),
                                 encoding="utf-8", newline="\n")
         if mode_sync == "mirror":
             ProjectSync(target, work, self.data_dir / "projects" / identifier,
