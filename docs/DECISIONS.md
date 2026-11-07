@@ -25,3 +25,7 @@ FastAPI и Uvicorn добавлены для API и страницы без сб
 ## D6: образы по стеку
 
 Образ выбирается из поля `Spec.stack`: Python, Node/TypeScript либо инструменты сборки. Остальные стеки используют Python-образ по умолчанию. Все три образа запускаются с теми же ограничениями Docker и без сети. `agentos sandbox build --all` собирает их по отдельным Dockerfile; сборка и живая проверка отложены по просьбе владельца проекта.
+
+## D7: 3D-песочница
+
+Образ `agentos-sandbox:3d` содержит Blender, OpenSCAD, CadQuery и trimesh. Сценарий модели передаётся в контейнер как файл рабочей папки; хост его не импортирует и не исполняет. Рендерер отдаёт путь к PNG, STL или GLB в рабочей папке. Проверка STL через trimesh возвращает габариты, число граней и замкнутость. Сборка образа и совместимость команд ещё не проверены по просьбе владельца. Использованы [руководство Blender CLI](https://docs.blender.org/manual/en/4.5/advanced/command_line/index.html), [OpenSCAD CLI](https://files.openscad.org/documentation/manual/Using_OpenSCAD_in_a_command_line_environment.html) и [экспорт CadQuery](https://cadquery.readthedocs.io/en/latest/importexport.html).

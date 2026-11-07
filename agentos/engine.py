@@ -23,6 +23,7 @@ from .project import load_project
 from .web_tools import WebClient, register_web_tools
 from .docs_research import DocsResearch, register_docs_tools
 from .dependencies import DependencyBroker, register_dependency_tool
+from .scene_tools import SceneTools, register_scene_tools
 
 
 class FinishArgs(BaseModel):
@@ -126,6 +127,8 @@ class TaskService:
         if isinstance(executor, DockerExecutor):
             register_dependency_tool(reg, DependencyBroker(self.router.cfg, executor,
                                                            self.root / "wheelhouse"))
+            if executor.image == "agentos-sandbox:3d":
+                register_scene_tools(reg, SceneTools(ws, executor))
         reg.register(Tool("finish", "Сообщить итог задачи; успех будет проверен командой.",
                           FinishArgs, lambda a: a.summary))
         if resume:

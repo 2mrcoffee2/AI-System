@@ -167,7 +167,8 @@ def cmd_sandbox(router: Router, args) -> int:
         images = [(sb.image, "Dockerfile")]
         if args.all:
             images.extend([("agentos-sandbox:node", "Dockerfile.node"),
-                           ("agentos-sandbox:build-tools", "Dockerfile.build-tools")])
+                           ("agentos-sandbox:build-tools", "Dockerfile.build-tools"),
+                           ("agentos-sandbox:3d", "Dockerfile.3d")])
         for image, dockerfile in images:
             print(f"Сборка образа {image} из {ctx} (нужен интернет)...")
             status = subprocess.call(["docker", "build", "-f", str(ctx / dockerfile),
@@ -226,9 +227,12 @@ def cmd_run(router, args):
 
     service = TaskService(router)
     service.store.recover()
+    from .tools.sandbox import image_for_stack
     task = service.run(args.prompt or "", role=args.role, resume=args.resume,
                        verify=args.verify or "auto", autonomy=args.autonomy, confirm=confirm,
-                       workspace=args.workspace, think=args.think)
+                       workspace=args.workspace, think=args.think,
+                       sandbox_image=(image_for_stack(args.stack, router.cfg.sandbox.image)
+                                      if getattr(args, "stack", None) else None))
     with service.store.connection() as db:
         status = db.execute("SELECT status FROM tasks WHERE id=?", (task,)).fetchone()[0]
     result_path = Path(args.workspace) if args.workspace else service.root / "projects" / task
@@ -363,6 +367,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--resume", metavar="ID")
     run.add_argument("--verify", metavar="COMMAND")
     run.add_argument("--workspace")
+    run.add_argument("--stack", help="стек задачи, например 3d или node")
     run.add_argument("--orchestrate", action="store_true")
     run.add_argument("--no-ask", action="store_true")
     thinking = run.add_mutually_exclusive_group()
