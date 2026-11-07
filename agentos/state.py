@@ -167,6 +167,12 @@ class Store:
             db.execute("UPDATE tasks SET status=?,owner_pid=?,owner_start=? WHERE id=?",
                        (status, pid, _process_start(pid) if pid else None, task_id))
             self._event(db, task_id, "state", {"status": status})
+            if status in {"failed", "gave_up", "verify_failed", "stuck", "budget_steps",
+                          "budget_time", "context_exhausted", "error"}:
+                from .failures import classify_failure
+                history = [dict(item) for item in db.execute(
+                    "SELECT component,payload FROM events WHERE task_id=? ORDER BY sequence", (task_id,))]
+                self._event(db, task_id, "failure", {"category": classify_failure(status, history)})
 
     def begin_action(self, task_id, payload):
         action_id = uuid.uuid4().hex
