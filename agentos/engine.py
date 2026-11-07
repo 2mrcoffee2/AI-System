@@ -17,6 +17,7 @@ from .code_index import RepoIndexer, register_find_code
 from .memory import VectorIndex
 from .forge import run_generated_tool
 from .generated_registry import GeneratedRegistry
+from .tool_lifecycle import ToolLifecycle
 
 
 class FinishArgs(BaseModel):
@@ -179,6 +180,7 @@ class TaskService:
                                 result = ToolResult(True, json.dumps(output, ensure_ascii=False))
                             except (ToolError, ValueError) as error:
                                 result = ToolResult(False, str(error))
+                            ToolLifecycle(generated, self.store, self.router.cfg.root).record_use(name, result.ok)
                         else:
                             result = reg.call(name, args)
                         error_streak = error_streak + 1 if not result.ok else 0

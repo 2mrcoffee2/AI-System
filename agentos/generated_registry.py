@@ -19,8 +19,12 @@ class GeneratedRegistry:
         manifest = load_generated_tool(directory)
         if Path(directory).resolve().parent != self.directory:
             raise ValueError("Инструмент должен находиться в каталоге реестра")
-        self.manifests[manifest.name] = manifest
-        self.index.add(f"generated/{manifest.name}.md", [(1, 1, manifest.description)])
+        if manifest.status == "revoked":
+            self.manifests.pop(manifest.name, None)
+            self.index.add(f"generated/{manifest.name}.md", [])
+        else:
+            self.manifests[manifest.name] = manifest
+            self.index.add(f"generated/{manifest.name}.md", [(1, 1, manifest.description)])
         return manifest
 
     def load_all(self) -> None:

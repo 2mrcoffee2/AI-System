@@ -31,7 +31,9 @@ class Store:
               text TEXT NOT NULL, created TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS recipes(name TEXT PRIMARY KEY, text TEXT NOT NULL,
               updated TEXT NOT NULL);
-            PRAGMA user_version=3;
+            CREATE TABLE IF NOT EXISTS generated_usage(name TEXT PRIMARY KEY,
+              successes INTEGER NOT NULL DEFAULT 0);
+            PRAGMA user_version=4;
             """)
 
     @contextmanager
@@ -162,3 +164,15 @@ class Store:
     def recipes(self) -> list[dict]:
         with self.connection() as db:
             return [dict(row) for row in db.execute("SELECT * FROM recipes ORDER BY name")]
+
+    def record_generated_use(self, name: str, success: bool) -> int:
+        with self.connection() as db:
+            db.execute("INSERT INTO generated_usage(name,successes) VALUES(?,?) "
+                       "ON CONFLICT(name) DO UPDATE SET successes=successes+excluded.successes",
+                       (name, int(success)))
+            return db.execute("SELECT successes FROM generated_usage WHERE name=?", (name,)).fetchone()[0]
+
+    def generated_successes(self, name: str) -> int:
+        with self.connection() as db:
+            row = db.execute("SELECT successes FROM generated_usage WHERE name=?", (name,)).fetchone()
+        return row[0] if row else 0

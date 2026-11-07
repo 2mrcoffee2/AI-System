@@ -49,7 +49,7 @@ class ToolManifest(BaseModel):
     input_schema: dict
     output_schema: dict
     rights: ToolRights = Field(default_factory=ToolRights)
-    status: Literal["experimental", "trusted"] = "experimental"
+    status: Literal["experimental", "trusted", "revoked"] = "experimental"
 
     @field_validator("name")
     @classmethod
@@ -91,6 +91,8 @@ def load_generated_tool(directory: str | Path) -> ToolManifest:
 def run_generated_tool(directory: str | Path, ws: Workspace, sandbox_cfg, arguments: dict) -> dict:
     """Запустить main.py в Docker с закрытой сетью и JSON-контрактом."""
     manifest = load_generated_tool(directory)
+    if manifest.status == "revoked":
+        raise ToolError("Инструмент отозван")
     if manifest.input_schema.get("type") != "object" or manifest.output_schema.get("type") != "object":
         raise ToolError("Инструмент должен принимать и возвращать JSON-объект.")
     required = manifest.input_schema.get("required", [])

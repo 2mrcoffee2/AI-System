@@ -63,6 +63,8 @@ class ToolForge:
     def create(self, manifest: ToolManifest, test_writer: Callable[[ToolManifest], str],
                implementation_writer: Callable[[ToolManifest, str], str],
                critic: Callable[[Path], bool]) -> ForgeResult:
+        if manifest.status != "experimental":
+            raise ToolError("Новый инструмент может иметь только статус experimental")
         events = ["search"]
         for existing in self.registry.search(manifest.description, top_k=8):
             if existing.name == manifest.name and existing.description == manifest.description:

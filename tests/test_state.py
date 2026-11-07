@@ -36,6 +36,7 @@ def test_migration_preserves_old_task(tmp_path):
         db.execute("DROP TABLE steps")
         db.execute("DROP TABLE summaries")
         db.execute("DROP TABLE recipes")
+        db.execute("DROP TABLE generated_usage")
         db.execute("PRAGMA user_version=2")
     migrated = Store(path)
     assert migrated.task(task_id)["request"] == "исходная задача"
@@ -43,5 +44,5 @@ def test_migration_preserves_old_task(tmp_path):
     migrated.save_summary(task_id, "сводка")
     migrated.save_recipe("python-cli", "рецепт")
     with migrated.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
     assert migrated.recipes()[0]["name"] == "python-cli"

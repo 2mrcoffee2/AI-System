@@ -120,6 +120,32 @@ def _task_dir(router: Router, args) -> Path:
 
 
 def cmd_tools(router: Router, args) -> int:
+    if args.action:
+        if not args.name:
+            print("Укажите имя инструмента.", file=sys.stderr)
+            return 2
+        from .engine import TaskService
+        from .generated_registry import GeneratedRegistry
+        from .tool_lifecycle import ToolLifecycle
+
+        store = TaskService(router).store
+        registry = GeneratedRegistry(router.cfg.root / "tools" / "generated",
+                                     store.path.parent / "generated-index.sqlite", router)
+        registry.load_all()
+        lifecycle = ToolLifecycle(registry, store, router.cfg.root)
+        if args.action == "promote":
+            def confirm(text):
+                print("Манифест инструмента для повышения:")
+                print(text)
+                return input("Повысить до trusted? [y/N] ").strip().lower() in ("y", "yes", "д", "да")
+
+            lifecycle.promote(args.name, confirm)
+        elif args.action == "revoke":
+            lifecycle.revoke(args.name)
+        else:
+            lifecycle.rollback(args.name, args.ref)
+        print(f"Обновлён инструмент {args.name}")
+        return 0
     reg, ws, _ = build_registry(router.cfg, _task_dir(router, args))
     print(f"Рабочая папка: {ws.root}\n")
     for name, desc, risky in reg.describe():
@@ -388,6 +414,9 @@ def main(argv: list[str] | None = None) -> int:
     k.set_defaults(fn=cmd_cloud)
 
     t = sub.add_parser("tools", help="список инструментов агента")
+    t.add_argument("action", nargs="?", choices=["promote", "revoke", "rollback"])
+    t.add_argument("name", nargs="?")
+    t.add_argument("--ref", default="HEAD~1")
     t.add_argument("--workspace")
     t.set_defaults(fn=cmd_tools)
 
