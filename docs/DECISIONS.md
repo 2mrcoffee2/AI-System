@@ -29,3 +29,7 @@ FastAPI и Uvicorn добавлены для API и страницы без сб
 ## D7: 3D-песочница
 
 Образ `agentos-sandbox:3d` содержит Blender, OpenSCAD, CadQuery и trimesh. Сценарий модели передаётся в контейнер как файл рабочей папки; хост его не импортирует и не исполняет. Рендерер отдаёт путь к PNG, STL или GLB в рабочей папке. Проверка STL через trimesh возвращает габариты, число граней и замкнутость. Сборка образа и совместимость команд ещё не проверены по просьбе владельца. Использованы [руководство Blender CLI](https://docs.blender.org/manual/en/4.5/advanced/command_line/index.html), [OpenSCAD CLI](https://files.openscad.org/documentation/manual/Using_OpenSCAD_in_a_command_line_environment.html) и [экспорт CadQuery](https://cadquery.readthedocs.io/en/latest/importexport.html).
+
+## D8: CI
+
+Ruff добавлен только в группу `dev`, поскольку версия 2 ROADMAP требует одинаковую проверку стиля локально и в GitHub Actions. Workflow содержит отдельные задачи для обычных тестов и Docker-песочницы. Код workflow подготовлен, но не запускался и не отправлялся в GitHub по текущему указанию владельца отложить тесты.

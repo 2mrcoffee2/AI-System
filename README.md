@@ -1,5 +1,7 @@
 # Agent-OS: этапы 1-2 (роутер моделей, инструменты, песочница)
 
+[![CI](https://github.com/2mrcoffee2/AI-System/actions/workflows/ci.yml/badge.svg)](https://github.com/2mrcoffee2/AI-System/actions/workflows/ci.yml)
+
 Что в этом пакете:
 
 | Файл | Зачем |
