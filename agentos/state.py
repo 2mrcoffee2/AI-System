@@ -70,6 +70,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS allowed_roots(
               path TEXT PRIMARY KEY, added TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS project_audit(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL,
+              timestamp TEXT NOT NULL, action TEXT NOT NULL, details TEXT NOT NULL);
             CREATE UNIQUE INDEX IF NOT EXISTS projects_windows_path_unique ON projects(windows_path);
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(tasks)")}
@@ -77,7 +80,7 @@ class Store:
                 db.execute("ALTER TABLE tasks ADD COLUMN owner_pid INTEGER")
             if "owner_start" not in columns:
                 db.execute("ALTER TABLE tasks ADD COLUMN owner_start TEXT")
-            db.execute("PRAGMA user_version=7")
+            db.execute("PRAGMA user_version=8")
 
     @contextmanager
     def connection(self):

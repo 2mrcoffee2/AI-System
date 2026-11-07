@@ -395,6 +395,16 @@ def cmd_project(router, args) -> int:
     elif action == "archive":
         registry.archive(args.id)
         print("Проект архивирован; файлы сохранены")
+    elif action == "privacy":
+        if not sys.stdin.isatty():
+            raise PermissionError("Смена режима требует интерактивного терминала")
+
+        def confirm_open(project):
+            print(f"Проект {project['name']} сможет отправлять одобренные запросы в облако.")
+            return input("Введите OPEN: ").strip() == "OPEN"
+
+        registry.set_privacy(args.id, args.mode, confirm_open)
+        print(f"Режим проекта: {args.mode}")
     elif action in {"sync-in", "diff", "sync-out"}:
         from .paths import to_wsl_path
         from .project_sync import ProjectSync
@@ -537,6 +547,10 @@ def main(argv: list[str] | None = None) -> int:
         command = project_sub.add_parser(action)
         command.add_argument("id", nargs="?")
         command.set_defaults(fn=cmd_project)
+    privacy = project_sub.add_parser("privacy")
+    privacy.add_argument("id")
+    privacy.add_argument("mode", choices=["confidential", "open"])
+    privacy.set_defaults(fn=cmd_project)
 
     run = sub.add_parser("run", help="выполнить программную задачу в Docker")
     run.add_argument("prompt", nargs="?")

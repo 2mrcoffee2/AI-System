@@ -129,6 +129,21 @@ class ProjectRegistry:
             db.execute("UPDATE projects SET archived=1 WHERE id=?", (identifier,))
             db.execute("DELETE FROM settings WHERE key='current_project' AND value=?", (identifier,))
 
+    def set_privacy(self, identifier: str, privacy: str, confirm) -> None:
+        """Открытый режим разрешается только после явного подтверждения."""
+        project = self.show(identifier)
+        if privacy not in {"confidential", "open"}:
+            raise ValueError("Неизвестный режим конфиденциальности")
+        if project["privacy"] == privacy:
+            return
+        if privacy == "open" and not confirm(project):
+            raise PermissionError("Открытый режим не подтверждён человеком")
+        with self.store.connection() as db:
+            db.execute("UPDATE projects SET privacy=? WHERE id=?", (privacy, identifier))
+            db.execute("INSERT INTO project_audit(project_id,timestamp,action,details) VALUES(?,?,?,?)",
+                       (identifier, self.store.now(), "privacy_changed",
+                        f"{project['privacy']} -> {privacy}"))
+
     def remove(self, identifier: str) -> None:
         """Удалить только строку реестра, оставив обе папки на месте."""
         self.show(identifier)
