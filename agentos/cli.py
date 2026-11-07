@@ -332,6 +332,17 @@ def cmd_skills(router, args):
     return 0
 
 
+def cmd_panel(router, args) -> int:
+    """Запустить локальную панель без внешнего сетевого интерфейса."""
+    import uvicorn
+    from .panel import create_app
+
+    data_dir = Path(os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser()
+    app = create_app(router, data_dir)
+    uvicorn.run(app, host="127.0.0.1", port=args.port)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="agentos", description="Agent-OS")
     p.add_argument("--config", help="путь к config.yaml")
@@ -388,6 +399,10 @@ def main(argv: list[str] | None = None) -> int:
     skills_add.add_argument("path")
     skills_add.set_defaults(fn=cmd_skills)
     skills_sub.add_parser("list").set_defaults(fn=cmd_skills)
+
+    panel = sub.add_parser("panel", help="локальная веб-панель на 127.0.0.1")
+    panel.add_argument("--port", type=int, default=8765)
+    panel.set_defaults(fn=cmd_panel)
 
     sub.add_parser("ping", help="проверить связь с Ollama").set_defaults(fn=cmd_ping)
     sub.add_parser("roles", help="роли и установлены ли их модели").set_defaults(fn=cmd_roles)
