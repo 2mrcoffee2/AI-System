@@ -199,6 +199,27 @@ class TaskService:
                 self.store._event(db, task, "error", {"type": type(exc).__name__, "message": str(exc)})
             self.store.transition(task, "error")
             return task
+        finally:
+            self._remember(task, request, messages)
+
+    def _remember(self, task: str, request: str, messages: list[dict]) -> None:
+        """Сохранить локальную сводку завершённой задачи и её эмбеддинг."""
+        if "small" not in self.router.cfg.roles:
+            return
+        status = self.store.task(task)["status"]
+        recent = json.dumps(messages[-8:], ensure_ascii=False)[:4000]
+        prompt = (f"Кратко опиши: что сделано, что сработало, какие были ошибки. "
+                  f"Задача: {request}\nСтатус: {status}\nПоследние события: {recent}")
+        try:
+            summary = self.router.chat("small", [{"role": "user", "content": prompt}],
+                                       num_predict=256).content
+            self.store.save_summary(task, summary)
+            if hasattr(self.router, "embed"):
+                VectorIndex(self.store.path, self.router).add(
+                    f"episodes/{task}.md", [(1, 1, summary)])
+        except Exception as error:
+            with self.store.connection() as db:
+                self.store._event(db, task, "memory_error", {"type": type(error).__name__})
 
     def _observed_chat(self, task, role, messages, stage="model", step=None, **kwargs):
         model = self.router.role(role).model

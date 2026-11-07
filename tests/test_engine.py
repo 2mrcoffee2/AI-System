@@ -155,3 +155,22 @@ def test_ask_always_denial_is_returned_to_model(tmp_path):
     assert not (service.root / "projects" / task / "a.txt").exists()
     _, history = service.store.load_checkpoint(task)
     assert "отклонено" in history[-1]["content"]
+
+
+def test_episodic_summary_is_saved_and_indexed(tmp_path):
+    class Fake:
+        cfg = Config.model_validate({"roles": {"coder": {"model": "coder"},
+                                               "small": {"model": "small"}}})
+
+        def chat(self, role, messages, **kwargs):
+            return ChatResult(role, role, "создан файл" if role == "small" else "план")
+
+        def embed(self, texts):
+            return [[1.0, 0.0] for _ in texts]
+
+    service = TaskService(Fake(), tmp_path / "data")
+    task = service.run("задача", max_steps=0)
+    with service.store.connection() as db:
+        assert db.execute("SELECT text FROM summaries WHERE task_id=?", (task,)).fetchone()[0] == "создан файл"
+    from agentos.memory import VectorIndex
+    assert VectorIndex(service.store.path, service.router).search("файл")[0]["path"] == f"episodes/{task}.md"
