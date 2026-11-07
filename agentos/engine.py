@@ -306,18 +306,24 @@ class TaskService:
                                 acceptance_criteria=[criteria] if criteria else [])
                     verdict = review_step(spec, diff, ws.root, executor, self.router,
                                           require_tests=verify == "auto")
+                    final_verdict = (review_step(spec, diff, ws.root, executor, self.router,
+                                                 require_tests=False)
+                                     if verdict.passed else verdict)
                     solved = is_solved(RunChecks(result.exit_code, result.timed_out,
-                                                 verdict.passed, verdict.passed))
+                                                 verdict.passed, final_verdict.passed))
                     with self.store.connection() as db:
                         self.store._event(db, task, "final_review", {
                             "critic_passed": verdict.passed,
-                            "issues": [issue.model_dump() for issue in verdict.issues],
+                            "final_passed": final_verdict.passed,
+                            "issues": [issue.model_dump() for issue in
+                                       [*verdict.issues, *final_verdict.issues]],
                             "solved": solved})
                     if solved:
                         self.store.transition(task, "done")
                         return task
                     messages.append({"role": "user", "content": "Critic отклонил результат: "
-                                     + json.dumps([issue.model_dump() for issue in verdict.issues],
+                                     + json.dumps([issue.model_dump() for issue in
+                                                   [*verdict.issues, *final_verdict.issues]],
                                                   ensure_ascii=False)})
                 verify_attempts += 1
                 if verify_attempts >= max_verify_attempts:
