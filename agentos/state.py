@@ -70,6 +70,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS allowed_roots(
               path TEXT PRIMARY KEY, added TEXT NOT NULL);
+            CREATE UNIQUE INDEX IF NOT EXISTS projects_windows_path_unique ON projects(windows_path);
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(tasks)")}
             if "owner_pid" not in columns:

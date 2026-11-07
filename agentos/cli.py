@@ -372,6 +372,41 @@ def cmd_project_allow(router, args) -> int:
     return 0
 
 
+def cmd_project(router, args) -> int:
+    """Управлять реестром без удаления файлов проекта."""
+    from .engine import TaskService
+    from .project import ProjectRegistry
+
+    service = TaskService(router)
+    registry = ProjectRegistry(service.store, service.root, router.cfg)
+    action = args.project_action
+    if action == "add":
+        print(registry.add(args.name, args.path, args.mode))
+    elif action == "list":
+        for row in registry.list(include_archived=args.all):
+            print(f"{row['id']}  {row['name']}  {row['windows_path']}  "
+                  f"{row['mode_sync']}  {row['privacy']}"
+                  + ("  [архив]" if row["archived"] else ""))
+    elif action == "show":
+        import json
+        print(json.dumps(registry.show(args.id), ensure_ascii=False, indent=2))
+    elif action == "use":
+        print(f"Выбран проект: {registry.use(args.id)['name']}")
+    elif action == "archive":
+        registry.archive(args.id)
+        print("Проект архивирован; файлы сохранены")
+    else:
+        if not sys.stdin.isatty():
+            raise PermissionError("Удаление записи требует интерактивного терминала")
+        row = registry.show(args.id)
+        print(f"Удалить запись {row['name']}? Файлы останутся на месте.")
+        if input("Введите REMOVE: ").strip() != "REMOVE":
+            raise PermissionError("Удаление записи отклонено")
+        registry.remove(args.id)
+        print("Запись удалена; файлы сохранены")
+    return 0
+
+
 def cmd_scene(router, args) -> int:
     """Запустить 3D-цикл по описанию или фото внутри рабочей папки."""
     from dataclasses import asdict
@@ -458,6 +493,21 @@ def main(argv: list[str] | None = None) -> int:
     allow = project_sub.add_parser("allow", help="разрешить корневую папку для проектов")
     allow.add_argument("path")
     allow.set_defaults(fn=cmd_project_allow)
+    add = project_sub.add_parser("add", help="зарегистрировать папку Windows")
+    add.add_argument("path")
+    add.add_argument("--name", required=True)
+    add.add_argument("--mode", choices=["mirror", "direct"], default="mirror")
+    add.set_defaults(fn=cmd_project)
+    project_list = project_sub.add_parser("list")
+    project_list.add_argument("--all", action="store_true")
+    project_list.set_defaults(fn=cmd_project)
+    show = project_sub.add_parser("show")
+    show.add_argument("id", nargs="?")
+    show.set_defaults(fn=cmd_project)
+    for action in ("use", "archive", "remove"):
+        command = project_sub.add_parser(action)
+        command.add_argument("id")
+        command.set_defaults(fn=cmd_project)
 
     run = sub.add_parser("run", help="выполнить программную задачу в Docker")
     run.add_argument("prompt", nargs="?")

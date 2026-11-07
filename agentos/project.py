@@ -77,10 +77,15 @@ class ProjectRegistry:
             raise ValueError("Имя проекта должно быть коротким и не содержать разделителей")
         if mode_sync not in {"mirror", "direct"} or privacy not in {"confidential", "open"}:
             raise ValueError("Неизвестный режим проекта")
+        if privacy == "open":
+            raise PermissionError("Открытый режим включается отдельно с подтверждением человека")
         target = to_wsl_path(windows_path, repo_root=self.cfg.root, data_dir=self.data_dir)
         if not any(root in target.parents for root in self.allowed_roots()):
             raise ProjectPathError("Папка вне разрешённых корней; добавьте корень через agentos project allow")
         normalized = to_windows_path(target)
+        with self.store.connection() as db:
+            if db.execute("SELECT 1 FROM projects WHERE windows_path=?", (normalized,)).fetchone():
+                raise ValueError("Эта папка уже зарегистрирована")
         identifier = uuid.uuid4().hex
         work = (str(self.data_dir / "projects" / identifier / "work")
                 if mode_sync == "mirror" else str(target))
