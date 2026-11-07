@@ -182,7 +182,8 @@ class PanelWorker:
                 service.run(resume=task_id, role=job["role"], verify=job["verify"],
                             workspace=self.data_dir / "projects" / task_id,
                             confirm=lambda name, args: self._confirm(task_id, name, args),
-                            cancel_event=cancel, interrupt_event=self.stop_event)
+                            autonomy="ask-risky", cancel_event=cancel,
+                            interrupt_event=self.stop_event)
             except Exception as error:
                 with self.store.connection() as db:
                     self.store._event(db, task_id, "error", {"type": type(error).__name__})
