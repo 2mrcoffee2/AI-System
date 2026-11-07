@@ -1,4 +1,4 @@
-# Agent-OS: этапы 1-2 (роутер моделей, инструменты, песочница)
+# Agent-OS
 
 [![CI](https://github.com/2mrcoffee2/AI-System/actions/workflows/ci.yml/badge.svg)](https://github.com/2mrcoffee2/AI-System/actions/workflows/ci.yml)
 
@@ -16,11 +16,13 @@
 
 ## Установка в WSL (Ubuntu)
 
-Положите папку `agent-os` в `D:\AI_Agent_System\agent-os`, затем в Ubuntu:
+Рабочая копия должна находиться в WSL `~/agent-os`. Обмен изменениями с GitHub выполняйте через `git push` и `git pull`; не копируйте исходники вручную через Windows-диск.
+
+В Ubuntu:
 
 ```bash
 sudo apt install -y python3-venv python3-pip
-mkdir -p ~/agent-os && cp -r /mnt/d/AI_Agent_System/agent-os/. ~/agent-os/
+git clone git@github.com:2mrcoffee2/AI-System.git ~/agent-os
 cd ~/agent-os
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
@@ -29,6 +31,8 @@ pytest -q
 ```
 
 Все тесты должны пройти. Если что-то упало, пришлите вывод `pytest -q` целиком.
+
+Для архива только закоммиченного кода выполните `bash scripts/make_snapshot.sh`. По умолчанию файл создаётся в `D:\AI_Agent_System\agent-os-snapshot.zip`; `.env`, `.venv` и кэши в него не попадают, поскольку не отслеживаются git.
 
 ## Первые команды (Ollama должна быть запущена в Windows)
 
