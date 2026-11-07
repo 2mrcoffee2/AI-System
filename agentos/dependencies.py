@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import difflib
+import hashlib
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -74,11 +76,19 @@ class DependencyBroker:
             install = ["python", "-m", "pip", "install", "--no-index", "--find-links", "/wheelhouse",
                        "--target", "/work/.agentos-deps", f"{name}=={args.version}"]
             mounts = [(cache, "/wheelhouse")]
+            locked = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                      for path in sorted(cache.glob("*.whl")) if path.is_file()}
         else:
             with tempfile.TemporaryDirectory(prefix="agentos-npm-download-") as directory:
                 self._run(["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund",
                            "--prefix", directory, "--cache", str(cache),
                            f"{name}@{args.version}"], timeout=300)
+                lock_path = Path(directory) / "package-lock.json"
+                if not lock_path.is_file():
+                    raise ToolError("npm не создал lock-файл зависимостей")
+                lock_data = json.loads(lock_path.read_text(encoding="utf-8"))
+                locked = {key: {"version": value.get("version"), "integrity": value.get("integrity")}
+                          for key, value in lock_data.get("packages", {}).items() if key}
             install = ["npm", "install", "--offline", "--ignore-scripts", "--prefix",
                        "/work/.agentos-node", "--cache", "/npmcache", "--no-audit", "--no-fund",
                        f"{name}@{args.version}"]
@@ -87,6 +97,11 @@ class DependencyBroker:
                                               readonly_mounts=mounts,
                                               executable=install)
         self._run(command)
+        lock_path = self.executor.ws.resolve("dependencies.lock.json")
+        existing = json.loads(lock_path.read_text(encoding="utf-8")) if lock_path.is_file() else {}
+        existing[f"{args.ecosystem}:{name}"] = {"version": args.version, "packages": locked}
+        lock_path.write_text(json.dumps(existing, ensure_ascii=False, indent=2) + "\n",
+                             encoding="utf-8", newline="\n")
         return f"Установлен {args.ecosystem}-пакет {name} версии {args.version} из локального кэша"
 
 
