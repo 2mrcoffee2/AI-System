@@ -21,6 +21,6 @@ logs/
 
 #Local model
 *.gguf
-*.safeteтsors
+*.safetensors
 runs/
 .snapshots/

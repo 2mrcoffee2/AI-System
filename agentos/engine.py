@@ -196,13 +196,8 @@ class TaskService:
                                 return task
                             break
                         key = json.dumps([name, args], sort_keys=True)
-                        repeat_count = repeat_count + 1 if key == previous_key else 1
-                        previous_key = key
-                        if repeat_count >= 4:
-                            self.store.transition(task, "stuck")
-                            return task
-                        if repeat_count == 3:
-                            messages.append({"role": "user", "content": "Вы повторяете одинаковое действие. Смените подход."})
+                        before_diff = (snaps.diff_since() if name in {"write_file", "edit_file", "run_command"}
+                                       else None)
                         action = self.store.begin_action(task, {"stage": "tool", "step": step, "tool": name, "arguments": args})
                         tool = reg.get(name)
                         web_request = name in {"web_search", "web_fetch", "study_library"}
@@ -221,11 +216,19 @@ class TaskService:
                             ToolLifecycle(generated, self.store, self.router.cfg.root).record_use(name, result.ok)
                         else:
                             result = reg.call(name, args)
+                        changed = (before_diff is not None and snaps.diff_since() != before_diff)
+                        repeat_count = 1 if changed or key != previous_key else repeat_count + 1
+                        previous_key = key
+                        if repeat_count in {3, 4}:
+                            messages.append({"role": "user", "content": "Вы повторяете одинаковое действие без изменений файлов. Смените подход."})
                         error_streak = error_streak + 1 if not result.ok else 0
                         if error_streak == 3:
                             messages.append({"role": "user", "content": "Три ошибки инструментов подряд. Смените подход."})
                         self.store.finish_action(action, asdict(result))
                         messages.append({"role": "tool", "tool_name": name, "content": result.output})
+                        if repeat_count >= 6:
+                            self.store.transition(task, "stuck")
+                            return task
                         if error_streak >= 5:
                             self.store.transition(task, "stuck")
                             return task

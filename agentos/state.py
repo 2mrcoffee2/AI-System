@@ -3,10 +3,38 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 import json
+import os
 import sqlite3
 import uuid
 
 STATES = frozenset("queued running awaiting_approval pause_requested paused interrupted completed failed cancelled done gave_up verify_failed stuck budget_steps budget_time context_exhausted error".split())
+TRANSITIONS = {
+    "queued": {"running", "cancelled"},
+    "running": STATES - {"queued"},
+    "awaiting_approval": {"running", "cancelled", "interrupted"},
+    "pause_requested": {"paused", "interrupted", "cancelled"},
+    "paused": {"queued", "running", "cancelled"},
+    "interrupted": {"queued", "running", "cancelled"},
+    "budget_steps": {"running", "cancelled"},
+    "budget_time": {"running", "cancelled"},
+    "context_exhausted": {"running", "cancelled"},
+    "error": {"running", "cancelled"},
+}
+
+
+def _process_start(pid: int) -> str:
+    """Время старта Linux-процесса защищает от повторного использования PID."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        return stat.rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return ""
+
+
+def _owner_alive(pid: int | None, start: str | None) -> bool:
+    if not pid or not start:
+        return False
+    return _process_start(pid) == start
 
 class Store:
     def __init__(self, path):
@@ -15,7 +43,8 @@ class Store:
         with self.connection() as db:
             db.executescript("""
             CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, request TEXT NOT NULL,
-              criteria TEXT NOT NULL, status TEXT NOT NULL, created TEXT NOT NULL);
+              criteria TEXT NOT NULL, status TEXT NOT NULL, created TEXT NOT NULL,
+              owner_pid INTEGER, owner_start TEXT);
             CREATE TABLE IF NOT EXISTS events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,
               task_id TEXT NOT NULL REFERENCES tasks(id), timestamp TEXT NOT NULL,
               component TEXT NOT NULL, payload TEXT NOT NULL);
@@ -33,8 +62,13 @@ class Store:
               updated TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS generated_usage(name TEXT PRIMARY KEY,
               successes INTEGER NOT NULL DEFAULT 0);
-            PRAGMA user_version=4;
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(tasks)")}
+            if "owner_pid" not in columns:
+                db.execute("ALTER TABLE tasks ADD COLUMN owner_pid INTEGER")
+            if "owner_start" not in columns:
+                db.execute("ALTER TABLE tasks ADD COLUMN owner_start TEXT")
+            db.execute("PRAGMA user_version=5")
 
     @contextmanager
     def connection(self):
@@ -55,7 +89,7 @@ class Store:
     def create(self, request, criteria=""):
         task_id = uuid.uuid4().hex
         with self.connection() as db:
-            db.execute("INSERT INTO tasks VALUES(?,?,?,?,?)",
+            db.execute("INSERT INTO tasks(id,request,criteria,status,created) VALUES(?,?,?,?,?)",
                        (task_id, request, criteria, "queued", self.now()))
             self._event(db, task_id, "state", {"status": "queued"})
         return task_id
@@ -82,7 +116,9 @@ class Store:
                 row = db.execute("SELECT * FROM tasks WHERE status='queued' ORDER BY created, id LIMIT 1").fetchone()
             if row is None:
                 return None
-            db.execute("UPDATE tasks SET status='running' WHERE id=?", (row["id"],))
+            pid = os.getpid()
+            db.execute("UPDATE tasks SET status='running',owner_pid=?,owner_start=? WHERE id=?",
+                       (pid, _process_start(pid), row["id"]))
             self._event(db, row["id"], "state", {"status": "running"})
             return dict(row)
 
@@ -94,8 +130,16 @@ class Store:
         if status not in STATES:
             raise ValueError("Неизвестное состояние")
         with self.connection() as db:
-            if not db.execute("UPDATE tasks SET status=? WHERE id=?", (status, task_id)).rowcount:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if row is None:
                 raise KeyError(task_id)
+            current = row["status"]
+            if status != current and status not in TRANSITIONS.get(current, set()):
+                raise ValueError(f"Недопустимый переход: {current} → {status}")
+            pid = os.getpid() if status == "running" else None
+            db.execute("UPDATE tasks SET status=?,owner_pid=?,owner_start=? WHERE id=?",
+                       (status, pid, _process_start(pid) if pid else None, task_id))
             self._event(db, task_id, "state", {"status": status})
 
     def begin_action(self, task_id, payload):
@@ -118,15 +162,17 @@ class Store:
     def recover(self, panel_only: bool = False):
         with self.connection() as db:
             if panel_only:
-                rows = db.execute("""SELECT id FROM tasks WHERE status IN ('running','pause_requested')
+                rows = db.execute("""SELECT id,owner_pid,owner_start FROM tasks WHERE status IN ('running','pause_requested')
                     AND id IN (SELECT task_id FROM panel_jobs)""").fetchall()
             else:
-                rows = db.execute("SELECT id FROM tasks WHERE status IN ('running','pause_requested')").fetchall()
+                rows = db.execute("SELECT id,owner_pid,owner_start FROM tasks WHERE status IN ('running','pause_requested')").fetchall()
+            rows = [row for row in rows if not _owner_alive(row["owner_pid"], row["owner_start"])]
             for row in rows:
                 db.execute("UPDATE actions SET status='unknown' WHERE task_id=? AND status='running'",
                            (row["id"],))
             for row in rows:
-                db.execute("UPDATE tasks SET status='interrupted' WHERE id=?", (row["id"],))
+                db.execute("UPDATE tasks SET status='interrupted',owner_pid=NULL,owner_start=NULL WHERE id=?",
+                           (row["id"],))
                 self._event(db, row["id"], "recovery", {"status": "interrupted", "requires_reconciliation": True})
         return len(rows)
 
