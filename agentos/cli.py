@@ -426,6 +426,18 @@ def cmd_dispatch(router, args) -> int:
     return 0 if result.status in {"done", "draft"} else 1
 
 
+def cmd_doctor(router, args) -> int:
+    """Показать состояние окружения и команды исправления."""
+    from .doctor import diagnose, diagnose_models
+
+    findings = [*diagnose(router.cfg), *diagnose_models(router)]
+    for item in findings:
+        print(f"{'OK' if item.ok else 'ПРОБЛЕМА'} {item.name}: {item.detail}")
+        if not item.ok:
+            print(f"  Что делать: {item.action}")
+    return 0 if all(item.ok for item in findings) else 1
+
+
 def cmd_project(router, args) -> int:
     """Управлять реестром без удаления файлов проекта."""
     from .engine import TaskService
@@ -584,6 +596,7 @@ def main(argv: list[str] | None = None) -> int:
     dispatch.add_argument("--contact", help="ID контакта для черновика")
     dispatch.add_argument("--template", help="имя шаблона сообщения")
     dispatch.set_defaults(fn=cmd_dispatch)
+    sub.add_parser("doctor", help="проверить WSL, Ollama, Docker и ресурсы").set_defaults(fn=cmd_doctor)
 
     project = sub.add_parser("project", help="реестр проектов Windows")
     project_sub = project.add_subparsers(dest="project_action", required=True)
