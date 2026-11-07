@@ -394,8 +394,15 @@ def cmd_dispatch(router, args) -> int:
             return None
         return input(question + " ").strip()
 
+    def confirm_web(text):
+        if not sys.stdin.isatty():
+            return False
+        print("Внешний запрос:\n" + text)
+        return input("Введите SEND для продолжения: ").strip() == "SEND"
+
     result = dispatch_request(router, args.prompt, workspace, data_dir,
-                              contact_id=args.contact, template=args.template, ask=ask)
+                              contact_id=args.contact, template=args.template,
+                              ask=ask, confirm_web=confirm_web)
     print(f"{result.kind}: {result.status}\n{result.detail}")
     if result.artifact:
         print(f"Результат: {result.artifact}")

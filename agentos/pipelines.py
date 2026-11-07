@@ -71,6 +71,39 @@ class CommsPipeline:
                               "Черновик создан; отправка требует отдельного подтверждения")
 
 
+class FilePipeline:
+    def __init__(self, router):
+        self.router = router
+
+    def run(self, request: PipelineRequest) -> PipelineResult:
+        from .file_analysis import analyze_files
+        report = analyze_files(request.workspace,
+                               self.router.cfg.root / "tools" / "generated",
+                               self.router.cfg.sandbox)
+        return PipelineResult("files", "done", str(report), "Отчёт по файлам с источниками")
+
+
+class ResearchPipeline:
+    def __init__(self, router, confirm=None):
+        self.router, self.confirm = router, confirm
+
+    def run(self, request: PipelineRequest) -> PipelineResult:
+        from .project import load_project
+        from .web_tools import WebClient
+
+        web = WebClient(self.router.cfg, load_project(request.workspace, self.router.cfg),
+                        confirm=self.confirm)
+        hits = web.search(request.text, limit=5)
+        lines = ["# Исследование", "", f"Запрос: {request.text}", "", "## Источники", ""]
+        for hit in hits:
+            page = web.fetch(hit.url)
+            lines.append(f"- [{hit.title}]({page.url}): {page.markdown[:300].replace(chr(10), ' ')}")
+        report = request.workspace / "REPORT.md"
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+        return PipelineResult("research", "done", str(report), "Отчёт с ссылками на источники")
+
+
 class Dispatcher:
     def __init__(self, pipelines: dict[str, Pipeline]):
         self.pipelines = pipelines
@@ -85,7 +118,8 @@ class Dispatcher:
 
 def dispatch_request(router, text: str, workspace: str | Path, data_dir: str | Path,
                      *, contact_id: str | None = None, template: str | None = None,
-                     ask=None, extra_pipelines: dict[str, Pipeline] | None = None) -> PipelineResult:
+                     ask=None, confirm_web=None,
+                     extra_pipelines: dict[str, Pipeline] | None = None) -> PipelineResult:
     """Классифицировать один запрос и направить в существующий адаптер."""
     decision = classify_request(router, text, ask=ask)
     data = Path(data_dir).resolve()
@@ -93,6 +127,8 @@ def dispatch_request(router, text: str, workspace: str | Path, data_dir: str | P
         "code": CodePipeline(router, data),
         "3d": ScenePipeline(router, data),
         "comms": CommsPipeline(router, data),
+        "files": FilePipeline(router),
+        "research": ResearchPipeline(router, confirm_web),
         **(extra_pipelines or {}),
     }
     return Dispatcher(pipelines).run(decision, PipelineRequest(
