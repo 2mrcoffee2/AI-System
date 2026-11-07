@@ -9,6 +9,7 @@ import http.client
 import ipaddress
 import socket
 import ssl
+import time
 from urllib.parse import quote, unquote, urljoin, urlsplit
 import xml.etree.ElementTree as ET
 import json
@@ -122,6 +123,7 @@ def _pinned_fetch(url: str, ip: str, max_bytes: int, timeout_s: float):
     parsed = urlsplit(url)
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     host = parsed.hostname
+    deadline = time.monotonic() + timeout_s
     context = ssl.create_default_context()
     connection = (http.client.HTTPSConnection(host, port, timeout=timeout_s, context=context)
                   if parsed.scheme == "https" else http.client.HTTPConnection(host, port, timeout=timeout_s))
@@ -132,9 +134,23 @@ def _pinned_fetch(url: str, ip: str, max_bytes: int, timeout_s: float):
     if parsed.query:
         target += "?" + parsed.query
     try:
+        connection.sock.settimeout(max(0.001, deadline - time.monotonic()))
         connection.request("GET", target, headers={"Host": host, "User-Agent": "Agent-OS/0.1"})
+        connection.sock.settimeout(max(0.001, deadline - time.monotonic()))
         response = connection.getresponse()
-        body = response.read(max_bytes + 1)
+        chunks = []
+        length = 0
+        while length <= max_bytes:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise WebBlocked("Превышено время загрузки сайта")
+            connection.sock.settimeout(remaining)
+            chunk = response.read(min(65_536, max_bytes + 1 - length))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            length += len(chunk)
+        body = b"".join(chunks)
         return response.status, {key.lower(): value for key, value in response.getheaders()}, body
     finally:
         connection.close()
@@ -166,11 +182,15 @@ class WebClient:
             raise WebBlocked("Веб-запрос не подтверждён человеком")
 
     def _fetch(self, url: str) -> tuple[str, bytes, str]:
+        deadline = time.monotonic() + self.timeout_s
         for _ in range(6):
             self._authorize(url)
             _, ip, _ = _public_address(url, self.resolver)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise WebBlocked("Превышено время загрузки сайта")
             try:
-                status, headers, body = self.fetcher(url, ip, self.max_bytes, self.timeout_s)
+                status, headers, body = self.fetcher(url, ip, self.max_bytes, remaining)
             except (OSError, TimeoutError) as error:
                 raise WebBlocked(f"Ошибка загрузки сайта: {type(error).__name__}") from error
             headers = {key.lower(): value for key, value in headers.items()}
