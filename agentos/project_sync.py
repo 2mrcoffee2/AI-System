@@ -59,11 +59,14 @@ def _safe_path(root: Path, relative: str) -> Path:
     return current
 
 
-def _copy(source: Path, target: Path) -> None:
+def _copy(source: Path, target: Path, payload: bytes | None = None) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(target.name + ".agentos-tmp-" + uuid.uuid4().hex)
     try:
-        shutil.copyfile(source, temporary)
+        if payload is None:
+            shutil.copyfile(source, temporary)
+        else:
+            temporary.write_bytes(payload)
         os.replace(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
@@ -87,10 +90,15 @@ class ProjectSync:
             raise RuntimeError("Сначала выполните sync_in")
         return json.loads(self.manifest.read_text(encoding="utf-8"))["files"]
 
-    def _save(self, files: dict[str, str]) -> None:
+    def _source_baseline(self) -> dict[str, str]:
+        data = json.loads(self.manifest.read_text(encoding="utf-8"))
+        return data.get("source_files", data["files"])
+
+    def _save(self, files: dict[str, str], source_files: dict[str, str]) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         target = self.manifest.with_suffix(".tmp")
-        target.write_text(json.dumps({"files": files}, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+        target.write_text(json.dumps({"files": files, "source_files": source_files},
+                                     ensure_ascii=False, sort_keys=True), encoding="utf-8")
         os.replace(target, self.manifest)
 
     def sync_in(self) -> dict[str, int]:
@@ -108,12 +116,16 @@ class ProjectSync:
                 _copy(_safe_path(self.source, relative), destination)
         for relative in previous.keys() - incoming.keys():
             _safe_path(self.work, relative).unlink(missing_ok=True)
-        self._save(incoming)
+        self._save(incoming, incoming)
         return {"copied": len(incoming)}
 
     def plan(self) -> dict:
         """Вернуть изменения копии и отпечаток плана для точного подтверждения."""
         baseline = self._baseline()
+        for relative in baseline:
+            file = _safe_path(self.work, relative)
+            if file.is_file() and file.stat().st_size > self.limit:
+                raise RuntimeError(f"Файл копии превышает лимит синхронизации: {relative}")
         current = _files(self.work, self.limit)
         changes = []
         for relative in sorted(baseline.keys() | current.keys()):
@@ -143,6 +155,7 @@ class ProjectSync:
         if not confirm(plan):
             return {"applied": 0, "conflicts": [], "declined": True}
         baseline = self._baseline()
+        source_baseline = self._source_baseline()
         conflicts: list[str] = []
         applied = 0
         for change in plan["changes"]:
@@ -150,7 +163,7 @@ class ProjectSync:
             destination = _safe_path(self.source, relative)
             origin = _safe_path(self.work, relative)
             actual = _digest(destination) if destination.is_file() else None
-            if actual != baseline.get(relative):
+            if actual != source_baseline.get(relative):
                 if change["after"] is not None:
                     conflict = destination.with_name(destination.name + ".agentos-conflict")
                     _copy(origin, conflict)
@@ -163,11 +176,24 @@ class ProjectSync:
             else:
                 if _digest(origin) != change["after"]:
                     raise RuntimeError("Файл копии изменился во время синхронизации")
-                _copy(origin, destination)
+                payload = origin.read_bytes()
+                if destination.is_file():
+                    original = destination.read_bytes()
+                    if (original.count(b"\n") and original.count(b"\n") == original.count(b"\r\n")
+                            and b"\x00" not in original):
+                        try:
+                            original.decode("utf-8")
+                            payload.decode("utf-8")
+                            payload = payload.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+                        except UnicodeError:
+                            pass
+                _copy(origin, destination, payload)
             applied += 1
             if change["after"] is None:
                 baseline.pop(relative, None)
+                source_baseline.pop(relative, None)
             else:
                 baseline[relative] = change["after"]
-        self._save(baseline)
+                source_baseline[relative] = _digest(destination)
+        self._save(baseline, source_baseline)
         return {"applied": applied, "conflicts": conflicts, "declined": False}
