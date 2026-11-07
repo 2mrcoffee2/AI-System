@@ -119,6 +119,14 @@ def _task_dir(router: Router, args) -> Path:
     return router.cfg.root / router.cfg.workspace_root / "scratch"
 
 
+def _selected_project_id(store, explicit: str | None) -> str | None:
+    if explicit:
+        return explicit
+    with store.connection() as db:
+        row = db.execute("SELECT value FROM settings WHERE key='current_project'").fetchone()
+    return row["value"] if row else None
+
+
 def cmd_tools(router: Router, args) -> int:
     if args.action:
         if not args.name:
@@ -228,9 +236,12 @@ def cmd_run(router, args):
     service = TaskService(router)
     service.store.recover()
     from .tools.sandbox import image_for_stack
+    project_id = (args.project or
+                  (None if args.resume or args.workspace else
+                   _selected_project_id(service.store, None)))
     task = service.run(args.prompt or "", role=args.role, resume=args.resume,
                        verify=args.verify or "auto", autonomy=args.autonomy, confirm=confirm,
-                       workspace=args.workspace, think=args.think, project_id=args.project,
+                       workspace=args.workspace, think=args.think, project_id=project_id,
                        sandbox_image=(image_for_stack(args.stack, router.cfg.sandbox.image)
                                       if getattr(args, "stack", None) else None))
     with service.store.connection() as db:
@@ -326,7 +337,11 @@ def cmd_queue(router, args):
     service = TaskService(router)
     queue = TaskQueue(service.store, ModelManager(router))
     if args.queue_action == "add":
-        print(queue.add(args.prompt))
+        project_id = _selected_project_id(service.store, args.project)
+        if project_id:
+            from .project import ProjectRegistry
+            ProjectRegistry(service.store, service.root, router.cfg).show(project_id)
+        print(queue.add(args.prompt, project_id=project_id))
         return 0
     if args.queue_action == "list":
         for row in queue.list():
@@ -771,6 +786,7 @@ def main(argv: list[str] | None = None) -> int:
     queue_sub = queue.add_subparsers(dest="queue_action", required=True)
     queue_add = queue_sub.add_parser("add")
     queue_add.add_argument("prompt")
+    queue_add.add_argument("--project", help="ID проекта; по умолчанию выбранный проект")
     queue_add.set_defaults(fn=cmd_queue)
     queue_sub.add_parser("list").set_defaults(fn=cmd_queue)
     queue_run = queue_sub.add_parser("run")
