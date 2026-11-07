@@ -23,6 +23,7 @@ from .state import Store
 from .tools import DockerExecutor, Snapshots, ToolRegistry, Workspace
 from .tools.fs import register_fs_tools
 from .tools.base import ToolError
+from .tools.sandbox import image_for_stack
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,7 @@ def run_orchestrated(prompt: str, router, data_dir: str | Path, *, workspace: st
     register_fs_tools(registry, ws)
     repo_map = registry.call("repo_map", {"max_chars": 6000}).output
     spec = intake(prompt, router, no_ask=no_ask, ask=ask)
+    sandbox_image = image_for_stack(spec.stack, router.cfg.sandbox.image)
     recipes = RecipeManager(router.cfg.root / "skills", Store(data / "state.sqlite"), router)
     recipes.load()
     selected_recipes = recipes.select(spec.goal, max_tokens=800)
@@ -70,7 +72,7 @@ def run_orchestrated(prompt: str, router, data_dir: str | Path, *, workspace: st
     plan = build_plan(spec, router, repo_map, selected_recipes)
     models.switch("coder")
     sb = router.cfg.sandbox
-    executor = DockerExecutor(ws, sb.image, sb.memory, sb.cpus, False)
+    executor = DockerExecutor(ws, sandbox_image, sb.memory, sb.cpus, False)
     def review(step, diff):
         models.switch("heavy")
         verdict = review_step(spec, diff, ws.root, executor, router, require_tests=False)
@@ -86,7 +88,8 @@ def run_orchestrated(prompt: str, router, data_dir: str | Path, *, workspace: st
         def attempt(role, instruction):
             models.switch(role)
             service = TaskService(router, data)
-            task_id = service.run(instruction, role=role, workspace=ws.root, verify=step.verify_cmd)
+            task_id = service.run(instruction, role=role, workspace=ws.root,
+                                  verify=step.verify_cmd, sandbox_image=sandbox_image)
             status = service.store.task(task_id)["status"]
             if status != "done":
                 recovery_snaps.rollback(baseline)
@@ -97,7 +100,7 @@ def run_orchestrated(prompt: str, router, data_dir: str | Path, *, workspace: st
         return result.status
 
     results = execute_plan(plan, router, ws.root, data, context=spec.model_dump_json(),
-                           review=review, recover=recover)
+                           review=review, recover=recover, sandbox_image=sandbox_image)
     if len(results) != len(plan.steps) or any(row["status"] != "done" for row in results):
         return Delivery("failed", ws.root, None, None, results)
     digest = hashlib.sha256(os.fsencode(ws.root)).hexdigest()[:24]

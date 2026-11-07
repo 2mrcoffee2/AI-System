@@ -68,7 +68,8 @@ class TaskService:
     def run(self, request="", criteria="", role="coder", max_steps=24, timeout_s=1800,
             executor_factory=None, verify="auto", max_verify_attempts=3, resume=None,
             autonomy="autonomous-in-sandbox", confirm=None, workspace=None, think=None,
-            use_memory=True, web_client=None, cancel_event=None, interrupt_event=None):
+            use_memory=True, web_client=None, cancel_event=None, interrupt_event=None,
+            sandbox_image=None):
         if autonomy not in {"ask-always", "ask-risky", "autonomous-in-sandbox"}:
             raise ValueError("Неизвестный уровень автономности")
         task = resume or self.store.create(request, criteria)
@@ -119,6 +120,8 @@ class TaskService:
                               FindToolArgs, find_tool))
         sb = self.router.cfg.sandbox
         executor = executor_factory(ws) if executor_factory else build_executor(self.router.cfg, ws)
+        if sandbox_image and isinstance(executor, DockerExecutor):
+            executor = DockerExecutor(ws, sandbox_image, sb.memory, sb.cpus, sb.allow_network)
         register_shell_tools(reg, executor, sb.default_timeout_s, sb.max_timeout_s)
         if isinstance(executor, DockerExecutor):
             register_dependency_tool(reg, DependencyBroker(self.router.cfg, executor,

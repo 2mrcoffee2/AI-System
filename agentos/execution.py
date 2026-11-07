@@ -13,11 +13,13 @@ from .planner import Plan, PlanStep
 from .tools import Snapshots, Workspace
 
 
-def _default_run_step(router, data_dir: Path, ws: Workspace, step: PlanStep, context: str) -> str:
+def _default_run_step(router, data_dir: Path, ws: Workspace, step: PlanStep, context: str,
+                      sandbox_image: str | None = None) -> str:
     service = TaskService(router, data_dir)
     prompt = ContextBuilder(max(256, router.role("coder").num_ctx // 2)).build(
         spec=context, step=f"{step.title}\nФайлы: {', '.join(step.files)}")
-    task_id = service.run(prompt, workspace=ws.root, verify=step.verify_cmd)
+    task_id = service.run(prompt, workspace=ws.root, verify=step.verify_cmd,
+                          sandbox_image=sandbox_image)
     with service.store.connection() as db:
         return db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()[0]
 
@@ -25,7 +27,8 @@ def _default_run_step(router, data_dir: Path, ws: Workspace, step: PlanStep, con
 def execute_plan(plan: Plan, router, workspace: str | Path, data_dir: str | Path,
                  context: str = "", run_step: Callable[[PlanStep, Workspace, str], str] | None = None,
                  review: Callable[[PlanStep, str], bool] | None = None,
-                 recover: Callable[[PlanStep, str], str] | None = None
+                 recover: Callable[[PlanStep, str], str] | None = None,
+                 sandbox_image: str | None = None,
                  ) -> list[dict]:
     """Выполнить готовые шаги; при ошибке вернуть рабочую папку к предыдущему снимку."""
     ws = Workspace(workspace)
@@ -43,7 +46,7 @@ def execute_plan(plan: Plan, router, workspace: str | Path, data_dir: str | Path
         before = snaps.head()
         try:
             status = (run_step(ready, ws, context) if run_step is not None
-                      else _default_run_step(router, data, ws, ready, context))
+                      else _default_run_step(router, data, ws, ready, context, sandbox_image))
         except Exception:
             snaps.rollback(before)
             raise

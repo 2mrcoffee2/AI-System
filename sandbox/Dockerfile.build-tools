@@ -1,0 +1,11 @@
+# Компиляторы и инструменты сборки; выполнение по-прежнему без сети.
+FROM ubuntu:24.04
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential cmake git python3 python3-pip cargo \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV HOME=/tmp \
+    PYTHONDONTWRITEBYTECODE=1
+
+WORKDIR /work

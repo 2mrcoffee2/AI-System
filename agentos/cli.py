@@ -164,8 +164,17 @@ def cmd_sandbox(router: Router, args) -> int:
     sb = router.cfg.sandbox
     if args.action == "build":
         ctx = router.cfg.root / "sandbox"
-        print(f"Сборка образа {sb.image} из {ctx} (нужен интернет, первый раз несколько минут)...")
-        return subprocess.call(["docker", "build", "-t", sb.image, str(ctx)])
+        images = [(sb.image, "Dockerfile")]
+        if args.all:
+            images.extend([("agentos-sandbox:node", "Dockerfile.node"),
+                           ("agentos-sandbox:build-tools", "Dockerfile.build-tools")])
+        for image, dockerfile in images:
+            print(f"Сборка образа {image} из {ctx} (нужен интернет)...")
+            status = subprocess.call(["docker", "build", "-f", str(ctx / dockerfile),
+                                      "-t", image, str(ctx)])
+            if status:
+                return status
+        return 0
     if sb.mode != "docker":
         print("sandbox.mode не docker: изоляции нет.", file=sys.stderr)
         return 1
@@ -443,6 +452,7 @@ def main(argv: list[str] | None = None) -> int:
 
     sbx = sub.add_parser("sandbox", help="песочница: build | check")
     sbx.add_argument("action", choices=["build", "check"])
+    sbx.add_argument("--all", action="store_true", help="собрать образы Python, Node и build-tools")
     sbx.set_defaults(fn=cmd_sandbox)
 
     args = p.parse_args(argv)
