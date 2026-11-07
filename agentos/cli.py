@@ -170,10 +170,16 @@ def cmd_run(router, args):
     if args.orchestrate:
         from .delivery import run_orchestrated
 
+        def confirm_cloud(text):
+            print("=== В ОБЛАКО УЙДЁТ РОВНО ЭТО ===")
+            print(text)
+            return input("Отправить? [y/N] ").strip().lower() in ("y", "yes", "д", "да")
+
         data_dir = Path(os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser()
         result = run_orchestrated(args.prompt or "", router, data_dir,
                                   workspace=args.workspace, no_ask=args.no_ask,
-                                  ask=lambda question: input(question + " "))
+                                  ask=lambda question: input(question + " "),
+                                  confirm_cloud=confirm_cloud)
         print(f"Статус: {result.status}\nФайлы: {result.workspace}")
         if result.report:
             print(f"Отчёт: {result.report}\nАрхив: {result.archive}")

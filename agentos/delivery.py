@@ -11,10 +11,13 @@ import uuid
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from .critic import review_step
+from .engine import TaskService
+from .escalation import resolve_failure
 from .execution import execute_plan
 from .model_manager import ModelManager
 from .orchestrator import intake
 from .planner import build_plan
+from .project import load_project
 from .tools import DockerExecutor, Snapshots, ToolRegistry, Workspace
 from .tools.fs import register_fs_tools
 from .tools.base import ToolError
@@ -46,7 +49,8 @@ def archive_workspace(ws: Workspace, output: Path) -> Path:
 
 
 def run_orchestrated(prompt: str, router, data_dir: str | Path, *, workspace: str | Path | None = None,
-                     no_ask: bool = False, ask: Callable[[str], str] | None = None) -> Delivery:
+                     no_ask: bool = False, ask: Callable[[str], str] | None = None,
+                     confirm_cloud: Callable[[str], bool] | None = None) -> Delivery:
     """Запустить intake, planner, исполнение, финальную проверку и выдачу."""
     if router.cfg.sandbox.mode != "docker":
         raise ToolError("Оркестратор требует Docker-песочницу.")
@@ -68,7 +72,27 @@ def run_orchestrated(prompt: str, router, data_dir: str | Path, *, workspace: st
         models.switch("coder")
         return verdict.passed
 
-    results = execute_plan(plan, router, ws.root, data, context=spec.model_dump_json(), review=review)
+    def recover(step, reason):
+        project = load_project(ws.root, router.cfg)
+        digest = hashlib.sha256(os.fsencode(ws.root)).hexdigest()[:24]
+        recovery_snaps = Snapshots(ws, data / "orchestration" / (digest + ".git"))
+        baseline = recovery_snaps.head()
+
+        def attempt(role, instruction):
+            models.switch(role)
+            service = TaskService(router, data)
+            task_id = service.run(instruction, role=role, workspace=ws.root, verify=step.verify_cmd)
+            status = service.store.task(task_id)["status"]
+            if status != "done":
+                recovery_snaps.rollback(baseline)
+            return status
+
+        result = resolve_failure(step, reason, "coder", router.cfg, project,
+                                 attempt, confirm_cloud)
+        return result.status
+
+    results = execute_plan(plan, router, ws.root, data, context=spec.model_dump_json(),
+                           review=review, recover=recover)
     if len(results) != len(plan.steps) or any(row["status"] != "done" for row in results):
         return Delivery("failed", ws.root, None, None, results)
     digest = hashlib.sha256(os.fsencode(ws.root)).hexdigest()[:24]

@@ -32,3 +32,24 @@ def test_critic_failure_rolls_back_step(tmp_path):
                           run_step=run_step, review=lambda step, diff: False)
     assert result[-1]["status"] == "critic_failed"
     assert not (tmp_path / "work" / "bad.py").exists()
+
+
+def test_recovery_starts_from_previous_snapshot(tmp_path):
+    plan = Plan.model_validate({"steps": [
+        {"id": "first", "title": "создать", "verify_cmd": "true"},
+    ]})
+    root = tmp_path / "work"
+
+    def run_step(step, ws, context):
+        (ws.root / "failed.txt").write_text("ошибка")
+        return "verify_failed"
+
+    def recover(step, reason):
+        assert not (root / "failed.txt").exists()
+        (root / "good.txt").write_text("готово")
+        return "done"
+
+    result = execute_plan(plan, None, root, tmp_path / "data",
+                          run_step=run_step, recover=recover)
+    assert result[0]["status"] == "done"
+    assert (root / "good.txt").is_file()
