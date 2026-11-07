@@ -21,7 +21,8 @@ def _default_run_step(router, data_dir: Path, ws: Workspace, step: PlanStep, con
 
 
 def execute_plan(plan: Plan, router, workspace: str | Path, data_dir: str | Path,
-                 context: str = "", run_step: Callable[[PlanStep, Workspace, str], str] | None = None
+                 context: str = "", run_step: Callable[[PlanStep, Workspace, str], str] | None = None,
+                 review: Callable[[PlanStep, str], bool] | None = None
                  ) -> list[dict]:
     """Выполнить готовые шаги; при ошибке вернуть рабочую папку к предыдущему снимку."""
     ws = Workspace(workspace)
@@ -43,6 +44,10 @@ def execute_plan(plan: Plan, router, workspace: str | Path, data_dir: str | Path
         except Exception:
             snaps.rollback(before)
             raise
+        if status == "done" and review is not None:
+            diff = snaps.diff_since(before)
+            if not review(ready, diff):
+                status = "critic_failed"
         if status != "done":
             snaps.rollback(before)
             results.append({"id": ready.id, "status": status, "rolled_back": True})

@@ -17,3 +17,18 @@ def test_failed_step_rolls_back_only_its_changes(tmp_path):
     assert result[-1] == {"id": "second", "status": "verify_failed", "rolled_back": True}
     assert (root / "first.txt").is_file()
     assert not (root / "second.txt").exists()
+
+
+def test_critic_failure_rolls_back_step(tmp_path):
+    plan = Plan.model_validate({"steps": [
+        {"id": "first", "title": "создать", "verify_cmd": "true"},
+    ]})
+
+    def run_step(step, ws, context):
+        (ws.root / "bad.py").write_text("pass")
+        return "done"
+
+    result = execute_plan(plan, None, tmp_path / "work", tmp_path / "data",
+                          run_step=run_step, review=lambda step, diff: False)
+    assert result[-1]["status"] == "critic_failed"
+    assert not (tmp_path / "work" / "bad.py").exists()
