@@ -83,6 +83,10 @@ sandbox:
   allow_network: false    # сеть в контейнере выключена
   max_output_chars: 8000  # длинный вывод инструментов обрезается (середина), чтобы не забивать контекст
 
+dependencies:
+  python: [fastapi, flask, httpx, pydantic, requests, typer, pytest]
+  npm: [typescript, express, zod, vitest]
+
 workspace_root: workspace  # рабочие папки задач внутри проекта
 
 audit_log: logs/cloud_audit.jsonl

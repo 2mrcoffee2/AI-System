@@ -85,6 +85,8 @@ class DockerExecutor(Executor):
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=512m", "--ulimit", "nofile=1024",
             "-e", "PYTHONDONTWRITEBYTECODE=1",
+            "-e", "PYTHONPATH=/work/.agentos-deps",
+            "-e", "NODE_PATH=/work/.agentos-node/node_modules",
             "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp",
             "-w", "/work",
         ]

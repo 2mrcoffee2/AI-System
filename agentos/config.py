@@ -57,12 +57,19 @@ class SandboxCfg(BaseModel):
     max_output_chars: int = 8000
 
 
+class DependenciesCfg(BaseModel):
+    python: list[str] = Field(default_factory=lambda: ["fastapi", "flask", "httpx", "pydantic",
+                                                      "requests", "typer", "pytest"])
+    npm: list[str] = Field(default_factory=lambda: ["typescript", "express", "zod", "vitest"])
+
+
 class Config(BaseModel):
     ollama: OllamaCfg = Field(default_factory=OllamaCfg)
     roles: dict[str, RoleCfg]
     cloud: CloudCfg = Field(default_factory=CloudCfg)
     projects: ProjectsCfg = Field(default_factory=ProjectsCfg)
     sandbox: SandboxCfg = Field(default_factory=SandboxCfg)
+    dependencies: DependenciesCfg = Field(default_factory=DependenciesCfg)
     workspace_root: str = "workspace"
     audit_log: str = "logs/cloud_audit.jsonl"
     # Корень проекта (папка с config.yaml). Не читается из файла.

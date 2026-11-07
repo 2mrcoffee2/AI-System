@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from .tools.base import Tool, ToolError, ToolResult
 from .state import Store
 from .router import ContextOverflow, estimate_tokens
-from .tools import Workspace, ToolRegistry, LocalExecutor, Snapshots, build_executor
+from .tools import Workspace, ToolRegistry, LocalExecutor, DockerExecutor, Snapshots, build_executor
 from .tools.fs import register_fs_tools
 from .tools.sandbox import register_shell_tools
 from .code_index import RepoIndexer, register_find_code
@@ -22,6 +22,7 @@ from .tool_lifecycle import ToolLifecycle
 from .project import load_project
 from .web_tools import WebClient, register_web_tools
 from .docs_research import DocsResearch, register_docs_tools
+from .dependencies import DependencyBroker, register_dependency_tool
 
 
 class FinishArgs(BaseModel):
@@ -119,6 +120,9 @@ class TaskService:
         sb = self.router.cfg.sandbox
         executor = executor_factory(ws) if executor_factory else build_executor(self.router.cfg, ws)
         register_shell_tools(reg, executor, sb.default_timeout_s, sb.max_timeout_s)
+        if isinstance(executor, DockerExecutor):
+            register_dependency_tool(reg, DependencyBroker(self.router.cfg, executor,
+                                                           self.root / "wheelhouse"))
         reg.register(Tool("finish", "Сообщить итог задачи; успех будет проверен командой.",
                           FinishArgs, lambda a: a.summary))
         if resume:
