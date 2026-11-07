@@ -339,11 +339,28 @@ def cmd_queue(router, args):
 
 def cmd_skills(router, args):
     from .engine import TaskService
-    from .recipes import RecipeManager
+    from .recipes import RecipeManager, propose_recipe
 
     service = TaskService(router)
-    manager = RecipeManager(router.cfg.root / "skills", service.store, router)
-    if args.skills_action == "add":
+    if getattr(args, "project", None):
+        from .project import ProjectRegistry
+        ProjectRegistry(service.store, service.root, router.cfg).show(args.project)
+        recipe_dir = service.root / "projects" / args.project / "skills"
+        from .state import Store
+        recipe_store = Store(service.root / "projects" / args.project / "recipes.sqlite")
+    else:
+        recipe_dir = router.cfg.root / "skills"
+        recipe_store = service.store
+    manager = RecipeManager(recipe_dir, recipe_store, router)
+    if args.skills_action == "propose":
+        name, text = propose_recipe(service.store, args.run_id)
+        if not sys.stdin.isatty():
+            raise PermissionError("Активация рецепта требует интерактивного терминала")
+        print(text)
+        if input(f"Для сохранения введите {name}: ").strip() != name:
+            raise PermissionError("Рецепт отклонён")
+        print(manager.add(name, text))
+    elif args.skills_action == "add":
         source = Path(args.path)
         print(manager.add(source.stem, source.read_text(encoding="utf-8")))
     else:
@@ -649,8 +666,15 @@ def main(argv: list[str] | None = None) -> int:
     skills_sub = skills.add_subparsers(dest="skills_action", required=True)
     skills_add = skills_sub.add_parser("add")
     skills_add.add_argument("path")
+    skills_add.add_argument("--project")
     skills_add.set_defaults(fn=cmd_skills)
-    skills_sub.add_parser("list").set_defaults(fn=cmd_skills)
+    skills_list = skills_sub.add_parser("list")
+    skills_list.add_argument("--project")
+    skills_list.set_defaults(fn=cmd_skills)
+    skills_propose = skills_sub.add_parser("propose")
+    skills_propose.add_argument("run_id")
+    skills_propose.add_argument("--project")
+    skills_propose.set_defaults(fn=cmd_skills)
 
     panel = sub.add_parser("panel", help="локальная веб-панель на 127.0.0.1")
     panel.add_argument("--port", type=int, default=8765)

@@ -44,3 +44,18 @@ class RecipeManager:
             if estimate_tokens(candidate) <= max_tokens:
                 selected.append(hit["content"])
         return "\n\n".join(selected)
+
+
+def propose_recipe(store: Store, task_id: str) -> tuple[str, str]:
+    """Подготовить текст по успешной задаче, не активируя рецепт."""
+    task = store.task(task_id)
+    if task["status"] != "done":
+        raise ValueError("Рецепт можно предложить только из успешного запуска")
+    with store.connection() as db:
+        summary = db.execute("SELECT text FROM summaries WHERE task_id=?", (task_id,)).fetchone()
+    name = "recipe-" + task_id[:12]
+    text = (f"# {name}\n\n## Когда применять\n\n{task['request'].strip()}\n\n"
+            "## Проверенный ход работы\n\n"
+            + (summary["text"] if summary else "Смотрите журнал подтверждённого запуска.")
+            + f"\n\nИсточник: задача {task_id}.\n")
+    return name, text
