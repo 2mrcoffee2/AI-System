@@ -54,7 +54,16 @@ class DocsResearch:
         with sqlite3.connect(self.path) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS docs_sources(
                 path TEXT PRIMARY KEY, url TEXT NOT NULL, fetched_at TEXT NOT NULL,
-                title TEXT NOT NULL)""")
+                title TEXT NOT NULL, markdown TEXT NOT NULL DEFAULT '',
+                chunks INTEGER NOT NULL DEFAULT 0,
+                requested_url TEXT NOT NULL DEFAULT '')""")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(docs_sources)")}
+            if "markdown" not in columns:
+                db.execute("ALTER TABLE docs_sources ADD COLUMN markdown TEXT NOT NULL DEFAULT ''")
+            if "chunks" not in columns:
+                db.execute("ALTER TABLE docs_sources ADD COLUMN chunks INTEGER NOT NULL DEFAULT 0")
+            if "requested_url" not in columns:
+                db.execute("ALTER TABLE docs_sources ADD COLUMN requested_url TEXT NOT NULL DEFAULT ''")
 
     def study(self, library: str, pages: int = 3) -> list[dict]:
         """Найти страницы, загрузить и проиндексировать читаемые фрагменты."""
@@ -63,6 +72,13 @@ class DocsResearch:
         for hit in hits:
             if len(saved) >= pages:
                 break
+            with sqlite3.connect(self.path) as db:
+                db.row_factory = sqlite3.Row
+                cached = db.execute("""SELECT url,fetched_at,title,chunks FROM docs_sources
+                    WHERE url=? OR requested_url=?""", (hit.url, hit.url)).fetchone()
+            if cached is not None:
+                saved.append({**dict(cached), "cached": True})
+                continue
             try:
                 page = self.web.fetch(hit.url)
             except WebBlocked as error:
@@ -75,19 +91,22 @@ class DocsResearch:
             path = "docs/" + hashlib.sha256(page.url.encode("utf-8")).hexdigest() + ".md"
             self.index.add(path, chunks)
             with sqlite3.connect(self.path) as db:
-                db.execute("""INSERT INTO docs_sources(path,url,fetched_at,title)
-                    VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET
-                    url=excluded.url,fetched_at=excluded.fetched_at,title=excluded.title""",
-                           (path, page.url, page.fetched_at, hit.title))
+                db.execute("""INSERT INTO docs_sources(path,url,fetched_at,title,markdown,chunks,requested_url)
+                    VALUES(?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET
+                    url=excluded.url,fetched_at=excluded.fetched_at,title=excluded.title,
+                    markdown=excluded.markdown,chunks=excluded.chunks,
+                    requested_url=excluded.requested_url""",
+                           (path, page.url, page.fetched_at, hit.title, page.markdown, len(chunks), hit.url))
             saved.append({"title": hit.title, "url": page.url, "fetched_at": page.fetched_at,
-                          "chunks": len(chunks)})
+                          "chunks": len(chunks), "cached": False})
         return saved
 
     def find(self, query: str, limit: int = 5) -> list[dict]:
         matches = self.index.search(query, limit)
         with sqlite3.connect(self.path) as db:
             db.row_factory = sqlite3.Row
-            sources = {row["path"]: dict(row) for row in db.execute("SELECT * FROM docs_sources")}
+            sources = {row["path"]: dict(row) for row in db.execute(
+                "SELECT path,url,fetched_at,title FROM docs_sources")}
         return [{**match, **sources.get(match["path"], {})} for match in matches]
 
 
