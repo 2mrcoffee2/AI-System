@@ -8,11 +8,13 @@ import hmac
 import json
 import os
 from pathlib import Path
+import re
 import threading
 import uuid
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .engine import TaskService
@@ -192,7 +194,8 @@ class PanelWorker:
                 self.cancel_events.pop(task_id, None)
 
 
-def create_app(router, data_dir: str | Path, token: str | None = None) -> FastAPI:
+def create_app(router, data_dir: str | Path, token: str | None = None,
+               allowed_hosts: tuple[str, ...] = ("127.0.0.1", "localhost")) -> FastAPI:
     """Создать API, доступный только с токеном владельца."""
     secret = token or os.environ.get("AGENTOS_PANEL_TOKEN", "")
     if not secret:
@@ -200,6 +203,20 @@ def create_app(router, data_dir: str | Path, token: str | None = None) -> FastAP
     worker = PanelWorker(router, Path(data_dir).expanduser().resolve())
     app = FastAPI(title="Agent-OS")
     app.state.worker = worker
+
+    @app.middleware("http")
+    async def local_origin(request: Request, call_next):
+        host = request.headers.get("host", "").casefold()
+        valid_host = any(re.fullmatch(re.escape(name) + r"(?::[0-9]{1,5})?", host)
+                         for name in allowed_hosts)
+        if not valid_host:
+            return JSONResponse({"detail": "Недопустимый Host"}, status_code=400)
+        origin = request.headers.get("origin")
+        if origin:
+            parsed = urlsplit(origin)
+            if parsed.scheme != "http" or parsed.netloc.casefold() != host or parsed.path:
+                return JSONResponse({"detail": "Чужой Origin"}, status_code=403)
+        return await call_next(request)
 
     def authorize(authorization: str | None = Header(default=None)) -> None:
         value = authorization or ""
