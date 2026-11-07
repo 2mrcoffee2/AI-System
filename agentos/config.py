@@ -125,6 +125,8 @@ def find_config(explicit: str | os.PathLike | None = None) -> Path:
 
 def migrate_config(data: dict) -> tuple[dict, bool]:
     """Поднять старую конфигурацию до версии 2 без изменения исходного файла."""
+    if not isinstance(data, dict):
+        raise ValueError("config.yaml должен содержать словарь настроек")
     version = data.get("version", 1)
     if not isinstance(version, int) or version < 1 or version > 2:
         raise ValueError(f"Версия конфигурации {version} не поддерживается")
@@ -132,6 +134,8 @@ def migrate_config(data: dict) -> tuple[dict, bool]:
         return data, False
     updated = dict(data)
     updated["version"] = 2
+    if not isinstance(updated.get("projects", {}), dict):
+        raise ValueError("Раздел projects должен быть словарём")
     updated.setdefault("projects", {})
     updated["projects"] = {"allowed_roots": [], **updated["projects"]}
     updated.setdefault("resources", {"min_free_memory_mb": 1024,
