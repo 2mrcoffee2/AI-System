@@ -56,6 +56,10 @@ class TaskService:
         if autonomy not in {"ask-always", "ask-risky", "autonomous-in-sandbox"}:
             raise ValueError("Неизвестный уровень автономности")
         task = resume or self.store.create(request, criteria)
+        if resume:
+            saved = self.store.task(task)
+            request = request or saved["request"]
+            criteria = criteria or saved["criteria"]
         self.store.transition(task, "running")
         ws = Workspace(workspace or self.root / "projects" / task)
         snaps = Snapshots(ws, self.root / "runs" / task / "snapshots.git")
@@ -68,8 +72,12 @@ class TaskService:
         reg.register(Tool("finish", "Сообщить итог задачи; успех будет проверен командой.",
                           FinishArgs, lambda a: a.summary))
         if resume:
-            last_step, messages = self.store.load_checkpoint(task)
-            start_step = last_step + 1
+            try:
+                last_step, messages = self.store.load_checkpoint(task)
+                start_step = last_step + 1
+            except KeyError:
+                messages = [{"role": "system", "content": "Выполни программную задачу инструментами. Создай файлы и тесты, исправь ошибки, вызови finish. Не используй сеть."}, {"role": "user", "content": request + "\nКритерии: " + criteria}]
+                start_step = 0
         else:
             messages = [{"role": "system", "content": "Выполни программную задачу инструментами. Создай файлы и тесты, исправь ошибки, вызови finish. Не используй сеть."}, {"role": "user", "content": request + "\nКритерии: " + criteria}]
             start_step = 0
@@ -79,7 +87,7 @@ class TaskService:
         error_streak = 0
         verify_attempts = 0
         try:
-            if not resume:
+            if start_step == 0:
                 plan_action = self.store.begin_action(task, {"stage": "plan"})
                 plan = self.router.chat(role, [{"role": "user", "content": "Составь краткий план и критерии проверки задачи: " + request + "\n" + criteria}], num_predict=512)
                 self.store.finish_action(plan_action, {"plan": plan.content})

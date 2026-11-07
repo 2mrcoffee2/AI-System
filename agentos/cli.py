@@ -251,6 +251,25 @@ def cmd_eval(router, args):
     return 0
 
 
+def cmd_queue(router, args):
+    from .engine import TaskService
+    from .model_manager import ModelManager
+    from .queue import TaskQueue
+
+    service = TaskService(router)
+    queue = TaskQueue(service.store, ModelManager(router))
+    if args.queue_action == "add":
+        print(queue.add(args.prompt))
+        return 0
+    if args.queue_action == "list":
+        for row in queue.list():
+            print(f"{row['id']}  {row['request'][:100]}")
+        return 0
+    while task_id := queue.run_next(router, role=args.role):
+        print(f"Обработана задача {task_id}: {service.store.task(task_id)['status']}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="agentos", description="Agent-OS")
     p.add_argument("--config", help="путь к config.yaml")
@@ -285,6 +304,16 @@ def main(argv: list[str] | None = None) -> int:
     evcompare.set_defaults(fn=cmd_eval)
     evvalidate = evsub.add_parser("validate")
     evvalidate.set_defaults(fn=cmd_eval)
+
+    queue = sub.add_parser("queue", help="очередь задач")
+    queue_sub = queue.add_subparsers(dest="queue_action", required=True)
+    queue_add = queue_sub.add_parser("add")
+    queue_add.add_argument("prompt")
+    queue_add.set_defaults(fn=cmd_queue)
+    queue_sub.add_parser("list").set_defaults(fn=cmd_queue)
+    queue_run = queue_sub.add_parser("run")
+    queue_run.add_argument("--role", default="coder")
+    queue_run.set_defaults(fn=cmd_queue)
 
     sub.add_parser("ping", help="проверить связь с Ollama").set_defaults(fn=cmd_ping)
     sub.add_parser("roles", help="роли и установлены ли их модели").set_defaults(fn=cmd_roles)

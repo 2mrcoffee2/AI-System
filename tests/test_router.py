@@ -199,3 +199,13 @@ def test_tool_schema_counts_toward_context(cfg):
     with pytest.raises(ContextOverflow):
         make_router(cfg, handler).chat("fast", [], tools=specs)
     assert sent == []
+
+
+def test_unload_sends_keep_alive_zero(cfg):
+    def handler(req):
+        body = json.loads(req.content)
+        assert req.url.path == "/api/generate"
+        assert body["model"] == "m-heavy" and body["keep_alive"] == 0
+        return httpx.Response(200, json={"done": True})
+
+    make_router(cfg, handler).unload("m-heavy")

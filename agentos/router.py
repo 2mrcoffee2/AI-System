@@ -153,6 +153,11 @@ class Router:
     def running(self) -> list[dict]:
         return self._request("GET", "/api/ps").get("models", [])
 
+    def unload(self, model: str) -> None:
+        """Выгрузить модель перед сменой тяжёлой роли."""
+        self._request("POST", "/api/generate", body={"model": model, "prompt": "",
+                                                "keep_alive": 0, "stream": False})
+
     def check_roles(self) -> list[tuple[str, str, bool]]:
         installed = self.installed_models()
         out = []

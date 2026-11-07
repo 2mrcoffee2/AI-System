@@ -51,6 +51,28 @@ class Store:
             self._event(db, task_id, "state", {"status": "queued"})
         return task_id
 
+    def task(self, task_id: str) -> dict:
+        with self.connection() as db:
+            row = db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if row is None:
+            raise KeyError(task_id)
+        return dict(row)
+
+    def queued(self) -> list[dict]:
+        with self.connection() as db:
+            return [dict(row) for row in db.execute(
+                "SELECT * FROM tasks WHERE status='queued' ORDER BY created, id")]
+
+    def claim_next(self) -> dict | None:
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM tasks WHERE status='queued' ORDER BY created, id LIMIT 1").fetchone()
+            if row is None:
+                return None
+            db.execute("UPDATE tasks SET status='running' WHERE id=?", (row["id"],))
+            self._event(db, row["id"], "state", {"status": "running"})
+            return dict(row)
+
     def _event(self, db, task_id, component, payload):
         db.execute("INSERT INTO events(task_id,timestamp,component,payload) VALUES(?,?,?,?)",
                    (task_id, self.now(), component, json.dumps(payload, ensure_ascii=False)))
