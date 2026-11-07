@@ -11,11 +11,15 @@ import socket
 import ssl
 from urllib.parse import quote, unquote, urljoin, urlsplit
 import xml.etree.ElementTree as ET
+import json
+
+from pydantic import BaseModel, Field
 
 from .privacy import scan
 from .project import Project
 from .config import Config
 from .tools.base import ToolError
+from .tools.base import Tool, ToolRegistry
 
 
 class WebBlocked(ToolError):
@@ -34,6 +38,15 @@ class SearchHit:
     title: str
     url: str
     description: str
+
+
+class WebSearchArgs(BaseModel):
+    query: str = Field(min_length=1, max_length=1000, description="Поисковый запрос")
+    limit: int = Field(default=5, ge=1, le=20)
+
+
+class WebFetchArgs(BaseModel):
+    url: str = Field(min_length=1, max_length=2048, description="Адрес публичной страницы")
 
 
 class _Markdown(HTMLParser):
@@ -143,7 +156,10 @@ class WebClient:
         decoded = text
         for _ in range(3):
             decoded = unquote(decoded)
-        findings = scan(decoded, self.cfg.projects.sensitive_terms)
+        terms = list(self.cfg.projects.sensitive_terms)
+        if not self.project.is_open:
+            terms.append(self.project.name)
+        findings = scan(decoded, terms)
         if findings:
             raise WebBlocked("В запросе обнаружены секреты или конфиденциальные данные")
         if not self.project.is_open and not (self.confirm and self.confirm(text)):
@@ -184,7 +200,26 @@ class WebClient:
     def search(self, query: str, limit: int = 10) -> list[SearchHit]:
         url = "https://www.bing.com/search?format=rss&q=" + quote(query)
         _, body, _ = self._fetch(url)
-        root = ET.fromstring(body)
+        try:
+            root = ET.fromstring(body)
+        except ET.ParseError as error:
+            raise WebBlocked("Поиск вернул некорректный XML") from error
         return [SearchHit(item.findtext("title", ""), item.findtext("link", ""),
                           item.findtext("description", ""))
                 for item in root.findall("./channel/item")[:max(1, min(limit, 20))]]
+
+
+def register_web_tools(registry: ToolRegistry, client: WebClient) -> None:
+    """Добавить инструменты хоста; сам клиент проверяет адрес и политику проекта."""
+    def search(args: WebSearchArgs) -> str:
+        return json.dumps([hit.__dict__ for hit in client.search(args.query, args.limit)],
+                          ensure_ascii=False)
+
+    def fetch(args: WebFetchArgs) -> str:
+        page = client.fetch(args.url)
+        return f"Источник: {page.url}\nДата загрузки: {page.fetched_at}\n\n{page.markdown}"
+
+    registry.register(Tool("web_search", "Поиск публичной документации в интернете.",
+                           WebSearchArgs, search, risky=True))
+    registry.register(Tool("web_fetch", "Загрузить публичную текстовую страницу.",
+                           WebFetchArgs, fetch, risky=True))

@@ -18,6 +18,8 @@ from .memory import VectorIndex
 from .forge import run_generated_tool
 from .generated_registry import GeneratedRegistry
 from .tool_lifecycle import ToolLifecycle
+from .project import load_project
+from .web_tools import WebClient, register_web_tools
 
 
 class FinishArgs(BaseModel):
@@ -63,7 +65,7 @@ class TaskService:
     def run(self, request="", criteria="", role="coder", max_steps=24, timeout_s=1800,
             executor_factory=None, verify="auto", max_verify_attempts=3, resume=None,
             autonomy="autonomous-in-sandbox", confirm=None, workspace=None, think=None,
-            use_memory=True):
+            use_memory=True, web_client=None):
         if autonomy not in {"ask-always", "ask-risky", "autonomous-in-sandbox"}:
             raise ValueError("Неизвестный уровень автономности")
         task = resume or self.store.create(request, criteria)
@@ -77,6 +79,12 @@ class TaskService:
         snaps.ensure_repo()
         reg = ToolRegistry()
         register_fs_tools(reg, ws)
+        project = load_project(ws.root, self.router.cfg)
+        web = web_client or WebClient(
+            self.router.cfg, project,
+            confirm=lambda text: bool(confirm and confirm("web_request", {"text": text})),
+        )
+        register_web_tools(reg, web)
         indexer = None
         if use_memory and hasattr(self.router, "embed"):
             indexer = RepoIndexer(ws, VectorIndex(self.store.path, self.router))
@@ -112,10 +120,10 @@ class TaskService:
                 last_step, messages = self.store.load_checkpoint(task)
                 start_step = last_step + 1
             except KeyError:
-                messages = [{"role": "system", "content": "Выполни программную задачу инструментами. Создай файлы и тесты, исправь ошибки, вызови finish. Не используй сеть."}, {"role": "user", "content": request + "\nКритерии: " + criteria}]
+                messages = [{"role": "system", "content": "Выполни программную задачу инструментами. Создай файлы и тесты, исправь ошибки, вызови finish. Для документации доступны защищённые веб-инструменты хоста; код выполняй только в песочнице."}, {"role": "user", "content": request + "\nКритерии: " + criteria}]
                 start_step = 0
         else:
-            messages = [{"role": "system", "content": "Выполни программную задачу инструментами. Создай файлы и тесты, исправь ошибки, вызови finish. Не используй сеть."}, {"role": "user", "content": request + "\nКритерии: " + criteria}]
+            messages = [{"role": "system", "content": "Выполни программную задачу инструментами. Создай файлы и тесты, исправь ошибки, вызови finish. Для документации доступны защищённые веб-инструменты хоста; код выполняй только в песочнице."}, {"role": "user", "content": request + "\nКритерии: " + criteria}]
             start_step = 0
         started = time.monotonic()
         previous_key = None
@@ -169,9 +177,11 @@ class TaskService:
                             messages.append({"role": "user", "content": "Вы повторяете одинаковое действие. Смените подход."})
                         action = self.store.begin_action(task, {"stage": "tool", "step": step, "tool": name, "arguments": args})
                         tool = reg.get(name)
-                        needs_approval = (isinstance(executor, LocalExecutor)
-                                          or autonomy == "ask-always"
-                                          or autonomy == "ask-risky" and bool(tool and tool.risky or name in active_generated))
+                        web_request = name in {"web_search", "web_fetch"}
+                        needs_approval = ((isinstance(executor, LocalExecutor) and (project.is_open or not web_request))
+                                          or (autonomy == "ask-always" and (project.is_open or not web_request))
+                                          or (autonomy == "ask-risky" and (project.is_open or not web_request)
+                                              and bool(tool and tool.risky or name in active_generated)))
                         if needs_approval and not (confirm and confirm(name, args)):
                             result = ToolResult(False, "Действие отклонено человеком. Выберите другой путь.")
                         elif name in active_generated and generated is not None:
