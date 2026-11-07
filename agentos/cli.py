@@ -380,7 +380,8 @@ def cmd_message(router, args) -> int:
     """Управлять контактами и черновиками; отправка требует интерактивного подтверждения."""
     from .communications import CommStore
     from .drafting import generate_draft
-    from .outbox import Outbox, sync_email_unsubscribes
+    from .outbox import Outbox
+    from .connectors import sync_email_unsubscribes
 
     data_dir = Path(os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser()
     store = CommStore(data_dir / "communications.sqlite")
@@ -396,16 +397,21 @@ def cmd_message(router, args) -> int:
     elif args.message_action == "preview":
         print(Outbox(store).preview(args.draft_id))
     elif args.message_action == "send":
-        if not sys.stdin.isatty():
-            raise ValueError("Отправка требует интерактивного терминала")
+        outbox = Outbox(store)
+        if args.live:
+            if not sys.stdin.isatty():
+                raise ValueError("Живая отправка требует интерактивного терминала")
 
-        def confirm(text):
-            print("=== ТОЧНЫЙ ТЕКСТ И АДРЕС ОТПРАВКИ ===")
-            print(text)
-            print("====================================")
-            return input("Отправить? [y/N] ").strip().lower() in ("y", "yes", "д", "да")
+            def confirm(text, code):
+                print("=== ТОЧНЫЙ ТЕКСТ И АДРЕС ОТПРАВКИ ===")
+                print(text)
+                print("====================================")
+                return input(f"Для отправки введите код {code}: ").strip()
 
-        print(Outbox(store).send(args.draft_id, confirm))
+            print(outbox.send(args.draft_id, confirm, dry_run=False))
+        else:
+            print(outbox.preview(args.draft_id))
+            print(outbox.send(args.draft_id))
     elif args.message_action == "unsubscribe":
         store.unsubscribe(args.contact_id)
         print("Получатель отписан")
@@ -520,6 +526,8 @@ def main(argv: list[str] | None = None) -> int:
     for action in ("preview", "send"):
         command = msg_sub.add_parser(action)
         command.add_argument("draft_id")
+        if action == "send":
+            command.add_argument("--live", action="store_true", help="реальная отправка после точного подтверждения")
         command.set_defaults(fn=cmd_message)
     unsubscribe = msg_sub.add_parser("unsubscribe")
     unsubscribe.add_argument("contact_id")
