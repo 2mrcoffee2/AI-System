@@ -287,8 +287,29 @@ class TaskService:
                 if verify == "auto":
                     verified = verified and bool(tests) and passed > 0
                 if verified:
-                    self.store.transition(task, "done")
-                    return task
+                    from .critic import review_step
+                    from .orchestrator import Spec
+                    from .solved import RunChecks, is_solved
+
+                    initial = snaps._git("rev-list", "--max-parents=0", "HEAD").strip()
+                    diff = snaps.diff_since(initial)
+                    spec = Spec(goal=request or "Проверить задачу",
+                                acceptance_criteria=[criteria] if criteria else [])
+                    verdict = review_step(spec, diff, ws.root, executor, self.router,
+                                          require_tests=verify == "auto")
+                    solved = is_solved(RunChecks(result.exit_code, result.timed_out,
+                                                 verdict.passed, verdict.passed))
+                    with self.store.connection() as db:
+                        self.store._event(db, task, "final_review", {
+                            "critic_passed": verdict.passed,
+                            "issues": [issue.model_dump() for issue in verdict.issues],
+                            "solved": solved})
+                    if solved:
+                        self.store.transition(task, "done")
+                        return task
+                    messages.append({"role": "user", "content": "Critic отклонил результат: "
+                                     + json.dumps([issue.model_dump() for issue in verdict.issues],
+                                                  ensure_ascii=False)})
                 verify_attempts += 1
                 if verify_attempts >= max_verify_attempts:
                     self.store.transition(task, "verify_failed")

@@ -39,6 +39,19 @@ class EvalTask:
     meta: EvalMeta
 
 
+def reliability_metrics(results: list[dict], repeat: int) -> dict:
+    """Доля успеха первого прогона и доля задач с успехом во всех повторах."""
+    grouped: dict[str, list[bool]] = {}
+    for row in results:
+        grouped.setdefault(row["id"], []).append(bool(row["success"]))
+    complete = [values for values in grouped.values() if len(values) >= repeat]
+    if not complete:
+        return {"pass_at_1": 0.0, "pass_power_k": 0.0, "tasks": 0, "repeat": repeat}
+    return {"pass_at_1": sum(values[0] for values in complete) / len(complete),
+            "pass_power_k": sum(all(values[:repeat]) for values in complete) / len(complete),
+            "tasks": len(complete), "repeat": repeat}
+
+
 def load_eval_task(root: str | Path) -> EvalTask:
     """Проверить структуру задачи до доступа агента к её файлам."""
     path = Path(root).resolve()
