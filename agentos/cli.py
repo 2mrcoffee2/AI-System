@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -166,6 +167,17 @@ def cmd_run(router, args):
     if not args.prompt and not args.resume:
         print("Укажите задачу или --resume ID.", file=sys.stderr)
         return 2
+    if args.orchestrate:
+        from .delivery import run_orchestrated
+
+        data_dir = Path(os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser()
+        result = run_orchestrated(args.prompt or "", router, data_dir,
+                                  workspace=args.workspace, no_ask=args.no_ask,
+                                  ask=lambda question: input(question + " "))
+        print(f"Статус: {result.status}\nФайлы: {result.workspace}")
+        if result.report:
+            print(f"Отчёт: {result.report}\nАрхив: {result.archive}")
+        return 0 if result.status == "done" else 1
 
     def confirm(name, arguments):
         print(f"Инструмент: {name}\nАргументы: {json.dumps(arguments, ensure_ascii=False, indent=2)}")
@@ -281,6 +293,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--resume", metavar="ID")
     run.add_argument("--verify", metavar="COMMAND")
     run.add_argument("--workspace")
+    run.add_argument("--orchestrate", action="store_true")
+    run.add_argument("--no-ask", action="store_true")
     thinking = run.add_mutually_exclusive_group()
     thinking.add_argument("--think", dest="think", action="store_const", const=True, default=None)
     thinking.add_argument("--no-think", dest="think", action="store_const", const=False)

@@ -44,6 +44,8 @@ def execute_plan(plan: Plan, router, workspace: str | Path, data_dir: str | Path
         except Exception:
             snaps.rollback(before)
             raise
+        if status == "done" and not snaps.diff_since(before):
+            status = "no_changes"
         if status == "done" and review is not None:
             diff = snaps.diff_since(before)
             if not review(ready, diff):
