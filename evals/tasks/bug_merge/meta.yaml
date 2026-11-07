@@ -1,0 +1,3 @@
+verify: python -m pytest -q
+tags: [bugfix]
+difficulty: easy

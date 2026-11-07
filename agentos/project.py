@@ -10,10 +10,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import re
+import uuid
 
 import yaml
 
 from .config import Config
+from .state import Store
+from .paths import ProjectPathError, to_windows_path, to_wsl_path
+from .project_sync import ProjectSync
 
 PROJECT_FILE = ".agentos-project.yaml"
 
@@ -23,6 +28,7 @@ class Project:
     name: str
     path: Path
     mode: str  # confidential | open
+    id: str | None = None
 
     @property
     def is_open(self) -> bool:
@@ -40,3 +46,144 @@ def load_project(path: str | Path, cfg: Config) -> Project:
         # Неизвестное значение трактуем как самый строгий режим.
         mode = "confidential"
     return Project(name=p.name, path=p, mode=mode)
+
+
+class ProjectRegistry:
+    """Реестр папок Windows; запись не удаляет файлы проекта."""
+
+    def __init__(self, store: Store, data_dir: str | Path, cfg: Config):
+        self.store = store
+        self.data_dir = Path(data_dir).expanduser().resolve()
+        self.cfg = cfg
+
+    def allowed_roots(self) -> list[Path]:
+        with self.store.connection() as db:
+            recorded = [row["path"] for row in db.execute("SELECT path FROM allowed_roots")]
+        values = [*self.cfg.projects.allowed_roots, *recorded]
+        return [to_wsl_path(value, repo_root=self.cfg.root, data_dir=self.data_dir)
+                for value in values]
+
+    def allow_root(self, windows_path: str) -> str:
+        path = to_wsl_path(windows_path, repo_root=self.cfg.root, data_dir=self.data_dir)
+        if not path.is_dir():
+            raise ProjectPathError("Разрешённый корень должен существовать и быть папкой")
+        normalized = to_windows_path(path)
+        with self.store.connection() as db:
+            db.execute("INSERT OR IGNORE INTO allowed_roots(path,added) VALUES(?,?)",
+                       (normalized, self.store.now()))
+        return normalized
+
+    def add(self, name: str, windows_path: str,
+            mode_sync: str = "mirror", privacy: str = "confidential",
+            template: str = "empty") -> str:
+        if not re.fullmatch(r"[^/\\\x00-\x1f]{1,100}", name.strip()):
+            raise ValueError("Имя проекта должно быть коротким и не содержать разделителей")
+        if mode_sync not in {"mirror", "direct"} or privacy not in {"confidential", "open"}:
+            raise ValueError("Неизвестный режим проекта")
+        if privacy == "open":
+            raise PermissionError("Открытый режим включается отдельно с подтверждением человека")
+        if template not in {"empty", "python", "node"}:
+            raise ValueError("Неизвестный шаблон проекта")
+        target = to_wsl_path(windows_path, repo_root=self.cfg.root, data_dir=self.data_dir)
+        if not any(root in target.parents for root in self.allowed_roots()):
+            raise ProjectPathError("Папка вне разрешённых корней; добавьте корень через agentos project allow")
+        normalized = to_windows_path(target)
+        with self.store.connection() as db:
+            if db.execute("SELECT 1 FROM projects WHERE name=?", (name.strip(),)).fetchone():
+                raise ValueError("Проект с таким именем уже существует")
+            if db.execute("SELECT 1 FROM projects WHERE windows_path=?", (normalized,)).fetchone():
+                raise ValueError("Эта папка уже зарегистрирована")
+        identifier = uuid.uuid4().hex
+        work = (str(self.data_dir / "projects" / identifier / "work")
+                if mode_sync == "mirror" else str(target))
+        target.mkdir(parents=True, exist_ok=True)
+        if not any(target.iterdir()):
+            self._create_template(target, template, name.strip())
+        settings = target / ".agentos" / "project.yaml"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        if not settings.exists():
+            settings.write_text(yaml.safe_dump({"name": name.strip(), "mode": mode_sync,
+                                                "privacy": "confidential"},
+                                               allow_unicode=True, sort_keys=False),
+                                encoding="utf-8", newline="\n")
+        if mode_sync == "mirror":
+            ProjectSync(target, work, self.data_dir / "projects" / identifier,
+                        self.cfg.projects.max_sync_file_mb).sync_in()
+        from .tools.gitsnap import Snapshots
+        from .tools.workspace import Workspace
+        snapshot = Snapshots(Workspace(work), self.data_dir / "runs" / identifier / "snapshots.git")
+        snapshot.snapshot("импорт проекта")
+        with self.store.connection() as db:
+            db.execute("INSERT INTO projects VALUES(?,?,?,?,?,?,?,0)",
+                       (identifier, name.strip(), normalized, work,
+                        mode_sync, privacy, self.store.now()))
+        return identifier
+
+    @staticmethod
+    def _create_template(target: Path, template: str, name: str) -> None:
+        if template == "python":
+            (target / "README.md").write_text(f"# {name}\n", encoding="utf-8", newline="\n")
+            (target / "pyproject.toml").write_text(
+                "[project]\nname = \"new-project\"\nversion = \"0.1.0\"\nrequires-python = \">=3.12\"\n",
+                encoding="utf-8", newline="\n")
+        elif template == "node":
+            (target / "README.md").write_text(f"# {name}\n", encoding="utf-8", newline="\n")
+            (target / "package.json").write_text(
+                '{"name":"new-project","version":"0.1.0","private":true}\n',
+                encoding="utf-8", newline="\n")
+
+    def list(self, include_archived: bool = False) -> list[dict]:
+        clause = "" if include_archived else "WHERE archived=0"
+        with self.store.connection() as db:
+            return [dict(row) for row in db.execute(
+                f"SELECT * FROM projects {clause} ORDER BY name")]
+
+    def show(self, identifier: str | None = None) -> dict:
+        if identifier is None:
+            with self.store.connection() as db:
+                row = db.execute("SELECT value FROM settings WHERE key='current_project'").fetchone()
+            if row is None:
+                raise KeyError("Текущий проект не выбран")
+            identifier = row["value"]
+        with self.store.connection() as db:
+            row = db.execute("SELECT * FROM projects WHERE id=?", (identifier,)).fetchone()
+        if row is None:
+            raise KeyError(identifier)
+        return dict(row)
+
+    def use(self, identifier: str) -> dict:
+        project = self.show(identifier)
+        if project["archived"]:
+            raise ValueError("Архивный проект нельзя выбрать")
+        with self.store.connection() as db:
+            db.execute("""INSERT INTO settings(key,value) VALUES('current_project',?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value""", (identifier,))
+        return project
+
+    def archive(self, identifier: str) -> None:
+        self.show(identifier)
+        with self.store.connection() as db:
+            db.execute("UPDATE projects SET archived=1 WHERE id=?", (identifier,))
+            db.execute("DELETE FROM settings WHERE key='current_project' AND value=?", (identifier,))
+
+    def set_privacy(self, identifier: str, privacy: str, confirm) -> None:
+        """Открытый режим разрешается только после явного подтверждения."""
+        project = self.show(identifier)
+        if privacy not in {"confidential", "open"}:
+            raise ValueError("Неизвестный режим конфиденциальности")
+        if project["privacy"] == privacy:
+            return
+        if privacy == "open" and not confirm(project):
+            raise PermissionError("Открытый режим не подтверждён человеком")
+        with self.store.connection() as db:
+            db.execute("UPDATE projects SET privacy=? WHERE id=?", (privacy, identifier))
+            db.execute("INSERT INTO project_audit(project_id,timestamp,action,details) VALUES(?,?,?,?)",
+                       (identifier, self.store.now(), "privacy_changed",
+                        f"{project['privacy']} -> {privacy}"))
+
+    def remove(self, identifier: str) -> None:
+        """Удалить только строку реестра, оставив обе папки на месте."""
+        self.show(identifier)
+        with self.store.connection() as db:
+            db.execute("DELETE FROM settings WHERE key='current_project' AND value=?", (identifier,))
+            db.execute("DELETE FROM projects WHERE id=?", (identifier,))

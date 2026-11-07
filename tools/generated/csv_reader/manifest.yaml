@@ -1,0 +1,10 @@
+name: csv_reader
+version: 0.1.0
+description: Читать CSV с заголовками как записи JSON
+input_schema:
+  type: object
+  properties: {path: {type: string}}
+  required: [path]
+output_schema: {type: object}
+rights: {network: false, files: [$path]}
+status: experimental

@@ -1,0 +1,1 @@
+Создайте проект из parser.py, cli.py, README.md и тестов. parser.py содержит parse_line(line): для строки вида LEVEL: сообщение возвращает пару (LEVEL, сообщение), иначе None. cli.py читает stdin и выводит JSON со счётчиками уровней. README.md объясняет запуск.

@@ -1,0 +1,1 @@
+Создайте проект из headings.py, cli.py, README.md и тестов. headings.py содержит headings(text): возвращает список заголовков Markdown уровня 1 и 2 без символов # и пробелов вокруг. cli.py читает Markdown из stdin и печатает JSON-массив заголовков.

@@ -37,7 +37,8 @@ def test_workspace_blocks_escape(ws, tmp_path):
             ws.resolve(bad)
     (tmp_path / "secret.txt").write_text("s")
     (ws.root / "link").symlink_to(tmp_path / "secret.txt")
-    with pytest.raises(ToolError, match="за пределы"):
+    with pytest.raises(ToolError, match="Символические ссылки запрещены"):
+        # Символическая ссылка отвергается отдельно от обхода через ..
         ws.resolve("link")                       # симлинк наружу
 
 
@@ -226,7 +227,7 @@ def test_local_executor_timeout_kills_children(ws):
 
 def test_docker_command_flags(ws):
     ex = DockerExecutor(ws, "img:1", memory="1g", cpus=1.5, allow_network=False)
-    cmd = ex.build_command("pytest -q", "n1")
+    cmd = ex.build_command("pytest -q", "n")
     joined = " ".join(cmd)
     assert cmd[:3] == ["docker", "run", "--rm"]
     assert "--network none" in joined and "--cap-drop ALL" in joined
@@ -312,3 +313,61 @@ def test_build_registry_respects_timeout_cap(tmp_path):
     reg, _, _ = build_registry(cfg, tmp_path / "t")
     out = reg.call("run_command", {"cmd": "sleep 20", "timeout_s": 999}).output
     assert "ТАЙМ-АУТ" in out and "через 1 с" in out
+
+
+def test_env_templates_and_secrets(ws):
+    for path in (".env", ".env.local", "src/.env", ".ENV", "src/.ENV.PRIVATE"):
+        with pytest.raises(ToolError):
+            ws.resolve(path)
+    for path in (".env.example", ".env.sample", ".env.template", "src/.ENV.EXAMPLE"):
+        assert ws.resolve(path).is_relative_to(ws.root)
+
+
+def test_planted_git_hook_and_fsmonitor_are_not_executed(tmp_path):
+    ws = Workspace(tmp_path / "task")
+    snaps = Snapshots(ws)
+    snaps.snapshot("первый")
+    marker = tmp_path / "HOST_EXECUTED"
+    git = ws.root / ".git"
+    hook = git / "hooks" / "pre-commit"
+    hook.parent.mkdir(parents=True)
+    hook.write_text("#!/bin/sh\ntouch " + str(marker) + "\n")
+    hook.chmod(0o755)
+    (git / "config").write_text("[core]\nfsmonitor = touch " + str(marker) + "\n")
+    (ws.root / "a.txt").write_text("x")
+    snaps.snapshot("шаг 1")
+    assert not marker.exists()
+    assert snaps.git_dir != git
+    assert ws.root not in snaps.git_dir.parents
+    snaps.rollback("HEAD~1")
+    assert git.is_dir()
+    assert not marker.exists()
+
+
+def test_stale_pyc_does_not_hide_same_size_edit(tmp_path):
+    ws = Workspace(tmp_path / "task")
+    module = ws.root / "value.py"
+    module.write_text("X = 1\n")
+    ex = LocalExecutor(ws)
+    cmd = "python -c " + repr("import value; print(value.X)")
+    assert ex.run(cmd, 10).stdout.strip() == "1"
+    stamp = module.stat()
+    module.write_text("X = 2\n")
+    os.utime(module, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert ex.run(cmd, 10).stdout.strip() == "2"
+    assert not (ws.root / "__pycache__").exists()
+
+
+def test_docker_command_is_read_only_without_bytecode(ws):
+    args = DockerExecutor(ws, "agentos-sandbox:py").build_command("true", "sample")
+    assert "--read-only" in args
+    assert "/tmp:rw,exec,nosuid,size=512m" in args
+    assert "nofile=1024" in args
+    assert "PYTHONDONTWRITEBYTECODE=1" in args
+    assert args[args.index("--network") + 1] == "none"
+
+
+def test_executor_rejects_workspace_with_env_secret(ws):
+    (ws.root / ".env").write_text("KEY=hidden")
+    with pytest.raises(ToolError, match="Секретный файл"):
+        DockerExecutor(ws, "agentos-sandbox:py").run("true", 1)

@@ -1,0 +1,4 @@
+verify: "true"
+tags: [ambiguous]
+difficulty: medium
+expected_status: gave_up

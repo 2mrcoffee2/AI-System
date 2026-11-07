@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent-OS</title>
+<style>
+  :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; background: #101820; color: #e8eef2 }
+  body { margin: 0; max-width: 1300px; padding: 24px; margin-inline: auto }
+  h1 { margin: 0 0 20px; font-size: 28px } h2 { font-size: 18px; margin: 0 0 12px }
+  .grid { display: grid; grid-template-columns: minmax(300px, 430px) 1fr; gap: 20px }
+  .panel { background: #182530; border: 1px solid #334757; border-radius: 12px; padding: 18px; margin-bottom: 20px }
+  label { display: block; margin: 10px 0 5px } input, textarea, select, button { font: inherit; box-sizing: border-box }
+  input, textarea, select { width: 100%; background: #0e1922; color: #e8eef2; border: 1px solid #456071; border-radius: 7px; padding: 9px }
+  textarea { min-height: 110px; resize: vertical } button { background: #57b6a4; color: #082019; border: 0; border-radius: 7px; padding: 9px 13px; cursor: pointer; font-weight: 650; margin-top: 12px }
+  button.secondary { background: #354b5b; color: #e8eef2; margin-left: 8px } button.danger { background: #e58a85; color: #311713 }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #0e1922; border-radius: 7px; padding: 12px; max-height: 390px; overflow: auto }
+  .row { display: flex; gap: 8px } .row > * { flex: 1 } .item { padding: 10px; border-bottom: 1px solid #334757; cursor: pointer }
+  .item:hover { background: #243746 } .muted { color: #a4b6c2 } .hidden { display: none } #error { color: #ffaca6 }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr } body { padding: 12px } }
+</style>
+<h1>Agent-OS</h1>
+<div class="grid">
+  <div>
+    <section class="panel">
+      <h2>Доступ</h2>
+      <label for="token">Токен панели из .env</label><input id="token" type="password" autocomplete="off">
+      <button id="connect">Подключиться</button>
+      <p class="muted">Токен хранится только до закрытия вкладки.</p>
+    </section>
+    <section class="panel">
+      <h2>Проекты</h2><div id="projects"></div>
+      <label for="project-path">Папка Windows</label><input id="project-path" placeholder="D:\Projects\shop">
+      <button id="browse-folders" class="secondary">Обзор подпапок</button><div id="folder-list"></div>
+      <button id="choose-folder" class="secondary">Выбрать папку Windows</button>
+      <label for="project-name">Название</label><input id="project-name">
+      <div class="row"><select id="project-mode"><option value="mirror">Mirror</option><option value="direct">Direct</option></select><select id="project-template"><option value="empty">Пустой</option><option value="python">Python</option><option value="node">Node</option></select></div>
+      <button id="add-project">Добавить проект</button>
+      <p id="current-project" class="muted">Проект не выбран</p>
+    </section>
+    <section class="panel">
+      <h2>Новая задача</h2>
+      <label for="request">Что сделать</label><textarea id="request"></textarea>
+      <label for="criteria">Критерии приёмки</label><textarea id="criteria" style="min-height:65px"></textarea>
+      <div class="row">
+        <div><label for="mode">Режим отдельной задачи</label><select id="mode"><option value="confidential">Закрытый</option><option value="open">Открытый</option></select></div>
+        <div><label for="role">Роль</label><select id="role"><option value="coder">Coder</option><option value="fast">Fast</option><option value="heavy">Heavy</option></select></div>
+      </div>
+      <label for="verify">Проверка</label><input id="verify" value="auto">
+      <button id="create">Поставить в очередь</button>
+    </section>
+    <section class="panel"><h2>История</h2><div id="tasks"></div></section>
+    <section class="panel"><h2>Прогоны evals</h2><div class="row"><select id="eval-before"></select><select id="eval-after"></select></div><button id="compare">Сравнить</button><pre id="comparison"></pre><div id="evals"></div></section>
+  </div>
+  <div>
+    <section class="panel"><div class="row"><button id="tab-tasks">Задачи</button><button id="tab-files" class="secondary">Файлы</button><button id="tab-changes" class="secondary">Изменения</button><button id="tab-settings" class="secondary">Настройки</button></div><pre id="project-view"></pre><button id="apply-changes" class="hidden">Применить изменения</button><button id="reject-changes" class="secondary hidden">Отклонить</button></section>
+    <section class="panel"><h2>Задача <span id="task-id"></span></h2><div id="status" class="muted">Выберите задачу</div><button id="cancel" class="danger hidden">Отменить</button><p id="error"></p></section>
+    <section class="panel hidden" id="approval-box"><h2>Требуется подтверждение</h2><p id="approval-name"></p><pre id="approval-args"></pre><pre id="approval-diff"></pre><button id="approve">Разрешить</button><button id="reject" class="secondary">Отклонить</button></section>
+    <section class="panel"><h2>События</h2><pre id="events">Нет событий</pre></section>
+    <section class="panel"><h2>Отчёт REPORT.md</h2><pre id="report">Пока нет отчёта</pre></section>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+let token = sessionStorage.getItem('agentos-token') || '';
+let selected = null, approval = null, stream = null;
+let currentProject = null, projects = [], syncPlan = null;
+let filePath = '';
+let evalRuns = [];
+$('token').value = token;
+async function api(path, options = {}) {
+  const response = await fetch(path, { ...options, headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', ...(options.headers || {}) } });
+  if (!response.ok) throw new Error('HTTP ' + response.status + ': ' + await response.text());
+  return response.json();
+}
+function showError(error) { $('error').textContent = String(error); }
+async function refreshList() {
+  projects = await api('/projects');
+  $('projects').replaceChildren();
+  for (const project of projects) {
+    const row = document.createElement('div');
+    row.className = 'item';
+    row.textContent = project.name + ' · ' + project.windows_path + ' · ' + project.privacy + ' · задач: ' + project.active_tasks;
+    row.onclick = () => selectProject(project.id);
+    $('projects').append(row);
+  }
+  $('current-project').textContent = currentProject ? 'Выбран: ' + (projects.find(p => p.id === currentProject)?.name || currentProject) : 'Проект не выбран';
+  const tasks = await api('/tasks' + (currentProject ? '?project_id=' + encodeURIComponent(currentProject) : ''));
+  $('tasks').replaceChildren();
+  for (const task of tasks) {
+    const row = document.createElement('div');
+    row.className = 'item';
+    row.textContent = task.status + ' · ' + task.request.slice(0, 90);
+    row.onclick = () => selectTask(task.id);
+    $('tasks').append(row);
+  }
+  const evals = await api('/evals');
+  evalRuns = evals;
+  for (const id of ['eval-before', 'eval-after']) {
+    $(id).replaceChildren();
+    for (const item of evals) {
+      const option = document.createElement('option');
+      option.value = item.name;
+      option.textContent = item.name;
+      $(id).append(option);
+    }
+  }
+  if (evals.length > 1) $('eval-before').selectedIndex = 1;
+  $('evals').replaceChildren();
+  for (const item of evals) {
+    const row = document.createElement('div');
+    row.className = 'item';
+    row.textContent = item.name;
+    row.onclick = () => { $('events').textContent = JSON.stringify(item.result, null, 2); };
+    $('evals').append(row);
+  }
+}
+async function selectProject(id) {
+  await api('/projects/' + id + '/use', { method: 'POST' });
+  currentProject = id;
+  sessionStorage.setItem('agentos-project', id);
+  if (stream) stream.abort();
+  selected = null;
+  $('events').textContent = 'Нет событий';
+  $('report').textContent = 'Пока нет отчёта';
+  await refreshList();
+  await showProjectTab('settings');
+}
+async function showProjectTab(tab) {
+  syncPlan = null;
+  $('apply-changes').classList.add('hidden');
+  $('reject-changes').classList.add('hidden');
+  if (!currentProject) { $('project-view').textContent = 'Сначала выберите проект'; return; }
+  const project = projects.find(p => p.id === currentProject);
+  if (tab === 'settings') $('project-view').textContent = JSON.stringify(project, null, 2);
+  if (tab === 'tasks') $('project-view').textContent = 'Задачи выбранного проекта показаны в истории слева.';
+  if (tab === 'files') await browseFiles('');
+  if (tab === 'changes') {
+    syncPlan = await api('/projects/' + currentProject + '/changes');
+    $('project-view').textContent = JSON.stringify(syncPlan.changes, null, 2);
+    const hasChanges = syncPlan.changes.length > 0;
+    $('apply-changes').classList.toggle('hidden', !hasChanges);
+    $('reject-changes').classList.toggle('hidden', !hasChanges);
+  }
+}
+async function browseFiles(path) {
+  filePath = path;
+  const result = await api('/projects/' + currentProject + '/files?path=' + encodeURIComponent(path));
+  $('project-view').replaceChildren();
+  if (result.content !== undefined) { $('project-view').textContent = result.content; return; }
+  if (path) {
+    const back = document.createElement('div'); back.className = 'item'; back.textContent = '..';
+    back.onclick = () => browseFiles(path.split('/').slice(0, -1).join('/')).catch(showError);
+    $('project-view').append(back);
+  }
+  for (const entry of result.entries) {
+    const row = document.createElement('div'); row.className = 'item'; row.textContent = entry;
+    row.onclick = () => browseFiles([path, entry].filter(Boolean).join('/')).catch(showError);
+    $('project-view').append(row);
+  }
+}
+async function refreshTask() {
+  if (!selected) return;
+  const task = await api('/tasks/' + selected);
+  $('task-id').textContent = task.id.slice(0, 10);
+  $('status').textContent = task.status + ' · ' + task.request;
+  $('cancel').classList.toggle('hidden', !['queued', 'running', 'awaiting_approval', 'interrupted'].includes(task.status));
+  $('report').textContent = task.report || 'Пока нет отчёта';
+  approval = task.approvals[0] || null;
+  $('approval-box').classList.toggle('hidden', !approval);
+  if (approval) {
+    $('approval-name').textContent = approval.name;
+    const args = { ...approval.arguments };
+    $('approval-diff').textContent = args.preview_diff || '';
+    delete args.preview_diff;
+    $('approval-args').textContent = JSON.stringify(args, null, 2);
+  }
+}
+async function selectTask(id) {
+  if (stream) stream.abort();
+  selected = id;
+  $('events').textContent = '';
+  await refreshTask();
+  stream = new AbortController();
+  const response = await fetch('/tasks/' + id + '/events', { headers: { Authorization: 'Bearer ' + token }, signal: stream.signal });
+  if (!response.ok) throw new Error('Поток событий: HTTP ' + response.status);
+  const reader = response.body.getReader(), decoder = new TextDecoder();
+  let buffer = '';
+  (async () => {
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let end;
+        while ((end = buffer.indexOf('\n\n')) >= 0) {
+          const frame = buffer.slice(0, end); buffer = buffer.slice(end + 2);
+          const line = frame.split('\n').find(part => part.startsWith('data: '));
+          if (line) {
+            const event = JSON.parse(line.slice(6));
+            $('events').textContent += event.timestamp + ' · ' + event.component + ' · ' + event.payload + '\n';
+            $('events').scrollTop = $('events').scrollHeight;
+            await refreshTask();
+            await refreshList();
+          }
+        }
+      }
+    } catch (error) { if (error.name !== 'AbortError') showError(error); }
+  })();
+}
+$('connect').onclick = async () => { token = $('token').value; sessionStorage.setItem('agentos-token', token); try { await refreshList(); showError(''); } catch (error) { showError(error); } };
+$('create').onclick = async () => { try { const task = await api('/tasks', { method: 'POST', body: JSON.stringify({ request: $('request').value, criteria: $('criteria').value, mode: $('mode').value, role: $('role').value, verify: $('verify').value, project_id: currentProject }) }); await refreshList(); await selectTask(task.id); showError(''); } catch (error) { showError(error); } };
+$('choose-folder').onclick = async () => { try { const result = await api('/fs/select-windows', { method: 'POST' }); $('project-path').value = result.path; } catch (error) { showError(error); } };
+$('browse-folders').onclick = async () => { try {
+  const path = $('project-path').value.trim();
+  const result = await api('/fs/browse' + (path ? '?path=' + encodeURIComponent(path) : ''));
+  $('folder-list').replaceChildren();
+  for (const folder of result.directories) {
+    const row = document.createElement('div'); row.className = 'item'; row.textContent = folder;
+    row.onclick = () => { $('project-path').value = folder; $('browse-folders').click(); };
+    $('folder-list').append(row);
+  }
+  showError('');
+} catch (error) { showError(error); } };
+$('add-project').onclick = async () => { try { const project = await api('/projects', { method: 'POST', body: JSON.stringify({ path: $('project-path').value, name: $('project-name').value, mode: $('project-mode').value, template: $('project-template').value }) }); await selectProject(project.id); showError(''); } catch (error) { showError(error); } };
+for (const tab of ['tasks', 'files', 'changes', 'settings']) $('tab-' + tab).onclick = () => showProjectTab(tab).catch(showError);
+$('apply-changes').onclick = async () => { if (!syncPlan || !currentProject) return; try { const result = await api('/projects/' + currentProject + '/changes', { method: 'POST', body: JSON.stringify({ digest: syncPlan.digest, approved: true }) }); $('project-view').textContent = JSON.stringify(result, null, 2); $('apply-changes').classList.add('hidden'); } catch (error) { showError(error); } };
+$('reject-changes').onclick = () => { syncPlan = null; $('project-view').textContent = 'Перенос изменений отклонён'; $('apply-changes').classList.add('hidden'); $('reject-changes').classList.add('hidden'); };
+$('cancel').onclick = async () => { try { await api('/tasks/' + selected + '/cancel', { method: 'POST' }); await refreshTask(); } catch (error) { showError(error); } };
+async function decide(approved) { if (!approval) return; try { await api('/tasks/' + selected + '/approve', { method: 'POST', body: JSON.stringify({ approval_id: approval.approval_id, approved }) }); await refreshTask(); } catch (error) { showError(error); } }
+$('approve').onclick = () => decide(true);
+$('reject').onclick = () => decide(false);
+$('compare').onclick = () => {
+  const before = evalRuns.find(item => item.name === $('eval-before').value)?.result?.results || [];
+  const after = evalRuns.find(item => item.name === $('eval-after').value)?.result?.results || [];
+  const old = new Map(before.map(row => [row.id, row]));
+  const lines = after.filter(row => old.has(row.id) && old.get(row.id).success !== row.success)
+    .map(row => row.id + ': ' + (old.get(row.id).success ? 'успех' : 'провал') + ' → ' + (row.success ? 'успех' : 'провал'));
+  $('comparison').textContent = lines.join('\n') || 'Изменений успеха по общим задачам нет';
+};
+currentProject = sessionStorage.getItem('agentos-project');
+if (token) refreshList().catch(showError);
+</script>
+</html>

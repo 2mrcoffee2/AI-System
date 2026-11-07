@@ -4,12 +4,61 @@ import os
 import time
 import threading
 import re
+import hashlib
 from dataclasses import asdict
 from pathlib import Path
+from pydantic import BaseModel, Field
+from .tools.base import Tool, ToolError, ToolResult
 from .state import Store
-from .tools import Workspace, ToolRegistry, DockerExecutor
+from .router import ContextOverflow, estimate_tokens
+from .tools import Workspace, ToolRegistry, LocalExecutor, DockerExecutor, Snapshots, build_executor
 from .tools.fs import register_fs_tools
 from .tools.sandbox import register_shell_tools
+from .code_index import RepoIndexer, register_find_code
+from .memory import VectorIndex
+from .forge import run_generated_tool
+from .generated_registry import GeneratedRegistry
+from .tool_lifecycle import ToolLifecycle
+from .project import load_project
+from .web_tools import WebClient, register_web_tools
+from .docs_research import DocsResearch, register_docs_tools
+from .dependencies import DependencyBroker, register_dependency_tool
+from .scene_tools import SceneTools, register_scene_tools
+
+
+class FinishArgs(BaseModel):
+    summary: str = Field(description="Итог выполненной задачи")
+    success: bool = Field(description="Удалось ли выполнить задачу")
+
+
+class FindToolArgs(BaseModel):
+    query: str = Field(min_length=1, description="Описание нужного инструмента")
+    top_k: int = Field(default=5, ge=1, le=8)
+
+
+def compact_history(messages: list[dict], token_limit: int) -> list[dict]:
+    """Скрыть старые результаты и большие аргументы, сохранив задачу и последний результат."""
+    compacted = [dict(message) for message in messages]
+    if sum(estimate_tokens(json.dumps(m, ensure_ascii=False)) for m in compacted) <= token_limit:
+        return compacted
+    tool_indexes = [i for i, message in enumerate(compacted) if message.get("role") == "tool"]
+    newest_tool = tool_indexes[-1] if tool_indexes else -1
+    for i in range(2, len(compacted)):
+        message = compacted[i]
+        if message.get("role") == "tool" and i != newest_tool:
+            message["content"] = "[старый результат инструмента скрыт]"
+        if message.get("role") == "assistant" and message.get("tool_calls"):
+            calls = json.loads(json.dumps(message["tool_calls"], ensure_ascii=False))
+            for call in calls:
+                arguments = call.get("function", {}).get("arguments")
+                if isinstance(arguments, dict):
+                    for key in ("content", "old", "new"):
+                        if key in arguments:
+                            arguments[key] = "[старый аргумент скрыт]"
+            message["tool_calls"] = calls
+        if sum(estimate_tokens(json.dumps(m, ensure_ascii=False)) for m in compacted) <= token_limit:
+            break
+    return compacted
 
 class TaskService:
     def __init__(self, router, data_dir=None):
@@ -17,62 +66,306 @@ class TaskService:
         self.root = Path(data_dir or os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser().resolve()
         self.store = Store(self.root / "state.sqlite")
 
-    def run(self, request, criteria="", role="coder", max_steps=24, timeout_s=1800, executor_factory=None):
-        task = self.store.create(request, criteria)
+    def run(self, request="", criteria="", role="coder", max_steps=24, timeout_s=1800,
+            executor_factory=None, verify="auto", max_verify_attempts=3, resume=None,
+            autonomy="autonomous-in-sandbox", confirm=None, workspace=None, think=None,
+            use_memory=True, web_client=None, cancel_event=None, interrupt_event=None,
+            sandbox_image=None, project_id=None):
+        if autonomy not in {"ask-always", "ask-risky", "autonomous-in-sandbox"}:
+            raise ValueError("Неизвестный уровень автономности")
+        task = resume or self.store.create(request, criteria, project_id=project_id)
+        if resume:
+            saved = self.store.task(task)
+            request = request or saved["request"]
+            criteria = criteria or saved["criteria"]
+            if project_id and project_id != saved["project_id"]:
+                raise ValueError("Задача принадлежит другому проекту")
+            project_id = saved["project_id"]
+        registered = None
+        if project_id:
+            from .project import ProjectRegistry
+            registered = ProjectRegistry(self.store, self.root, self.router.cfg).show(project_id)
+            if registered["archived"]:
+                raise ValueError("Архивный проект недоступен для задачи")
+            if workspace and Path(workspace).resolve() != Path(registered["wsl_path"]).resolve():
+                raise ValueError("Рабочая папка не совпадает с проектом задачи")
+            workspace = registered["wsl_path"]
+        from .resources import resource_problem
+        resource_cfg = self.router.cfg.resources
+        problem = resource_problem(self.root, resource_cfg.min_free_memory_mb,
+                                   resource_cfg.min_free_disk_mb)
+        if problem:
+            self.store.transition(task, "paused")
+            with self.store.connection() as db:
+                self.store._event(db, task, "resources", {"reason": problem})
+            return task
         self.store.transition(task, "running")
-        ws = Workspace(self.root / "projects" / task)
+        ws = Workspace(workspace or self.root / "projects" / task)
+        snaps = Snapshots(ws, self.root / "runs" / task / "snapshots.git")
+        snaps.ensure_repo()
         reg = ToolRegistry()
         register_fs_tools(reg, ws)
+        if registered:
+            from .project import Project
+            project = Project(registered["name"], ws.root, registered["privacy"], project_id)
+        else:
+            project = load_project(ws.root, self.router.cfg)
+        web = web_client or WebClient(
+            self.router.cfg, project,
+            confirm=lambda text: bool(confirm and confirm("web_request", {"text": text})),
+        )
+        register_web_tools(reg, web)
+        if hasattr(self.router, "embed"):
+            project_key = hashlib.sha256(str(ws.root).encode("utf-8")).hexdigest()
+            register_docs_tools(reg, DocsResearch(self.root / "docs" / project_key / "index.sqlite",
+                                                  self.router, web))
+        indexer = None
+        if use_memory and hasattr(self.router, "embed"):
+            memory_path = (self.root / "projects" / project_id / "memory.sqlite"
+                           if project_id else self.store.path)
+            indexer = RepoIndexer(ws, VectorIndex(memory_path, self.router))
+            for file in ws.root.rglob("*"):
+                if file.is_file() and file.suffix in {".py", ".md"}:
+                    try:
+                        indexer.update_path(file.relative_to(ws.root).as_posix())
+                    except ToolError:
+                        continue
+            register_find_code(reg, indexer)
+        generated = None
+        active_generated = {}
+        generated_dir = self.router.cfg.root / "tools" / "generated"
+        if hasattr(self.router, "embed") and generated_dir.is_dir():
+            generated = GeneratedRegistry(generated_dir, self.root / "generated-index.sqlite", self.router)
+            generated.load_all()
+
+            def find_tool(args: FindToolArgs) -> str:
+                selected = generated.search(args.query, args.top_k)
+                active_generated.clear()
+                active_generated.update((item.name, item) for item in selected)
+                return json.dumps(GeneratedRegistry.ollama_specs(selected), ensure_ascii=False)
+
+            reg.register(Tool("find_tool", "Найти готовый инструмент по описанию.",
+                              FindToolArgs, find_tool))
         sb = self.router.cfg.sandbox
-        executor = executor_factory(ws) if executor_factory else DockerExecutor(ws, sb.image, sb.memory, sb.cpus, False)
+        executor = executor_factory(ws) if executor_factory else build_executor(self.router.cfg, ws)
+        if sandbox_image and isinstance(executor, DockerExecutor):
+            executor = DockerExecutor(ws, sandbox_image, sb.memory, sb.cpus, sb.allow_network)
         register_shell_tools(reg, executor, sb.default_timeout_s, sb.max_timeout_s)
-        messages = [{"role": "system", "content": "Выполни программную задачу инструментами. Сначала составь краткий план и критерии, затем создай файлы и pytest-тесты. Исправляй ошибки. Когда файлы готовы, ответь без tool_calls: система самостоятельно запустит pytest. Не используй сеть."}, {"role": "user", "content": request + "\nКритерии: " + criteria}]
+        if isinstance(executor, DockerExecutor):
+            register_dependency_tool(reg, DependencyBroker(self.router.cfg, executor,
+                                                           self.root / "wheelhouse"))
+            if executor.image == "agentos-sandbox:3d":
+                register_scene_tools(reg, SceneTools(ws, executor))
+        reg.register(Tool("finish", "Сообщить итог задачи; успех будет проверен командой.",
+                          FinishArgs, lambda a: a.summary))
+        if resume:
+            try:
+                last_step, messages = self.store.load_checkpoint(task)
+                start_step = last_step + 1
+            except KeyError:
+                messages = [{"role": "system", "content": "Выполни программную задачу инструментами. Создай файлы и тесты, исправь ошибки, вызови finish. Для документации доступны защищённые веб-инструменты хоста; код выполняй только в песочнице."}, {"role": "user", "content": request + "\nКритерии: " + criteria}]
+                start_step = 0
+        else:
+            messages = [{"role": "system", "content": "Выполни программную задачу инструментами. Создай файлы и тесты, исправь ошибки, вызови finish. Для документации доступны защищённые веб-инструменты хоста; код выполняй только в песочнице."}, {"role": "user", "content": request + "\nКритерии: " + criteria}]
+            start_step = 0
         started = time.monotonic()
-        repeats = {}
+        previous_key = None
+        repeat_count = 0
+        error_streak = 0
+        verify_attempts = 0
         try:
-            plan_action = self.store.begin_action(task, {"stage": "plan"})
-            plan = self.router.chat(role, [{"role": "user", "content": "Составь краткий план и критерии проверки задачи: " + request + "\n" + criteria}], num_predict=512)
-            self.store.finish_action(plan_action, {"plan": plan.content})
-            messages.append({"role": "user", "content": "План: " + plan.content})
-            for step in range(max_steps):
+            if start_step == 0:
+                plan_action = self.store.begin_action(task, {"stage": "plan"})
+                plan = self.router.chat(role, [{"role": "user", "content": "Составь краткий план и критерии проверки задачи: " + request + "\n" + criteria}], num_predict=512)
+                self.store.finish_action(plan_action, {"plan": plan.content})
+                messages.append({"role": "user", "content": "План: " + plan.content})
+            for step in range(start_step, start_step + max_steps):
+                if interrupt_event is not None and interrupt_event.is_set():
+                    self.store.transition(task, "interrupted")
+                    return task
+                if cancel_event is not None and cancel_event.is_set():
+                    self.store.transition(task, "cancelled")
+                    return task
                 if time.monotonic() - started > timeout_s:
-                    raise RuntimeError("Превышен общий лимит времени")
+                    self.store.transition(task, "budget_time")
+                    return task
                 action = self.store.begin_action(task, {"stage": "model", "step": step, "role": role})
-                response = self._observed_chat(task, role, messages, tools=reg.ollama_specs(), step=step)
+                try:
+                    specs = reg.ollama_specs() + GeneratedRegistry.ollama_specs(list(active_generated.values()))
+                    response = self._observed_chat(task, role, messages, tools=specs,
+                                                   step=step, think=think)
+                except ContextOverflow:
+                    messages[:] = compact_history(messages, int(self.router.role(role).num_ctx * 0.6))
+                    response = self._observed_chat(task, role, messages, tools=specs,
+                                                   step=step, think=think)
                 msg = dict(response.raw.get("message") or {"role": "assistant", "content": response.content})
                 msg.pop("thinking", None)
                 messages.append(msg)
-                calls = msg.get("tool_calls") or []
+                calls = response.tool_calls or msg.get("tool_calls") or []
                 self.store.finish_action(action, {"message": msg})
                 if calls:
                     for call in calls:
-                        fn = call.get("function", {})
-                        name, args = fn.get("name", ""), fn.get("arguments", {})
+                        if interrupt_event is not None and interrupt_event.is_set():
+                            self.store.transition(task, "interrupted")
+                            return task
+                        if cancel_event is not None and cancel_event.is_set():
+                            self.store.transition(task, "cancelled")
+                            return task
+                        if hasattr(call, "name"):
+                            name, args = call.name, call.arguments
+                        else:
+                            fn = call.get("function", {})
+                            name, args = fn.get("name", ""), fn.get("arguments", {})
+                        if name == "finish":
+                            parsed = FinishArgs.model_validate(args)
+                            if not parsed.success:
+                                self.store.transition(task, "gave_up")
+                                return task
+                            break
                         key = json.dumps([name, args], sort_keys=True)
-                        repeats[key] = repeats.get(key, 0) + 1
-                        if repeats[key] > 3:
-                            raise RuntimeError("Обнаружен цикл одинаковых действий")
+                        before_diff = (snaps.diff_since() if name in {"write_file", "edit_file", "run_command"}
+                                       else None)
                         action = self.store.begin_action(task, {"stage": "tool", "step": step, "tool": name, "arguments": args})
-                        result = reg.call(name, args)
+                        tool = reg.get(name)
+                        web_request = name in {"web_search", "web_fetch", "study_library"}
+                        needs_approval = ((isinstance(executor, LocalExecutor) and (project.is_open or not web_request))
+                                          or (autonomy == "ask-always" and (project.is_open or not web_request))
+                                          or (autonomy == "ask-risky" and (project.is_open or not web_request)
+                                              and bool(tool and tool.risky or name in active_generated)))
+                        if needs_approval and not (confirm and confirm(name, args)):
+                            result = ToolResult(False, "Действие отклонено человеком. Выберите другой путь.")
+                        elif name in active_generated and generated is not None:
+                            try:
+                                output = run_generated_tool(generated_dir / name, ws, sb, args)
+                                result = ToolResult(True, json.dumps(output, ensure_ascii=False))
+                            except (ToolError, ValueError) as error:
+                                result = ToolResult(False, str(error))
+                            ToolLifecycle(generated, self.store, self.router.cfg.root).record_use(name, result.ok)
+                        else:
+                            result = reg.call(name, args)
+                        changed = (before_diff is not None and snaps.diff_since() != before_diff)
+                        repeat_count = 1 if changed or key != previous_key else repeat_count + 1
+                        previous_key = key
+                        if repeat_count in {3, 4}:
+                            messages.append({"role": "user", "content": "Вы повторяете одинаковое действие без изменений файлов. Смените подход."})
+                        error_streak = error_streak + 1 if not result.ok else 0
+                        if error_streak == 3:
+                            messages.append({"role": "user", "content": "Три ошибки инструментов подряд. Смените подход."})
                         self.store.finish_action(action, asdict(result))
                         messages.append({"role": "tool", "tool_name": name, "content": result.output})
-                    continue
-                action = self.store.begin_action(task, {"stage": "verify", "step": step, "command": "python -m pytest -q -p no:cacheprovider"})
-                result = executor.run("python -m pytest -q -p no:cacheprovider", min(sb.default_timeout_s, max(1, int(timeout_s - (time.monotonic()-started)))))
+                        if interrupt_event is not None and interrupt_event.is_set():
+                            self.store.transition(task, "interrupted")
+                            return task
+                        if cancel_event is not None and cancel_event.is_set():
+                            self.store.transition(task, "cancelled")
+                            return task
+                        if repeat_count >= 6:
+                            self.store.transition(task, "stuck")
+                            return task
+                        if error_streak >= 5:
+                            self.store.transition(task, "stuck")
+                            return task
+                    else:
+                        before = snaps.head()
+                        snaps.snapshot(f"ход {step}")
+                        if indexer is not None:
+                            indexer.update_from_snapshot(snaps, before)
+                        self.store.save_checkpoint(task, step, messages)
+                        continue
+                before = snaps.head()
+                snaps.snapshot(f"ход {step}")
+                if indexer is not None:
+                    indexer.update_from_snapshot(snaps, before)
+                verify_cmd = "python -m pytest -q -p no:cacheprovider" if verify == "auto" else verify
+                if cancel_event is not None and cancel_event.is_set():
+                    self.store.transition(task, "cancelled")
+                    return task
+                action = self.store.begin_action(task, {"stage": "verify", "step": step, "command": verify_cmd})
+                result = executor.run(verify_cmd, min(sb.default_timeout_s, max(1, int(timeout_s - (time.monotonic()-started)))))
                 self.store.finish_action(action, asdict(result))
+                if interrupt_event is not None and interrupt_event.is_set():
+                    self.store.transition(task, "interrupted")
+                    return task
+                if cancel_event is not None and cancel_event.is_set():
+                    self.store.transition(task, "cancelled")
+                    return task
                 tests = list(ws.root.rglob("test_*.py")) + list(ws.root.rglob("*_test.py"))
                 passed_match = re.search(r"(\d+) passed", result.stdout + result.stderr)
                 passed = int(passed_match.group(1)) if passed_match else 0
-                if result.exit_code == 0 and not result.timed_out and tests and passed > 0:
-                    self.store.transition(task, "completed")
+                verified = result.exit_code == 0 and not result.timed_out
+                if verify == "auto":
+                    verified = verified and bool(tests) and passed > 0
+                if verified:
+                    from .critic import review_step
+                    from .orchestrator import Spec
+                    from .solved import RunChecks, is_solved
+
+                    initial = snaps._git("rev-list", "--max-parents=0", "HEAD").strip()
+                    diff = snaps.diff_since(initial)
+                    spec = Spec(goal=request or "Проверить задачу",
+                                acceptance_criteria=[criteria] if criteria else [])
+                    verdict = review_step(spec, diff, ws.root, executor, self.router,
+                                          require_tests=verify == "auto")
+                    final_verdict = (review_step(spec, diff, ws.root, executor, self.router,
+                                                 require_tests=False)
+                                     if verdict.passed else verdict)
+                    solved = is_solved(RunChecks(result.exit_code, result.timed_out,
+                                                 verdict.passed, final_verdict.passed))
+                    with self.store.connection() as db:
+                        self.store._event(db, task, "final_review", {
+                            "critic_passed": verdict.passed,
+                            "final_passed": final_verdict.passed,
+                            "issues": [issue.model_dump() for issue in
+                                       [*verdict.issues, *final_verdict.issues]],
+                            "solved": solved})
+                    if solved:
+                        self.store.transition(task, "done")
+                        return task
+                    messages.append({"role": "user", "content": "Critic отклонил результат: "
+                                     + json.dumps([issue.model_dump() for issue in
+                                                   [*verdict.issues, *final_verdict.issues]],
+                                                  ensure_ascii=False)})
+                verify_attempts += 1
+                if verify_attempts >= max_verify_attempts:
+                    self.store.transition(task, "verify_failed")
                     return task
                 messages.append({"role": "user", "content": "Проверка НЕ пройдена. Исправь файлы: " + json.dumps(asdict(result), ensure_ascii=False)})
-            raise RuntimeError("Превышен лимит шагов")
+                self.store.save_checkpoint(task, step, messages)
+            self.store.transition(task, "budget_steps")
+            return task
+        except ContextOverflow:
+            self.store.transition(task, "context_exhausted")
+            return task
         except Exception as exc:
             with self.store.connection() as db:
                 self.store._event(db, task, "error", {"type": type(exc).__name__, "message": str(exc)})
-            self.store.transition(task, "failed")
+            self.store.transition(task, "error")
             return task
+        finally:
+            if use_memory:
+                self._remember(task, request, messages)
+
+    def _remember(self, task: str, request: str, messages: list[dict]) -> None:
+        """Сохранить локальную сводку завершённой задачи и её эмбеддинг."""
+        if "small" not in self.router.cfg.roles:
+            return
+        status = self.store.task(task)["status"]
+        recent = json.dumps(messages[-8:], ensure_ascii=False)[:4000]
+        prompt = (f"Кратко опиши: что сделано, что сработало, какие были ошибки. "
+                  f"Задача: {request}\nСтатус: {status}\nПоследние события: {recent}")
+        try:
+            summary = self.router.chat("small", [{"role": "user", "content": prompt}],
+                                       num_predict=256).content
+            self.store.save_summary(task, summary)
+            if hasattr(self.router, "embed"):
+                project_id = self.store.task(task)["project_id"]
+                memory_path = (self.root / "projects" / project_id / "memory.sqlite"
+                               if project_id else self.store.path)
+                VectorIndex(memory_path, self.router).add(
+                    f"episodes/{task}.md", [(1, 1, summary)])
+        except Exception as error:
+            with self.store.connection() as db:
+                self.store._event(db, task, "memory_error", {"type": type(error).__name__})
 
     def _observed_chat(self, task, role, messages, stage="model", step=None, **kwargs):
         model = self.router.role(role).model

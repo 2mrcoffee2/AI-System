@@ -263,8 +263,8 @@ def register_fs_tools(reg: ToolRegistry, ws: Workspace) -> None:
         return "\n".join(out) if out else "(проект пуст)"
 
     reg.register(Tool("read_file", "Прочитать файл с номерами строк. Для больших файлов используйте offset и limit.", ReadFileArgs, read_file))
-    reg.register(Tool("write_file", "Создать файл или полностью перезаписать его. Для небольших правок существующего файла лучше edit_file.", WriteFileArgs, write_file))
-    reg.register(Tool("edit_file", "Точечно заменить фрагмент текста в существующем файле (фрагмент должен быть уникальным).", EditFileArgs, edit_file))
+    reg.register(Tool("write_file", "Создать файл или полностью перезаписать его. Для небольших правок существующего файла лучше edit_file.", WriteFileArgs, write_file, risky=True))
+    reg.register(Tool("edit_file", "Точечно заменить фрагмент текста в существующем файле (фрагмент должен быть уникальным).", EditFileArgs, edit_file, risky=True))
     reg.register(Tool("list_dir", "Показать структуру папки.", ListDirArgs, list_dir))
     reg.register(Tool("search", "Найти текст по регулярному выражению в файлах проекта.", SearchArgs, search))
     reg.register(Tool("repo_map", "Компактная карта проекта: файлы и сигнатуры классов и функций Python. Используйте вместо чтения всех файлов.", RepoMapArgs, repo_map))

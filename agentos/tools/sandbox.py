@@ -7,8 +7,11 @@ Docker-контейнер: сеть выключена, лимиты памят�
 from __future__ import annotations
 
 import os
+from pathlib import Path
+import shutil
 import signal
 import subprocess
+import tempfile
 import uuid
 from dataclasses import dataclass
 
@@ -52,10 +55,11 @@ class LocalExecutor(Executor):
         self.ws = ws
 
     def run(self, cmd: str, timeout_s: int) -> ExecResult:
+        self.ws.assert_no_secrets()
         proc = subprocess.Popen(
             ["bash", "-c", cmd], cwd=self.ws.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, errors="replace", start_new_session=True,
-            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPYCACHEPREFIX": str(self.ws.root / ".agentos-pycache-disabled")},
+            env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
         )
         try:
             out, err = proc.communicate(timeout=timeout_s)
@@ -71,19 +75,93 @@ class DockerExecutor(Executor):
                  allow_network: bool = False):
         self.ws, self.image, self.memory, self.cpus, self.allow_network = ws, image, memory, cpus, allow_network
 
-    def build_command(self, cmd: str, name: str) -> list[str]:
+    def build_command(self, cmd: str, name: str, *,
+                      readonly_mounts: list[tuple[Path, str]] | None = None,
+                      executable: list[str] | None = None,
+                      mount_workspace: bool = True) -> list[str]:
         args = [
             "docker", "run", "--rm", "--name", name,
             "--memory", self.memory, "--cpus", str(self.cpus), "--pids-limit", "256",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=512m", "--ulimit", "nofile=1024",
+            "-e", "PYTHONDONTWRITEBYTECODE=1",
+            "-e", "PYTHONPATH=/work/.agentos-deps",
+            "-e", "NODE_PATH=/work/.agentos-node/node_modules",
             "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp",
-            "-v", f"{self.ws.root}:/work", "-w", "/work",
+            "-w", "/work",
         ]
+        if mount_workspace:
+            args += ["-v", f"{self.ws.root}:/work"]
         if not self.allow_network:
             args += ["--network", "none"]
-        return args + [self.image, "bash", "-c", cmd]
+        for source, target in readonly_mounts or []:
+            args += ["-v", f"{source}:{target}:ro"]
+        return args + [self.image, *(executable or ["bash", "-c", cmd])]
+
+    def run_tool_json(self, tool_root: Path, input_json: str, timeout_s: int,
+                      allowed_files: list[str] | None = None) -> ExecResult:
+        """Передать JSON инструменту в stdin; Python исполняется только в Docker."""
+        root = tool_root.resolve()
+        if (self.allow_network or root == self.ws.root or self.ws.root in root.parents
+                or root in self.ws.root.parents):
+            raise ToolError("Сгенерированный инструмент требует отдельный каталог и Docker без сети.")
+        with tempfile.TemporaryDirectory(prefix="agentos-tool-input-") as directory:
+            staged = Path(directory)
+            for relative in allowed_files or []:
+                source = self.ws.resolve(relative)
+                if not source.exists():
+                    raise ToolError(f"Разрешённый файл не найден: {relative}")
+                files = source.rglob("*") if source.is_dir() else [source]
+                for file in files:
+                    if not file.is_file() or file.is_symlink():
+                        continue
+                    path = file.relative_to(self.ws.root).as_posix()
+                    try:
+                        self.ws.resolve(path)
+                    except ToolError:
+                        continue
+                    target = staged / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(file, target)
+            name = f"agentos-tool-{uuid.uuid4().hex[:8]}"
+            command = self.build_command("", name,
+                                         readonly_mounts=[(root, "/tool"), (staged, "/work")],
+                                         executable=["python", "/tool/main.py"],
+                                         mount_workspace=False)
+            try:
+                result = subprocess.run(command, input=input_json, capture_output=True,
+                                        text=True, errors="replace", timeout=timeout_s)
+            except subprocess.TimeoutExpired as error:
+                subprocess.run(["docker", "kill", name], capture_output=True)
+                return ExecResult(-9, _txt(error.stdout), _txt(error.stderr), timed_out=True)
+            except FileNotFoundError as error:
+                raise ToolError("Docker не найден.") from error
+        if result.returncode == 125:
+            raise ToolError(f"Docker не смог запустить инструмент: {result.stderr[:400]}")
+        return ExecResult(result.returncode, result.stdout, result.stderr)
+
+    def run_tool_tests(self, tool_root: Path, timeout_s: int) -> ExecResult:
+        """Проверить сгенерированный код внутри Docker без монтирования проекта."""
+        if self.allow_network:
+            raise ToolError("Тесты инструмента требуют Docker без сети.")
+        with tempfile.TemporaryDirectory(prefix="agentos-tool-test-") as directory:
+            name = f"agentos-tool-test-{uuid.uuid4().hex[:8]}"
+            command = self.build_command("", name,
+                                         readonly_mounts=[(tool_root.resolve(), "/tool"),
+                                                          (Path(directory), "/work")],
+                                         executable=["python", "-m", "pytest", "-q",
+                                                     "-p", "no:cacheprovider", "/tool/tests"],
+                                         mount_workspace=False)
+            try:
+                result = subprocess.run(command, capture_output=True, text=True,
+                                        errors="replace", timeout=timeout_s)
+            except subprocess.TimeoutExpired as error:
+                subprocess.run(["docker", "kill", name], capture_output=True)
+                return ExecResult(-9, _txt(error.stdout), _txt(error.stderr), timed_out=True)
+        return ExecResult(result.returncode, result.stdout, result.stderr)
 
     def run(self, cmd: str, timeout_s: int) -> ExecResult:
+        self.ws.assert_no_secrets()
         name = f"agentos-{uuid.uuid4().hex[:8]}"
         try:
             p = subprocess.run(
@@ -100,6 +178,18 @@ class DockerExecutor(Executor):
                 raise ToolError(f"Образ '{self.image}' не найден. Соберите его: agentos sandbox build")
             raise ToolError(f"Docker не смог запустить контейнер: {p.stderr.strip()[:400]}")
         return ExecResult(p.returncode, p.stdout, p.stderr)
+
+
+def image_for_stack(stack: str, python_image: str = "agentos-sandbox:py") -> str:
+    """Выбрать образ по стеку спецификации без выполнения входного текста."""
+    text = stack.lower()
+    if any(word in text for word in ("3d", "blender", "openscad", "cadquery")):
+        return "agentos-sandbox:3d"
+    if any(word in text for word in ("node", "javascript", "typescript", "react", "express")):
+        return "agentos-sandbox:node"
+    if any(word in text for word in ("c++", "c/c++", "cmake", "rust", "build-tools")):
+        return "agentos-sandbox:build-tools"
+    return python_image
 
 
 def _txt(x) -> str:

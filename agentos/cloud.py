@@ -17,11 +17,12 @@ import json
 import os
 import time
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
 
-from .config import Config
+from .config import Config, CloudProviderCfg
 from .privacy import scan
 from .project import Project
 from .router import AgentOSError
@@ -31,10 +32,51 @@ class CloudBlocked(AgentOSError):
     """Запрос в облако заблокирован политикой (не ошибка сети)."""
 
 
+@dataclass(frozen=True)
+class CloudProvider:
+    """Один OpenAI-совместимый провайдер без сохранённого ключа."""
+
+    name: str
+    base_url: str
+    model: str
+    api_key_env: str
+
+    @classmethod
+    def from_config(cls, item: CloudProviderCfg) -> "CloudProvider":
+        return cls(item.name, item.base_url, item.model, item.api_key_env)
+
+
+@dataclass
+class CloudPool:
+    """Переключает провайдеров при временной ошибке и запоминает квоты."""
+
+    providers: list[CloudProvider]
+    quotas: dict[str, dict[str, str]] = field(default_factory=dict)
+
+    @classmethod
+    def from_config(cls, cfg: Config) -> "CloudPool":
+        configured = cfg.cloud.providers
+        if configured:
+            return cls([CloudProvider.from_config(item) for item in configured])
+        legacy = cfg.cloud
+        return cls([CloudProvider("gemini", legacy.base_url, legacy.model, legacy.api_key_env)])
+
+    def record_quota(self, provider: CloudProvider, headers: httpx.Headers) -> None:
+        allowed = ("retry-after", "x-ratelimit-limit-requests", "x-ratelimit-limit-tokens",
+                   "x-ratelimit-remaining-requests", "x-ratelimit-remaining-tokens",
+                   "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens")
+        self.quotas[provider.name] = {
+            key: value[:64] for key in allowed
+            if (value := headers.get(key, "")) and all(c.isdigit() or c in ".ms " for c in value[:64])
+        }
+
+
 def _audit(cfg: Config, event: str, project: Project, prompt: str, **extra) -> None:
     path = Path(cfg.audit_log)
     if not path.is_absolute():
         path = cfg.root / path
+    if project.id:
+        path = path.parent / "projects" / project.id / path.name
     path.parent.mkdir(parents=True, exist_ok=True)
     record = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -57,6 +99,7 @@ def ask_cloud(
     confirm: Callable[[str], bool],
     system: str | None = None,
     client: httpx.Client | None = None,
+    pool: CloudPool | None = None,
 ) -> str:
     cc = cfg.cloud
 
@@ -71,9 +114,12 @@ def ask_cloud(
             f"проект '{project.name}' в режиме '{project.mode}': облако закрыто. "
             f"Режим open включается в файле {project.path / '.agentos-project.yaml'}"
         )
-    api_key = os.environ.get(cc.api_key_env, "")
-    if not api_key:
-        raise block(f"не задан ключ в переменной {cc.api_key_env} (.env)")
+    selected_pool = pool or CloudPool.from_config(cfg)
+    available = [provider for provider in selected_pool.providers
+                 if os.environ.get(provider.api_key_env, "")]
+    if not available:
+        names = ", ".join(provider.api_key_env for provider in selected_pool.providers)
+        raise block(f"не задан ключ в переменной {names} (.env)")
 
     full_text = (system + "\n" + prompt) if system else prompt
     findings = scan(full_text, cfg.projects.sensitive_terms)
@@ -82,30 +128,50 @@ def ask_cloud(
         raise block("в тексте найдено запрещённое для облака: " + ", ".join(kinds))
 
     if not confirm(full_text):
-        _audit(cfg, "declined", project, prompt)
+        _audit(cfg, "declined", project, full_text)
         raise CloudBlocked("вы отклонили отправку")
 
-    _audit(cfg, "sent", project, prompt, model=cc.model)
     messages = ([{"role": "system", "content": system}] if system else []) + [
         {"role": "user", "content": prompt}
     ]
     http = client or httpx.Client()
+    last_status: int | None = None
     try:
-        r = http.post(
-            cc.base_url.rstrip("/") + "/chat/completions",
-            json={"model": cc.model, "messages": messages},
-            headers={"Authorization": f"Bearer {api_key}"},
-            timeout=cc.timeout_s,
-        )
-    except httpx.HTTPError as e:
-        _audit(cfg, "error", project, prompt, error=type(e).__name__)
-        raise AgentOSError(f"Сеть: {type(e).__name__}: {e}") from e
-    if r.status_code >= 400:
-        _audit(cfg, "error", project, prompt, status=r.status_code)
-        raise AgentOSError(f"Облако вернуло {r.status_code}: {r.text[:300]}")
-    try:
-        answer = r.json()["choices"][0]["message"]["content"]
-    except (KeyError, IndexError, ValueError) as e:
-        raise AgentOSError(f"Неожиданный ответ облака: {r.text[:300]}") from e
-    _audit(cfg, "ok", project, prompt, answer_chars=len(answer))
-    return answer
+        for provider in available:
+            _audit(cfg, "sent", project, full_text, provider=provider.name, model=provider.model)
+            try:
+                response = http.post(
+                    provider.base_url.rstrip("/") + "/chat/completions",
+                    json={"model": provider.model, "messages": messages},
+                    headers={"Authorization": f"Bearer {os.environ[provider.api_key_env]}"},
+                    timeout=cc.timeout_s,
+                )
+            except httpx.HTTPError as error:
+                _audit(cfg, "error", project, full_text, provider=provider.name,
+                       error=type(error).__name__)
+                continue
+            selected_pool.record_quota(provider, response.headers)
+            if response.status_code == 429 or 500 <= response.status_code < 600:
+                last_status = response.status_code
+                _audit(cfg, "error", project, full_text, provider=provider.name,
+                       status=response.status_code, quota=selected_pool.quotas[provider.name])
+                continue
+            if response.status_code >= 400:
+                _audit(cfg, "error", project, full_text, provider=provider.name,
+                       status=response.status_code)
+                raise AgentOSError(f"Облако {provider.name} вернуло HTTP {response.status_code}")
+            try:
+                answer = response.json()["choices"][0]["message"]["content"]
+                if not isinstance(answer, str):
+                    raise ValueError("нет текстового ответа")
+            except (KeyError, IndexError, ValueError, TypeError) as error:
+                _audit(cfg, "error", project, full_text, provider=provider.name, error="invalid_response")
+                raise AgentOSError(f"Неожиданный ответ облака {provider.name}") from error
+            _audit(cfg, "ok", project, full_text, provider=provider.name,
+                   answer_chars=len(answer), quota=selected_pool.quotas[provider.name])
+            return answer
+        suffix = f" (последний HTTP {last_status})" if last_status else ""
+        raise AgentOSError("Все доступные облачные провайдеры временно недоступны" + suffix)
+    finally:
+        if client is None:
+            http.close()

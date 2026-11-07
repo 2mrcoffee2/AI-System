@@ -26,3 +26,23 @@ def test_finished_action_survives_restart(tmp_path):
     assert Store(store.path).recover() == 0
     with pytest.raises(ValueError):
         store.finish_action(action, {})
+
+
+def test_migration_preserves_old_task(tmp_path):
+    path = tmp_path / "state.sqlite"
+    old = Store(path)
+    task_id = old.create("исходная задача")
+    with old.connection() as db:
+        db.execute("DROP TABLE steps")
+        db.execute("DROP TABLE summaries")
+        db.execute("DROP TABLE recipes")
+        db.execute("DROP TABLE generated_usage")
+        db.execute("PRAGMA user_version=2")
+    migrated = Store(path)
+    assert migrated.task(task_id)["request"] == "исходная задача"
+    migrated.save_step(task_id, "step-1", "done", {"files": ["a.py"]})
+    migrated.save_summary(task_id, "сводка")
+    migrated.save_recipe("python-cli", "рецепт")
+    with migrated.connection() as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert migrated.recipes()[0]["name"] == "python-cli"
