@@ -19,6 +19,7 @@ class RoleCfg(BaseModel):
     model: str
     num_ctx: int = 8192
     temperature: float = 0.2
+    seed: int | None = 42
     think: bool | None = None
     timeout_s: float = 600
     description: str = ""

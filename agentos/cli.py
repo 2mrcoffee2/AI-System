@@ -278,7 +278,8 @@ def cmd_run_report(router, args):
 
 def cmd_eval(router, args):
     from datetime import datetime
-    from .evals import compare_eval_results, load_eval_task, run_eval_task, save_eval_results, validate_reference
+    from .evals import (compare_eval_results, load_eval_task, run_eval_task,
+                        save_eval_results, stability_report, validate_reference)
 
     if args.eval_action == "compare":
         for row in compare_eval_results(args.first, args.second):
@@ -313,6 +314,7 @@ def cmd_eval(router, args):
     mode = "memory" if args.memory else "no-memory"
     output = router.cfg.root / "evals" / "results" / f"{datetime.now():%Y%m%d-%H%M%S}-{args.role}-{mode}.json"
     print(f"Результаты: {save_eval_results(results, output)}")
+    print(stability_report(results, args.repeat))
     return 0
 
 

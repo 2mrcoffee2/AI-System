@@ -216,6 +216,8 @@ class Router:
             )
 
         options: dict[str, Any] = {"num_ctx": ctx, "temperature": rc.temperature}
+        if rc.seed is not None:
+            options["seed"] = rc.seed
         if num_predict:
             options["num_predict"] = num_predict
         body: dict[str, Any] = {

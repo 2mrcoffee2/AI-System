@@ -52,6 +52,18 @@ def reliability_metrics(results: list[dict], repeat: int) -> dict:
             "tasks": len(complete), "repeat": repeat}
 
 
+def stability_report(results: list[dict], repeat: int) -> dict:
+    """Показать разброс успехов и задачи с разными исходами."""
+    grouped: dict[str, list[bool]] = {}
+    for row in results:
+        grouped.setdefault(row["id"], []).append(bool(row["success"]))
+    rates = {name: sum(values[:repeat]) / repeat for name, values in grouped.items()
+             if len(values) >= repeat}
+    return {**reliability_metrics(results, repeat), "rates": rates,
+            "unstable": sorted(name for name, rate in rates.items() if 0 < rate < 1),
+            "spread": (max(rates.values()) - min(rates.values())) if rates else 0.0}
+
+
 def load_eval_task(root: str | Path) -> EvalTask:
     """Проверить структуру задачи до доступа агента к её файлам."""
     path = Path(root).resolve()
