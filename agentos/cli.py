@@ -380,6 +380,28 @@ def cmd_project_allow(router, args) -> int:
     return 0
 
 
+def cmd_dispatch(router, args) -> int:
+    """Один вход для программных, 3D, коммуникационных и информационных задач."""
+    from .pipelines import dispatch_request
+
+    data_dir = Path(os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser()
+    import uuid
+    workspace = (Path(args.workspace).expanduser() if args.workspace else
+                 data_dir / "projects" / uuid.uuid4().hex)
+
+    def ask(question):
+        if not sys.stdin.isatty():
+            return None
+        return input(question + " ").strip()
+
+    result = dispatch_request(router, args.prompt, workspace, data_dir,
+                              contact_id=args.contact, template=args.template, ask=ask)
+    print(f"{result.kind}: {result.status}\n{result.detail}")
+    if result.artifact:
+        print(f"Результат: {result.artifact}")
+    return 0 if result.status in {"done", "draft"} else 1
+
+
 def cmd_project(router, args) -> int:
     """Управлять реестром без удаления файлов проекта."""
     from .engine import TaskService
@@ -531,6 +553,13 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="agentos", description="Agent-OS")
     p.add_argument("--config", help="путь к config.yaml")
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    dispatch = sub.add_parser("ask", help="автоматически выбрать конвейер задачи")
+    dispatch.add_argument("prompt")
+    dispatch.add_argument("--workspace")
+    dispatch.add_argument("--contact", help="ID контакта для черновика")
+    dispatch.add_argument("--template", help="имя шаблона сообщения")
+    dispatch.set_defaults(fn=cmd_dispatch)
 
     project = sub.add_parser("project", help="реестр проектов Windows")
     project_sub = project.add_subparsers(dest="project_action", required=True)
