@@ -376,6 +376,22 @@ def test_planted_git_hook_and_fsmonitor_are_not_executed(tmp_path):
     assert not marker.exists()
 
 
+@pytest.mark.security
+def test_snapshot_diff_does_not_change_project_git_index(tmp_path):
+    ws = Workspace(tmp_path / "task")
+    subprocess.run(["git", "init", "-q", str(ws.root)], check=True)
+    (ws.root / "tracked.txt").write_text("initial", encoding="utf-8")
+    subprocess.run(["git", "-C", str(ws.root), "add", "tracked.txt"], check=True)
+    before = subprocess.run(["git", "-C", str(ws.root), "diff", "--cached", "--name-only"],
+                            capture_output=True, text=True, check=True).stdout
+    snapshots = Snapshots(ws)
+    snapshots.diff_since()
+    after = subprocess.run(["git", "-C", str(ws.root), "diff", "--cached", "--name-only"],
+                           capture_output=True, text=True, check=True).stdout
+    assert before == after == "tracked.txt\n"
+    assert snapshots.git_dir != ws.root / ".git"
+
+
 def test_stale_pyc_does_not_hide_same_size_edit(tmp_path):
     ws = Workspace(tmp_path / "task")
     module = ws.root / "value.py"
