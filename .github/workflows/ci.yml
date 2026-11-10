@@ -29,4 +29,4 @@ jobs:
       - run: pip install -e '.[dev]'
       - run: docker build -t agentos-sandbox:py sandbox
       - run: agentos sandbox check
-      - run: pytest -q -m docker
+      - run: pytest -q -m docker integration_tests
