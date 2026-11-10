@@ -1,6 +1,6 @@
 # Состояние Agent-OS
 
-Версия 2 ROADMAP, 7 ноября 2026 года. Работа ведётся в WSL `~/agent-os`. По прямому указанию владельца тесты, Ruff, сборка Docker, Ollama и evals отложены. «Код» означает наличие реализации; это **не** означает приёмку. «Частично» означает, что новый критерий ещё не закрыт. Подробности — в `docs/KNOWN_ISSUES.md`.
+Версия 2 ROADMAP, обновлено 10 ноября 2026 года. Работа ведётся в WSL `~/agent-os`. Исходный прогон после `2d42f0c`: `pytest -q` — 135 passed, 2 failed; обе тестовые предпосылки исправлены. Повторный прогон после исправлений и новых тестов безопасности: 152 passed; `pytest -m security` — 6 passed; отдельные Docker-интеграции — 7 passed. `ruff check .` исходно — 111 сообщений, сейчас — 4; quality gate пока красный. `agentos sandbox check` прошёл, временный Docker workspace подтвердил UID/GID 1000:1000, запись в bind mount и read-only root. Реальный сценарий с локальной моделью и Docker достиг `done` после pytest, Ruff и Critic; также зафиксированы честные `verify_failed` и `budget_steps`. Подробности и границы проверки — в `docs/QUALITY_AUDIT.md` и `docs/SMOKE.md`. «Код» означает наличие реализации, **не** приёмку всей задачи; статусы отдельных строк ниже будут обновлены после проверки каждого критерия.
 
 | Задача | Реализовано | Протестировано | Проверено вживую |
 |---|---|---|---|
@@ -73,7 +73,7 @@
 
 ## Модули и хранилище
 
-`agentos/config.py`, `router.py`, `engine.py` задают настройки, Ollama и цикл агента. `agentos/tools/` содержит файловые операции, Docker без сети и git-снапшоты вне рабочей папки. `state.py` хранит задачи, действия, события, чекпоинты, шаги, сводки, рецепты и использование инструментов в SQLite (схема 5). `orchestrator.py`, `planner.py`, `execution.py`, `critic.py`, `escalation.py`, `delivery.py` реализуют путь от запроса до отчёта и архива.
+`agentos/config.py`, `router.py`, `engine.py` задают настройки, Ollama и цикл агента. `agentos/tools/` содержит файловые операции, Docker без сети и git-снапшоты вне рабочей папки. `state.py` хранит задачи, действия, события, чекпоинты, шаги, сводки, рецепты и использование инструментов в SQLite (схема 9). `orchestrator.py`, `planner.py`, `execution.py`, `critic.py`, `escalation.py`, `delivery.py` реализуют путь от запроса до отчёта и архива.
 
 `memory.py`, `code_index.py`, `recipes.py` отвечают за поиск и память. `forge.py`, `tool_forge.py`, `generated_registry.py`, `tool_lifecycle.py` — за сгенерированные инструменты. `web_tools.py`, `docs_research.py`, `cloud.py` — за внешний поиск, документы и подтверждаемое облако. `panel.py` и `panel.html` — за локальную панель. `dependencies.py` — за пакеты. `scene_tools.py`, `scene_pipeline.py`, `photo_scene.py` — за 3D. `communications.py`, `drafting.py`, `outbox.py`, `connectors.py` — за контакты и сообщения в отдельной БД.
 
