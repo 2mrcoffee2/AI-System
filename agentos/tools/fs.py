@@ -6,8 +6,8 @@ import ast
 import difflib
 import fnmatch
 import os
-from pathlib import Path
 import re
+from pathlib import Path
 
 from pydantic import BaseModel, Field
 
@@ -75,7 +75,7 @@ def _iter_files(ws: Workspace, start):
 
 
 def _whitespace_hint(text: str, old: str) -> str:
-    norm = lambda s: re.sub(r"\s+", " ", s).strip()  # noqa: E731
+    norm = lambda s: re.sub(r"\s+", " ", s).strip()
     if norm(old) and norm(old) in norm(text):
         return ("Фрагмент найден, если не учитывать пробелы и переносы строк: проверьте отступы. "
                 "Вызовите read_file и скопируйте фрагмент дословно.")
@@ -127,11 +127,13 @@ def register_fs_tools(reg: ToolRegistry, ws: Workspace) -> None:
         p = ws.resolve(a.path)
         if not p.is_file():
             raise ToolError(f"Файл не найден: {a.path}. Посмотрите структуру через list_dir.")
-        if p.stat().st_size > MAX_READ_BYTES:
+        with ws.open_file(a.path, "rb") as source:
+            data = source.read(MAX_READ_BYTES + 1)
+        if len(data) > MAX_READ_BYTES:
             raise ToolError(f"Файл больше {MAX_READ_BYTES // 1_000_000} МБ. Используйте search, чтобы найти нужное место.")
-        if _looks_binary(p):
+        if b"\0" in data[:8000]:
             raise ToolError("Файл бинарный, читать как текст нельзя.")
-        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = data.decode("utf-8", "replace").splitlines()
         total = len(lines)
         if total == 0:
             return f"{a.path}: пустой файл"
@@ -148,8 +150,8 @@ def register_fs_tools(reg: ToolRegistry, ws: Workspace) -> None:
         if p.is_dir():
             raise ToolError(f"'{a.path}' это папка.")
         existed = p.exists()
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(a.content, encoding="utf-8")
+        with ws.open_file(a.path, "w", create_parents=True) as target:
+            target.write(a.content)
         n = a.content.count("\n") + (0 if a.content.endswith("\n") or not a.content else 1)
         return f"{'Перезаписан' if existed else 'Создан'} {a.path}: {n} строк, {len(a.content.encode('utf-8'))} байт"
 
@@ -161,7 +163,8 @@ def register_fs_tools(reg: ToolRegistry, ws: Workspace) -> None:
             raise ToolError("Параметр old пуст. Укажите фрагмент, который нужно заменить.")
         if a.old == a.new:
             raise ToolError("old и new одинаковы: менять нечего.")
-        text = p.read_text(encoding="utf-8")
+        with ws.open_file(a.path) as source:
+            text = source.read()
         count = text.count(a.old)
         if count == 0:
             raise ToolError("Фрагмент old не найден в файле. " + _whitespace_hint(text, a.old))
@@ -175,7 +178,8 @@ def register_fs_tools(reg: ToolRegistry, ws: Workspace) -> None:
                 "Добавьте окружающие строки, чтобы он стал уникальным, или укажите replace_all=true."
             )
         new_text = text.replace(a.old, a.new) if a.replace_all else text.replace(a.old, a.new, 1)
-        p.write_text(new_text, encoding="utf-8")
+        with ws.open_file(a.path, "w") as target:
+            target.write(new_text)
         diff = list(difflib.unified_diff(
             text.splitlines(), new_text.splitlines(), f"{a.path} (было)", f"{a.path} (стало)", lineterm="", n=2))
         shown = "\n".join(diff[:40]) + ("\n… (дифф обрезан)" if len(diff) > 40 else "")
@@ -188,28 +192,30 @@ def register_fs_tools(reg: ToolRegistry, ws: Workspace) -> None:
         lines: list[str] = []
         limit = 300
 
-        def walk(d, depth):
+        def walk(relative, depth):
             if len(lines) >= limit:
                 return
-            for e in sorted(d.iterdir(), key=lambda x: (x.is_file(), x.name.lower())):
+            for name, is_dir, size in sorted(ws.scan_dir(relative),
+                                             key=lambda x: (not x[1], x[0].lower())):
+                child = f"{relative}/{name}" if relative != "." else name
                 try:
-                    ws.resolve(e.relative_to(ws.root).as_posix())
+                    ws.resolve(child)
                 except ToolError:
                     continue
-                if e.is_dir() and is_ignored_dir(e.name):
+                if is_dir and is_ignored_dir(name):
                     continue
                 if len(lines) >= limit:
                     lines.append("… (список обрезан)")
                     return
                 indent = "  " * (depth - 1)
-                if e.is_dir():
-                    lines.append(f"{indent}{e.name}/")
+                if is_dir:
+                    lines.append(f"{indent}{name}/")
                     if depth < a.max_depth:
-                        walk(e, depth + 1)
+                        walk(child, depth + 1)
                 else:
-                    lines.append(f"{indent}{e.name}  ({e.stat().st_size} Б)")
+                    lines.append(f"{indent}{name}  ({size} Б)")
 
-        walk(base, 1)
+        walk(a.path, 1)
         return f"{ws.rel(base)}/\n" + ("\n".join(lines) if lines else "(пусто)")
 
     def search(a: SearchArgs) -> str:
@@ -225,10 +231,12 @@ def register_fs_tools(reg: ToolRegistry, ws: Workspace) -> None:
             if not fnmatch.fnmatch(f.name, a.glob):
                 continue
             try:
-                if f.stat().st_size > MAX_SEARCH_FILE_BYTES or _looks_binary(f):
+                with ws.open_file(ws.rel(f), "rb") as source:
+                    data = source.read(MAX_SEARCH_FILE_BYTES + 1)
+                if len(data) > MAX_SEARCH_FILE_BYTES or b"\0" in data[:8000]:
                     continue
-                text = f.read_text(encoding="utf-8", errors="replace")
-            except OSError:
+                text = data.decode("utf-8", "replace")
+            except (OSError, ToolError):
                 continue
             for i, line in enumerate(text.splitlines(), 1):
                 if rx.search(line):
@@ -249,10 +257,12 @@ def register_fs_tools(reg: ToolRegistry, ws: Workspace) -> None:
             block = [rel]
             if f.suffix == ".py":
                 try:
-                    if f.stat().st_size <= 500_000:
-                        outline = _py_outline(f.read_text(encoding="utf-8", errors="replace"))
+                    with ws.open_file(rel, "rb") as source:
+                        data = source.read(500_001)
+                    if len(data) <= 500_000:
+                        outline = _py_outline(data.decode("utf-8", "replace"))
                         block = [rel] + (outline if outline is not None else ["  (синтаксическая ошибка)"])
-                except OSError:
+                except (OSError, ToolError):
                     pass
             text = "\n".join(block)
             if used + len(text) > a.max_chars:

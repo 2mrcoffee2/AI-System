@@ -7,7 +7,6 @@ Docker-контейнер: сеть выключена, лимиты памят�
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import shutil
 import signal
 import subprocess
@@ -15,6 +14,7 @@ import sys
 import tempfile
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 
 from pydantic import BaseModel, Field
 
@@ -72,7 +72,8 @@ class LocalExecutor(Executor):
             return ExecResult(proc.returncode, out, err)
         except subprocess.TimeoutExpired:
             if os.name == "nt":
-                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                               capture_output=True, check=False)
             else:
                 os.killpg(proc.pid, signal.SIGKILL)  # убиваем всю группу, включая дочерние процессы
             out, err = proc.communicate()
@@ -132,7 +133,8 @@ class DockerExecutor(Executor):
                         continue
                     target = staged / path
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(file, target)
+                    with self.ws.open_file(path, "rb") as source, target.open("wb") as destination:
+                        shutil.copyfileobj(source, destination)
             name = f"agentos-tool-{uuid.uuid4().hex[:8]}"
             command = self.build_command("", name,
                                          readonly_mounts=[(root, "/tool"), (staged, "/work")],
@@ -140,9 +142,9 @@ class DockerExecutor(Executor):
                                          mount_workspace=False)
             try:
                 result = subprocess.run(command, input=input_json, capture_output=True,
-                                        text=True, errors="replace", timeout=timeout_s)
+                                        text=True, errors="replace", timeout=timeout_s, check=False)
             except subprocess.TimeoutExpired as error:
-                subprocess.run(["docker", "kill", name], capture_output=True)
+                subprocess.run(["docker", "kill", name], capture_output=True, check=False)
                 return ExecResult(-9, _txt(error.stdout), _txt(error.stderr), timed_out=True)
             except FileNotFoundError as error:
                 raise ToolError("Docker не найден.") from error
@@ -164,9 +166,9 @@ class DockerExecutor(Executor):
                                          mount_workspace=False)
             try:
                 result = subprocess.run(command, capture_output=True, text=True,
-                                        errors="replace", timeout=timeout_s)
+                                        errors="replace", timeout=timeout_s, check=False)
             except subprocess.TimeoutExpired as error:
-                subprocess.run(["docker", "kill", name], capture_output=True)
+                subprocess.run(["docker", "kill", name], capture_output=True, check=False)
                 return ExecResult(-9, _txt(error.stdout), _txt(error.stderr), timed_out=True)
         return ExecResult(result.returncode, result.stdout, result.stderr)
 
@@ -176,12 +178,12 @@ class DockerExecutor(Executor):
         try:
             p = subprocess.run(
                 self.build_command(cmd, name), capture_output=True, text=True, errors="replace",
-                timeout=timeout_s,
+                timeout=timeout_s, check=False,
             )
         except FileNotFoundError as e:
             raise ToolError("Docker не найден. Установите Docker в WSL (см. README) или смените sandbox.mode.") from e
         except subprocess.TimeoutExpired as e:
-            subprocess.run(["docker", "kill", name], capture_output=True)
+            subprocess.run(["docker", "kill", name], capture_output=True, check=False)
             return ExecResult(-9, _txt(e.stdout), _txt(e.stderr), timed_out=True)
         if p.returncode == 125:
             if "Unable to find image" in p.stderr or "No such image" in p.stderr:

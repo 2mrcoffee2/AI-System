@@ -30,3 +30,8 @@ agentos = ["panel.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "security: проверки инвариантов безопасности",
+    "docker: проверки с работающим Docker",
+    "live: проверки с реальной моделью",
+]
