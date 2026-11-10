@@ -1,5 +1,7 @@
 import pytest
+
 from agentos.state import Store
+
 
 def test_recovery_preserves_unknown_action(tmp_path):
     path = tmp_path / 'state.sqlite'
@@ -7,6 +9,8 @@ def test_recovery_preserves_unknown_action(tmp_path):
     task = store.create('Запрос')
     store.transition(task, 'running')
     action = store.begin_action(task, {'tool': 'write_file'})
+    with store.connection() as db:
+        db.execute("UPDATE tasks SET owner_pid=?, owner_start=? WHERE id=?", (99999999, "stale", task))
     restarted = Store(path)
     assert restarted.recover() == 1
     assert restarted.recover() == 0
@@ -28,21 +32,47 @@ def test_finished_action_survives_restart(tmp_path):
         store.finish_action(action, {})
 
 
-def test_migration_preserves_old_task(tmp_path):
+@pytest.mark.parametrize("old_version", [0, 2, 4, 5, 8])
+def test_migration_preserves_old_task(tmp_path, old_version):
     path = tmp_path / "state.sqlite"
     old = Store(path)
     task_id = old.create("исходная задача")
+    old.save_checkpoint(task_id, 3, [{"role": "tool", "tool_name": "write_file", "content": "готово"}])
+    action_id = old.begin_action(task_id, {"tool": "write_file"})
+    old.finish_action(action_id, {"ok": True})
+    events_before = old.events(task_id)
     with old.connection() as db:
         db.execute("DROP TABLE steps")
         db.execute("DROP TABLE summaries")
         db.execute("DROP TABLE recipes")
         db.execute("DROP TABLE generated_usage")
-        db.execute("PRAGMA user_version=2")
+        db.execute(f"PRAGMA user_version={old_version}")
     migrated = Store(path)
     assert migrated.task(task_id)["request"] == "исходная задача"
+    assert migrated.load_checkpoint(task_id)[0] == 3
+    assert migrated.load_checkpoint(task_id)[1][0]["tool_name"] == "write_file"
+    assert migrated.events(task_id) == events_before
+    with migrated.connection() as db:
+        assert db.execute("SELECT status FROM actions WHERE id=?", (action_id,)).fetchone()[0] == "finished"
     migrated.save_step(task_id, "step-1", "done", {"files": ["a.py"]})
     migrated.save_summary(task_id, "сводка")
     migrated.save_recipe("python-cli", "рецепт")
     with migrated.connection() as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 9
     assert migrated.recipes()[0]["name"] == "python-cli"
+
+
+def test_migration_preserves_project_binding(tmp_path):
+    path = tmp_path / "state.sqlite"
+    old = Store(path)
+    with old.connection() as db:
+        db.execute("INSERT INTO projects(id,name,windows_path,wsl_path,mode_sync,privacy,created) "
+                   "VALUES(?,?,?,?,?,?,?)",
+                   ("p1", "проект", "C:/project", "/tmp/project", "mirror", "confidential", old.now()))
+    task_id = old.create("проектная задача", project_id="p1")
+    with old.connection() as db:
+        db.execute("PRAGMA user_version=8")
+    migrated = Store(path)
+    assert migrated.task(task_id)["project_id"] == "p1"
+    with migrated.connection() as db:
+        assert db.execute("SELECT name FROM projects WHERE id='p1'").fetchone()[0] == "проект"

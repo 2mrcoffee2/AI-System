@@ -1,5 +1,6 @@
-import sys
 import shlex
+import sys
+
 """Тесты слоя инструментов. Не требуют ни Ollama, ни Docker."""
 
 import os
@@ -10,7 +11,12 @@ from pydantic import BaseModel
 
 from agentos.config import Config
 from agentos.tools import (
-    DockerExecutor, LocalExecutor, Snapshots, ToolError, ToolRegistry, Workspace,
+    DockerExecutor,
+    LocalExecutor,
+    Snapshots,
+    ToolError,
+    ToolRegistry,
+    Workspace,
     build_registry,
 )
 from agentos.tools import sandbox as sandbox_mod
@@ -253,7 +259,7 @@ def test_docker_timeout_kills_container(ws, monkeypatch):
     def fake_run(args, **kw):
         calls.append(args)
         if args[1] == "run":
-            raise subprocess.TimeoutExpired(args, kw["timeout"], output="частичный вывод".encode("utf-8"))
+            raise subprocess.TimeoutExpired(args, kw["timeout"], output="частичный вывод".encode())
         return subprocess.CompletedProcess(args, 0, "", "")
 
     monkeypatch.setattr(sandbox_mod.subprocess, "run", fake_run)
@@ -299,7 +305,7 @@ def test_snapshot_ref_validation(ws):
 # ---------- критерий этапа 2: агент создаёт файл, запускает его и видит результат ----------
 def test_stage2_end_to_end(tmp_path):
     cfg = Config.model_validate({"roles": {"fast": {"model": "m"}}, "sandbox": {"mode": "local"}})
-    reg, ws, snaps = build_registry(cfg, tmp_path / "task")
+    reg, _, snaps = build_registry(cfg, tmp_path / "task")
     assert {"run_command", "git_log", "git_diff", "edit_file"} <= set(reg.names())
 
     assert reg.call("write_file", {"path": "calc.py", "content": "def add(a, b):\n    return a - b\n"}).ok
@@ -361,7 +367,8 @@ def test_stale_pyc_does_not_hide_same_size_edit(tmp_path):
     module = ws.root / "value.py"
     module.write_text("X = 1\n")
     ex = LocalExecutor(ws)
-    cmd = "python -c " + ('"import value; print(value.X)"' if os.name == "nt" else
+    executable = f'"{sys.executable}"' if os.name == "nt" else shlex.quote(sys.executable)
+    cmd = executable + " -c " + ('"import value; print(value.X)"' if os.name == "nt" else
                            repr("import value; print(value.X)"))
     assert ex.run(cmd, 10).stdout.strip() == "1"
     stamp = module.stat()
