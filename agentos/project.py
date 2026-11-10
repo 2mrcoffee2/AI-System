@@ -8,17 +8,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from pathlib import Path
 import re
 import uuid
+from dataclasses import dataclass
+from pathlib import Path
 
 import yaml
 
 from .config import Config
-from .state import Store
 from .paths import ProjectPathError, to_windows_path, to_wsl_path
 from .project_sync import ProjectSync
+from .state import Store
 
 PROJECT_FILE = ".agentos-project.yaml"
 

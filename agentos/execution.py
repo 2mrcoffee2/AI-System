@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 import hashlib
 import os
+from collections.abc import Callable
 from pathlib import Path
 
-from .engine import TaskService
 from .context import ContextBuilder
+from .engine import TaskService
 from .planner import Plan, PlanStep
 from .tools import Snapshots, Workspace
 

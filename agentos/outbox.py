@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
 import hashlib
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from .communications import CommStore, _now
-from .connectors import EmailTransport, TelegramTransport, _PERMIT
+from .connectors import _PERMIT, EmailTransport, TelegramTransport
 
 
 class Outbox:
@@ -31,8 +31,8 @@ class Outbox:
         return self._format_preview(draft, contact)
 
     def _check_limits(self, db, contact_id: str) -> None:
-        hour = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
-        day = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        hour = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+        day = (datetime.now(UTC) - timedelta(days=1)).isoformat()
         statuses = ("sending", "sent")
         per_contact = db.execute("""SELECT count(*) FROM history WHERE contact_id=?
             AND timestamp>=? AND status IN (?,?)""", (contact_id, hour, *statuses)).fetchone()[0]

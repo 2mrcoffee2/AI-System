@@ -1,10 +1,9 @@
 """Чтение XLSX в песочнице."""
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 from openpyxl import load_workbook
-
 
 try:
     request = json.load(sys.stdin)

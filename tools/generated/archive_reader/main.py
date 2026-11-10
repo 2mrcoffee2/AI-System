@@ -1,10 +1,10 @@
 """Чтение архива в песочнице без записи в рабочую папку."""
 import json
-from pathlib import Path, PurePosixPath
 import sys
 import tarfile
 import tempfile
 import zipfile
+from pathlib import Path, PurePosixPath
 
 
 def safe_name(name):

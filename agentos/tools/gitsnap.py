@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import os
-from pathlib import Path
 import re
 import subprocess
+from pathlib import Path
 
 from pydantic import BaseModel, Field
 
@@ -32,7 +32,7 @@ class Snapshots:
         cmd = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
                "--git-dir=" + str(self.git_dir), "--work-tree=" + str(self.ws.root), *args]
         try:
-            p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+            p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", check=False,
                                errors="replace", timeout=60, env=env)
         except FileNotFoundError as e:
             raise ToolError("git не установлен (sudo apt install git).") from e
@@ -46,7 +46,7 @@ class Snapshots:
         self.git_dir.parent.mkdir(parents=True, exist_ok=True)
         try:
             p = subprocess.run(["git", "init", "-q", "--bare", str(self.git_dir)],
-                               capture_output=True, text=True, encoding="utf-8", timeout=60)
+                               capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
         except FileNotFoundError as e:
             raise ToolError("git не установлен (sudo apt install git).") from e
         if p.returncode != 0:

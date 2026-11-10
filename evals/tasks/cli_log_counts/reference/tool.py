@@ -2,7 +2,6 @@ import json
 import sys
 from collections import Counter
 
-
 counts = Counter()
 for line in sys.stdin:
     if ":" in line:

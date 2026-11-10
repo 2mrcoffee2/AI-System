@@ -2,27 +2,26 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime, timezone
 import hashlib
-from html.parser import HTMLParser
 import http.client
 import ipaddress
+import json
 import socket
 import ssl
 import time
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote, unquote, urljoin, urlsplit
-import xml.etree.ElementTree as ET
-import json
 
 from pydantic import BaseModel, Field
 
+from .config import Config
 from .privacy import scan
 from .project import Project
-from .config import Config
-from .tools.base import ToolError
-from .tools.base import Tool, ToolRegistry
+from .tools.base import Tool, ToolError, ToolRegistry
 
 
 class WebBlocked(ToolError):
@@ -105,7 +104,7 @@ def _public_address(url: str, resolver) -> tuple[str, str, int]:
     if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
         raise WebBlocked("Разрешены только публичные HTTP(S)-адреса без учётных данных")
     host = parsed.hostname.rstrip(".").lower()
-    if host == "localhost" or host.endswith(".localhost") or host.endswith(".local"):
+    if host == "localhost" or host.endswith((".localhost", ".local")):
         raise WebBlocked("Локальные адреса запрещены")
     try:
         ips = [host] if ipaddress.ip_address(host) else []
@@ -173,7 +172,7 @@ class WebClient:
     def _audit(self, event: str, text: str, **details) -> None:
         path = Path(self.cfg.root) / "logs" / "web_audit.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
-        record = {"timestamp": datetime.now(timezone.utc).isoformat(), "event": event,
+        record = {"timestamp": datetime.now(UTC).isoformat(), "event": event,
                   "project": self.project.name,
                   "request_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
                   **details}
@@ -248,7 +247,7 @@ class WebClient:
             parser = _Markdown()
             parser.feed(text)
             text = parser.text()
-        return WebPage(final_url, text[:self.max_bytes], datetime.now(timezone.utc).isoformat())
+        return WebPage(final_url, text[:self.max_bytes], datetime.now(UTC).isoformat())
 
     def search(self, query: str, limit: int = 10) -> list[SearchHit]:
         url = "https://www.bing.com/search?format=rss&q=" + quote(query)

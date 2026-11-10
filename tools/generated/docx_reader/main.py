@@ -1,10 +1,9 @@
 """Чтение DOCX в песочнице."""
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 from docx import Document
-
 
 try:
     request = json.load(sys.stdin)

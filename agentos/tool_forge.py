@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import ast
+import shutil
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-import shutil
-import tempfile
 
 import yaml
 
@@ -15,7 +15,6 @@ from .forge import ToolManifest
 from .generated_registry import GeneratedRegistry
 from .tools import DockerExecutor, Workspace
 from .tools.base import ToolError
-
 
 BANNED_IMPORTS = {"subprocess", "socket", "requests", "httpx", "urllib", "ftplib",
                   "smtplib", "ctypes", "importlib", "pickle", "marshal", "os"}

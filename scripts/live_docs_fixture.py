@@ -22,9 +22,9 @@ def main() -> int:
     workspace.mkdir(parents=True, exist_ok=True)
     (workspace / ".agentos-project.yaml").write_text("mode: open\n", encoding="utf-8")
     page = (root / "evals" / "fixtures" / "tinygraph.html").read_bytes()
-    rss = ("<rss><channel><item><title>TinyGraph guide</title>"
-           "<link>https://docs.example.org/tinygraph/guide</link>"
-           "<description>Graph API</description></item></channel></rss>").encode("utf-8")
+    rss = (b"<rss><channel><item><title>TinyGraph guide</title>"
+           b"<link>https://docs.example.org/tinygraph/guide</link>"
+           b"<description>Graph API</description></item></channel></rss>")
 
     def fetcher(url, _ip, _max_bytes, _timeout):
         if url.startswith("https://www.bing.com/search?"):

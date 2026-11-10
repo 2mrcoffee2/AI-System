@@ -22,7 +22,7 @@ from pathlib import Path
 
 import httpx
 
-from .config import Config, CloudProviderCfg
+from .config import CloudProviderCfg, Config
 from .privacy import scan
 from .project import Project
 from .router import AgentOSError
@@ -42,7 +42,7 @@ class CloudProvider:
     api_key_env: str
 
     @classmethod
-    def from_config(cls, item: CloudProviderCfg) -> "CloudProvider":
+    def from_config(cls, item: CloudProviderCfg) -> CloudProvider:
         return cls(item.name, item.base_url, item.model, item.api_key_env)
 
 
@@ -54,7 +54,7 @@ class CloudPool:
     quotas: dict[str, dict[str, str]] = field(default_factory=dict)
 
     @classmethod
-    def from_config(cls, cfg: Config) -> "CloudPool":
+    def from_config(cls, cfg: Config) -> CloudPool:
         configured = cfg.cloud.providers
         if configured:
             return cls([CloudProvider.from_config(item) for item in configured])
@@ -161,7 +161,7 @@ def ask_cloud(
             try:
                 answer = response.json()["choices"][0]["message"]["content"]
                 if not isinstance(answer, str):
-                    raise ValueError("нет текстового ответа")
+                    raise TypeError("нет текстового ответа")
             except (KeyError, IndexError, ValueError, TypeError) as error:
                 _audit(cfg, "error", project, full_text, provider=provider.name, error="invalid_response")
                 raise AgentOSError(f"Неожиданный ответ облака {provider.name}") from error

@@ -1,9 +1,8 @@
 """Ограниченный поиск по дереву файлов в песочнице."""
 import json
-from pathlib import Path
 import re
 import sys
-
+from pathlib import Path
 
 try:
     request = json.load(sys.stdin)

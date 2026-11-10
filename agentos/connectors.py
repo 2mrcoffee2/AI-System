@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
+import imaplib
+import os
+import smtplib
 from email.message import EmailMessage
 from email.parser import BytesParser
 from email.policy import default
 from email.utils import parseaddr
-import imaplib
-import os
-import smtplib
 
 import httpx
 
 from .communications import CommStore
-
 
 _PERMIT = object()
 

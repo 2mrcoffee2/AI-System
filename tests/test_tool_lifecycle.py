@@ -2,11 +2,11 @@ import subprocess
 
 import pytest
 
+from agentos import tool_lifecycle as lifecycle_module
 from agentos.generated_registry import GeneratedRegistry
 from agentos.state import Store
 from agentos.tool_lifecycle import ToolLifecycle
 from agentos.tools import ToolError
-from agentos import tool_lifecycle as lifecycle_module
 
 
 def test_promotion_requires_uses_and_human_confirmation(tmp_path, monkeypatch):

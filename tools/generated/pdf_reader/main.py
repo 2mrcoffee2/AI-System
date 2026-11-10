@@ -1,10 +1,9 @@
 """Чтение PDF в песочнице."""
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 from pypdf import PdfReader
-
 
 try:
     request = json.load(sys.stdin)

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import re
 import subprocess
+from pathlib import Path
 
 
 class ProjectPathError(ValueError):
@@ -32,9 +32,8 @@ def _reject_system(drive: str, parts: list[str]) -> None:
     if drive == "c":
         if lowered[0] in {"windows", "program files", "program files (x86)", "programdata"}:
             raise ProjectPathError("Системная папка Windows запрещена")
-        if len(lowered) >= 2 and lowered[0] == "users":
-            if len(lowered) == 2 or "appdata" in lowered[2:]:
-                raise ProjectPathError("Домашняя или служебная папка пользователя запрещена")
+        if len(lowered) >= 2 and lowered[0] == "users" and (len(lowered) == 2 or "appdata" in lowered[2:]):
+            raise ProjectPathError("Домашняя или служебная папка пользователя запрещена")
 
 
 def _reject_redirects(path: Path) -> None:

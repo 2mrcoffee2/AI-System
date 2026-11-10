@@ -12,8 +12,17 @@ from .sandbox import DockerExecutor, Executor, LocalExecutor, register_shell_too
 from .workspace import Workspace
 
 __all__ = [
-    "Tool", "ToolError", "ToolRegistry", "ToolResult", "Workspace", "Snapshots",
-    "Executor", "LocalExecutor", "DockerExecutor", "build_executor", "build_registry",
+    "DockerExecutor",
+    "Executor",
+    "LocalExecutor",
+    "Snapshots",
+    "Tool",
+    "ToolError",
+    "ToolRegistry",
+    "ToolResult",
+    "Workspace",
+    "build_executor",
+    "build_registry",
 ]
 
 

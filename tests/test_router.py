@@ -5,7 +5,11 @@ import pytest
 from pydantic import BaseModel
 
 from agentos.router import (
-    AgentOSError, ContextOverflow, ModelNotInstalled, OllamaUnavailable, StructuredOutputError,
+    AgentOSError,
+    ContextOverflow,
+    ModelNotInstalled,
+    OllamaUnavailable,
+    StructuredOutputError,
     ToolCall,
 )
 from tests.conftest import make_router

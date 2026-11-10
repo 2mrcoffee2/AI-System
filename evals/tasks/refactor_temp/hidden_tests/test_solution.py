@@ -1,6 +1,7 @@
-from solution import celsius_to_fahrenheit, fahrenheit_to_celsius
 import ast
 from pathlib import Path
+
+from solution import celsius_to_fahrenheit, fahrenheit_to_celsius
 
 
 def test_temperatures():

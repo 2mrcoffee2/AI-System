@@ -5,12 +5,12 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
-from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import uuid
+from pathlib import Path
 
 from pydantic import BaseModel, Field
 
@@ -57,7 +57,7 @@ class DependencyBroker:
 
     def _run(self, command: list[str], timeout: int = 180) -> subprocess.CompletedProcess:
         try:
-            result = subprocess.run(command, capture_output=True, text=True,
+            result = subprocess.run(command, capture_output=True, text=True, check=False,
                                     errors="replace", timeout=timeout)
         except (FileNotFoundError, subprocess.TimeoutExpired) as error:
             raise ToolError(f"Не удалось подготовить зависимость: {type(error).__name__}") from error

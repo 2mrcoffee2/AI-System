@@ -1,6 +1,7 @@
-from solution import summarize
 import ast
 from pathlib import Path
+
+from solution import summarize
 
 
 def test_summarize():

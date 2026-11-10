@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass
 import hashlib
 import os
-from pathlib import Path
 import uuid
-from zipfile import ZipFile, ZIP_DEFLATED
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from .critic import review_step
 from .engine import TaskService
@@ -21,8 +21,8 @@ from .project import load_project
 from .recipes import RecipeManager
 from .state import Store
 from .tools import DockerExecutor, Snapshots, ToolRegistry, Workspace
-from .tools.fs import register_fs_tools
 from .tools.base import ToolError
+from .tools.fs import register_fs_tools
 from .tools.sandbox import image_for_stack
 
 

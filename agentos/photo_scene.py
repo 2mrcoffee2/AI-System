@@ -8,7 +8,12 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from .model_manager import ModelManager
-from .scene_pipeline import SceneRequirements, SceneResult, build_scene, vision_available
+from .scene_pipeline import (
+    SceneRequirements,
+    SceneResult,
+    build_scene,
+    vision_available,
+)
 from .tools.base import ToolError
 from .tools.workspace import Workspace
 

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field, model_validator
 
-from .orchestrator import Spec
 from .context import ContextBuilder
+from .orchestrator import Spec
 
 
 class PlanStep(BaseModel):

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import ast
-from contextlib import contextmanager
-from pathlib import Path
 import sqlite3
 import struct
+from contextlib import contextmanager
+from pathlib import Path
 
 import sqlite_vec
 
@@ -25,7 +25,7 @@ def chunk_python(source: str) -> list[tuple[int, int, str]]:
 def chunk_markdown(source: str) -> list[tuple[int, int, str]]:
     """Разбить Markdown по заголовкам, сохранив номера строк."""
     lines = source.splitlines()
-    starts = [i for i, line in enumerate(lines, 1) if line.startswith("# ") or line.startswith("## ")]
+    starts = [i for i, line in enumerate(lines, 1) if line.startswith(("# ", "## "))]
     if not starts:
         return [(1, len(lines), source)] if source.strip() else []
     if starts[0] > 1:

@@ -4,7 +4,6 @@ from collections import Counter
 
 from parser import parse_line
 
-
 counts = Counter()
 for line in sys.stdin:
     parsed = parse_line(line)

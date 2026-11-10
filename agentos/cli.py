@@ -197,8 +197,9 @@ def cmd_sandbox(router: Router, args) -> int:
 
 
 def cmd_run(router, args):
-    from .engine import TaskService
     import json
+
+    from .engine import TaskService
 
     if not args.prompt and not args.resume:
         print("Укажите задачу или --resume ID.", file=sys.stderr)
@@ -253,6 +254,7 @@ def cmd_run(router, args):
 
 def cmd_run_report(router, args):
     import json
+
     from .engine import TaskService
 
     events = TaskService(router).store.events(args.id, limit=1000)
@@ -278,7 +280,14 @@ def cmd_run_report(router, args):
 
 def cmd_eval(router, args):
     from datetime import datetime
-    from .evals import compare_eval_results, load_eval_task, run_eval_task, save_eval_results, validate_reference
+
+    from .evals import (
+        compare_eval_results,
+        load_eval_task,
+        run_eval_task,
+        save_eval_results,
+        validate_reference,
+    )
 
     if args.eval_action == "compare":
         for row in compare_eval_results(args.first, args.second):
@@ -354,6 +363,7 @@ def cmd_skills(router, args):
 def cmd_panel(router, args) -> int:
     """Запустить локальную панель без внешнего сетевого интерфейса."""
     import uvicorn
+
     from .panel import create_app
 
     data_dir = Path(os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser()
@@ -452,6 +462,7 @@ def cmd_project(router, args) -> int:
 def cmd_scene(router, args) -> int:
     """Запустить 3D-цикл по описанию или фото внутри рабочей папки."""
     from dataclasses import asdict
+
     from .photo_scene import build_scene_from_photo
     from .scene_pipeline import SceneRequirements, build_scene
 
@@ -472,9 +483,9 @@ def cmd_scene(router, args) -> int:
 def cmd_message(router, args) -> int:
     """Управлять контактами и черновиками; отправка требует интерактивного подтверждения."""
     from .communications import CommStore
+    from .connectors import sync_email_unsubscribes
     from .drafting import generate_draft
     from .outbox import Outbox
-    from .connectors import sync_email_unsubscribes
 
     data_dir = Path(os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser()
     store = CommStore(data_dir / "communications.sqlite")

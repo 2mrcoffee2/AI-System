@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import difflib
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import uuid
+from datetime import UTC, datetime
+from pathlib import Path
 
 EXCLUDED = frozenset({".git", "node_modules", ".venv", "__pycache__", ".agentos-trash"})
 PUBLIC_ENV_TEMPLATES = frozenset({".env.example", ".env.sample", ".env.template"})
@@ -157,7 +157,7 @@ class ProjectSync:
                 conflicts.append(relative)
                 continue
             if change["action"] == "delete":
-                trash = self.source / ".agentos-trash" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") / relative
+                trash = self.source / ".agentos-trash" / datetime.now(UTC).strftime("%Y%m%dT%H%M%S") / relative
                 trash.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(destination, trash)
             else:

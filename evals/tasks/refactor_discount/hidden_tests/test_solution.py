@@ -1,6 +1,7 @@
-from solution import final_price
 import ast
 from pathlib import Path
+
+from solution import final_price
 
 
 def test_final_price():

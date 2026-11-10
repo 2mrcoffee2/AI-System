@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 import os
-from pathlib import Path
 import re
 import subprocess
+from collections.abc import Callable
+from pathlib import Path
 
 import yaml
 
 from .generated_registry import GeneratedRegistry
 from .state import Store
 from .tools.base import ToolError
-
 
 REF_RE = re.compile(r"^(?:[0-9a-fA-F]{4,40}|HEAD(?:~\d{1,3})?)$")
 
@@ -32,7 +31,7 @@ class ToolLifecycle:
     def _git(self, *args: str) -> None:
         command = ["git", "-C", str(self.repo_root), "-c", "core.hooksPath=/dev/null",
                    "-c", "core.fsmonitor=false", *args]
-        result = subprocess.run(command, capture_output=True, text=True, timeout=60,
+        result = subprocess.run(command, capture_output=True, text=True, timeout=60, check=False,
                                 env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
         if result.returncode != 0:
             raise ToolError(f"Не удалось сохранить версию инструмента: {result.stderr[:400]}")

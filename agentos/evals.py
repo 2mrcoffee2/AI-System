@@ -2,23 +2,23 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime, timezone
 import hashlib
 import json
-from pathlib import Path
 import shutil
 import tempfile
 import time
 import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, Field
-from typing import Literal
 
+from .engine import TaskService
 from .tools import DockerExecutor, Workspace
 from .tools.sandbox import ExecResult
-from .engine import TaskService
 
 
 class EvalMeta(BaseModel):
@@ -151,7 +151,7 @@ def run_eval_task(task: EvalTask, router, role: str, data_dir: str | Path,
 def save_eval_results(results: list[dict], output: str | Path) -> Path:
     path = Path(output)
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"created": datetime.now(timezone.utc).isoformat(), "results": results}
+    payload = {"created": datetime.now(UTC).isoformat(), "results": results}
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return path
 

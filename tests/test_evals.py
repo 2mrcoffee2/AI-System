@@ -1,6 +1,13 @@
 import pytest
 
-from agentos.evals import compare_eval_results, load_eval_task, save_eval_results, stage_eval, validate_reference, verify_hidden
+from agentos.evals import (
+    compare_eval_results,
+    load_eval_task,
+    save_eval_results,
+    stage_eval,
+    validate_reference,
+    verify_hidden,
+)
 from agentos.tools.sandbox import ExecResult
 
 
