@@ -119,6 +119,20 @@ def test_text_without_files_does_not_exhaust_verification_budget(tmp_path):
     assert attempts == []
 
 
+@pytest.mark.security
+def test_error_event_does_not_store_exception_text(tmp_path):
+    class Fake:
+        cfg = Config.model_validate({"roles": {"coder": {"model": "fake"}}})
+
+        def chat(self, role, messages, **kwargs):
+            raise RuntimeError("SECRET_TOKEN_from_model")
+
+    service = TaskService(Fake(), tmp_path / "data")
+    task = service.run("задача", max_steps=1, use_memory=False)
+    assert service.store.task(task)["status"] == "error"
+    assert "SECRET_TOKEN_from_model" not in str(service.store.events(task))
+
+
 def test_compact_history_preserves_prefix_and_latest_tool():
     messages = [
         {"role": "system", "content": "правила"},

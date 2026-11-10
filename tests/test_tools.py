@@ -90,6 +90,20 @@ def test_registry_wraps_errors():
     assert not res.ok and "RuntimeError" in res.output
 
 
+@pytest.mark.security
+def test_registry_does_not_expose_unexpected_exception_text():
+    registry = ToolRegistry()
+
+    def fail(args):
+        raise RuntimeError("SECRET_TOKEN_in_exception")
+
+    registry.register(Tool("fail", "ошибка", _A, fail))
+    result = registry.call("fail", {"x": 1})
+    assert not result.ok
+    assert "RuntimeError" in result.output
+    assert "SECRET_TOKEN_in_exception" not in result.output
+
+
 def test_truncate_keeps_head_and_tail():
     s = "A" * 500 + "B" * 500
     out = truncate(s, 100)

@@ -109,5 +109,5 @@ class ToolRegistry:
         except ToolError as e:
             return ToolResult(False, str(e))
         except Exception as e:  # noqa: BLE001 - инструмент не должен ронять весь цикл агента
-            return ToolResult(False, f"Внутренняя ошибка инструмента '{name}': {type(e).__name__}: {e}")
+            return ToolResult(False, f"Внутренняя ошибка инструмента '{name}': {type(e).__name__}")
         return ToolResult(True, truncate(out, self.max_output_chars))

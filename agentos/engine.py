@@ -342,7 +342,7 @@ class TaskService:
             return task
         except Exception as exc:
             with self.store.connection() as db:
-                self.store._event(db, task, "error", {"type": type(exc).__name__, "message": str(exc)})
+                self.store._event(db, task, "error", {"type": type(exc).__name__})
             self.store.transition(task, "error")
             return task
         finally:
