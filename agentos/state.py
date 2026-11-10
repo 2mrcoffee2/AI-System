@@ -1,18 +1,19 @@
 """Транзакционное состояние задач и журнал событий вне рабочих проектов."""
-from contextlib import contextmanager
-from datetime import datetime, timezone
-from pathlib import Path
 import json
 import os
 import sqlite3
 import uuid
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
 
-STATES = frozenset("queued running awaiting_approval pause_requested paused interrupted completed failed cancelled done gave_up verify_failed stuck budget_steps budget_time context_exhausted error".split())
+STATES = frozenset(["queued", "running", "awaiting_approval", "pause_requested", "cancel_requested", "paused", "interrupted", "completed", "failed", "cancelled", "done", "gave_up", "verify_failed", "stuck", "budget_steps", "budget_time", "context_exhausted", "error"])
 TRANSITIONS = {
     "queued": {"running", "cancelled"},
     "running": STATES - {"queued"},
     "awaiting_approval": {"running", "cancelled", "interrupted"},
     "pause_requested": {"paused", "interrupted", "cancelled"},
+    "cancel_requested": {"cancelled", "interrupted"},
     "paused": {"queued", "running", "cancelled"},
     "interrupted": {"queued", "running", "cancelled"},
     "budget_steps": {"running", "cancelled"},
@@ -98,7 +99,7 @@ class Store:
 
     @staticmethod
     def now():
-        return datetime.now(timezone.utc).isoformat()
+        return datetime.now(UTC).isoformat()
 
     def create(self, request, criteria="", project_id=None):
         task_id = uuid.uuid4().hex
@@ -127,12 +128,12 @@ class Store:
                 row = db.execute("""SELECT tasks.* FROM tasks JOIN panel_jobs ON panel_jobs.task_id=tasks.id
                     WHERE tasks.status='queued' AND NOT EXISTS
                     (SELECT 1 FROM tasks AS active WHERE active.project_id=tasks.project_id
-                     AND active.id!=tasks.id AND active.status IN ('running','awaiting_approval','pause_requested'))
+                     AND active.id!=tasks.id AND active.status IN ('running','awaiting_approval','pause_requested','cancel_requested'))
                     ORDER BY tasks.created,tasks.id LIMIT 1""").fetchone()
             else:
                 row = db.execute("""SELECT * FROM tasks AS candidate WHERE status='queued' AND NOT EXISTS
                     (SELECT 1 FROM tasks AS active WHERE active.project_id=candidate.project_id
-                     AND active.id!=candidate.id AND active.status IN ('running','awaiting_approval','pause_requested'))
+                     AND active.id!=candidate.id AND active.status IN ('running','awaiting_approval','pause_requested','cancel_requested'))
                     ORDER BY candidate.created,candidate.id LIMIT 1""").fetchone()
             if row is None:
                 return None
@@ -160,10 +161,10 @@ class Store:
             if status == "running":
                 project = db.execute("SELECT project_id FROM tasks WHERE id=?", (task_id,)).fetchone()[0]
                 if project and db.execute("""SELECT 1 FROM tasks WHERE project_id=? AND id!=?
-                    AND status IN ('running','awaiting_approval','pause_requested')""",
+                    AND status IN ('running','awaiting_approval','pause_requested','cancel_requested')""",
                     (project, task_id)).fetchone():
                     raise RuntimeError("В этом проекте уже выполняется другая задача записи")
-            pid = os.getpid() if status in {"running", "awaiting_approval", "pause_requested"} else None
+            pid = os.getpid() if status in {"running", "awaiting_approval", "pause_requested", "cancel_requested"} else None
             db.execute("UPDATE tasks SET status=?,owner_pid=?,owner_start=? WHERE id=?",
                        (status, pid, _process_start(pid) if pid else None, task_id))
             self._event(db, task_id, "state", {"status": status})
@@ -188,10 +189,10 @@ class Store:
     def recover(self, panel_only: bool = False):
         with self.connection() as db:
             if panel_only:
-                rows = db.execute("""SELECT id,owner_pid,owner_start FROM tasks WHERE status IN ('running','pause_requested','awaiting_approval')
+                rows = db.execute("""SELECT id,owner_pid,owner_start FROM tasks WHERE status IN ('running','pause_requested','awaiting_approval','cancel_requested')
                     AND id IN (SELECT task_id FROM panel_jobs)""").fetchall()
             else:
-                rows = db.execute("SELECT id,owner_pid,owner_start FROM tasks WHERE status IN ('running','pause_requested','awaiting_approval')").fetchall()
+                rows = db.execute("SELECT id,owner_pid,owner_start FROM tasks WHERE status IN ('running','pause_requested','awaiting_approval','cancel_requested')").fetchall()
             rows = [row for row in rows if not _owner_alive(row["owner_pid"], row["owner_start"])]
             for row in rows:
                 db.execute("UPDATE actions SET status='unknown' WHERE task_id=? AND status='running'",

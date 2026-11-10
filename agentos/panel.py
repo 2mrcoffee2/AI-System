@@ -7,11 +7,11 @@ import difflib
 import hmac
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import threading
 import uuid
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -86,7 +86,8 @@ class PanelWorker:
         self.store.recover(panel_only=True)
         with self.store.connection() as db:
             rows = db.execute("""SELECT id FROM tasks WHERE status='interrupted'
-                AND id IN (SELECT task_id FROM panel_jobs)""").fetchall()
+                AND id IN (SELECT task_id FROM panel_jobs)
+                AND NOT EXISTS (SELECT 1 FROM actions WHERE task_id=tasks.id AND status='unknown')""").fetchall()
         for row in rows:
             self.store.transition(row["id"], "queued")
         self.thread = threading.Thread(target=self._loop, daemon=True, name="agentos-panel-worker")
@@ -137,6 +138,7 @@ class PanelWorker:
             self.store.transition(task_id, "cancelled")
         elif task["status"] in {"running", "awaiting_approval"}:
             self.cancel_events.setdefault(task_id, threading.Event()).set()
+            self.store.transition(task_id, "cancel_requested")
         with self.lock:
             approval = self.pending.get(task_id)
             if approval:
@@ -209,7 +211,7 @@ class PanelWorker:
                 service = TaskService(self.router, self.data_dir)
                 service.run(resume=task_id, role=job["role"], verify=job["verify"],
                             workspace=(None if row["project_id"] else self.data_dir / "projects" / task_id),
-                            confirm=lambda name, args: self._confirm(task_id, name, args),
+                            confirm=lambda name, args, task_id=task_id: self._confirm(task_id, name, args),
                             autonomy="ask-risky", cancel_event=cancel,
                             interrupt_event=self.stop_event)
             except Exception as error:
@@ -267,7 +269,7 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
         with worker.store.connection() as db:
             counts = {row["project_id"]: row["count"] for row in db.execute(
                 "SELECT project_id,COUNT(*) AS count FROM tasks WHERE status IN "
-                "('queued','running','awaiting_approval') GROUP BY project_id")}
+                "('queued','running','awaiting_approval','cancel_requested') GROUP BY project_id")}
         return [{**row, "active_tasks": counts.get(row["id"], 0)} for row in projects.list()]
 
     @app.post("/projects", dependencies=[Depends(authorize)])
@@ -398,7 +400,7 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             raise HTTPException(400, "Для direct синхронизация не нужна")
         with worker.store.connection() as db:
             busy = db.execute("SELECT 1 FROM tasks WHERE project_id=? AND status IN "
-                              "('running','awaiting_approval','pause_requested')", (project_id,)).fetchone()
+                              "('running','awaiting_approval','pause_requested','cancel_requested')", (project_id,)).fetchone()
         if busy:
             raise HTTPException(409, "Дождитесь завершения активной задачи")
         source = to_wsl_path(project["windows_path"], repo_root=router.cfg.root,
