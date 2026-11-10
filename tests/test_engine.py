@@ -1,12 +1,12 @@
-import sys
 import shlex
+import sys
+
 import pytest
-from types import SimpleNamespace
+
 from agentos.config import Config
-from agentos.router import ChatResult
 from agentos.engine import TaskService, compact_history
-from agentos.tools.sandbox import LocalExecutor
-from agentos.tools.sandbox import ExecResult
+from agentos.router import ChatResult
+from agentos.tools.sandbox import ExecResult, LocalExecutor
 
 
 @pytest.fixture(autouse=True)
@@ -93,6 +93,30 @@ def test_budget_steps_status(tmp_path):
     task = service.run("задача", max_steps=1, max_verify_attempts=2, executor_factory=Executor)
     with service.store.connection() as db:
         assert db.execute("SELECT status FROM tasks WHERE id=?", (task,)).fetchone()[0] == "budget_steps"
+
+
+def test_text_without_files_does_not_exhaust_verification_budget(tmp_path):
+    class Fake:
+        cfg = Config.model_validate({"roles": {"coder": {"model": "fake"}}})
+
+        def chat(self, role, messages, **kwargs):
+            return ChatResult(role, "fake", "план", raw={"message": {"role": "assistant", "content": "план"}})
+
+    attempts = []
+
+    class Executor:
+        def __init__(self, ws):
+            pass
+
+        def run(self, cmd, timeout_s):
+            attempts.append(cmd)
+            return ExecResult(1, "", "нет файлов")
+
+    service = TaskService(Fake(), tmp_path / "data")
+    task = service.run("создать файл", max_steps=4, max_verify_attempts=2,
+                       executor_factory=Executor, use_memory=False)
+    assert service.store.task(task)["status"] == "budget_steps"
+    assert attempts == []
 
 
 def test_compact_history_preserves_prefix_and_latest_tool():

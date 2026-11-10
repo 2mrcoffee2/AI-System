@@ -1,29 +1,38 @@
 """Последовательное исполнение программных задач в отдельном Docker workspace."""
+import hashlib
 import json
 import os
-import time
-import threading
 import re
-import hashlib
+import threading
+import time
 from dataclasses import asdict
 from pathlib import Path
+
 from pydantic import BaseModel, Field
-from .tools.base import Tool, ToolError, ToolResult
-from .state import Store
-from .router import ContextOverflow, estimate_tokens
-from .tools import Workspace, ToolRegistry, LocalExecutor, DockerExecutor, Snapshots, build_executor
-from .tools.fs import register_fs_tools
-from .tools.sandbox import register_shell_tools
+
 from .code_index import RepoIndexer, register_find_code
-from .memory import VectorIndex
+from .dependencies import DependencyBroker, register_dependency_tool
+from .docs_research import DocsResearch, register_docs_tools
 from .forge import run_generated_tool
 from .generated_registry import GeneratedRegistry
-from .tool_lifecycle import ToolLifecycle
+from .memory import VectorIndex
 from .project import load_project
-from .web_tools import WebClient, register_web_tools
-from .docs_research import DocsResearch, register_docs_tools
-from .dependencies import DependencyBroker, register_dependency_tool
+from .router import ContextOverflow, estimate_tokens
 from .scene_tools import SceneTools, register_scene_tools
+from .state import Store
+from .tool_lifecycle import ToolLifecycle
+from .tools import (
+    DockerExecutor,
+    LocalExecutor,
+    Snapshots,
+    ToolRegistry,
+    Workspace,
+    build_executor,
+)
+from .tools.base import Tool, ToolError, ToolResult
+from .tools.fs import register_fs_tools
+from .tools.sandbox import register_shell_tools
+from .web_tools import WebClient, register_web_tools
 
 
 class FinishArgs(BaseModel):
@@ -195,6 +204,7 @@ class TaskService:
                 messages.append(msg)
                 calls = response.tool_calls or msg.get("tool_calls") or []
                 self.store.finish_action(action, {"message": msg})
+                finish_requested = False
                 if calls:
                     for call in calls:
                         if interrupt_event is not None and interrupt_event.is_set():
@@ -213,6 +223,7 @@ class TaskService:
                             if not parsed.success:
                                 self.store.transition(task, "gave_up")
                                 return task
+                            finish_requested = True
                             break
                         key = json.dumps([name, args], sort_keys=True)
                         before_diff = (snaps.diff_since() if name in {"write_file", "edit_file", "run_command"}
@@ -268,6 +279,13 @@ class TaskService:
                 snaps.snapshot(f"ход {step}")
                 if indexer is not None:
                     indexer.update_from_snapshot(snaps, before)
+                if not finish_requested:
+                    initial = snaps._git("rev-list", "--max-parents=0", "HEAD").strip()
+                    if not snaps.diff_since(initial):
+                        messages.append({"role": "user", "content":
+                                         "В рабочей папке пока нет результата. Создайте файлы инструментами и запустите проверку."})
+                        self.store.save_checkpoint(task, step, messages)
+                        continue
                 verify_cmd = "python -m pytest -q -p no:cacheprovider" if verify == "auto" else verify
                 if cancel_event is not None and cancel_event.is_set():
                     self.store.transition(task, "cancelled")
