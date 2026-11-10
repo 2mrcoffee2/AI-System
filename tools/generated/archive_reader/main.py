@@ -6,6 +6,8 @@ import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
+from py7zr.exceptions import Bad7zFile
+
 
 def safe_name(name):
     path = PurePosixPath(name)
@@ -55,5 +57,6 @@ def inspect(path):
 try:
     request = json.load(sys.stdin)
     print(json.dumps(inspect(Path(request["path"])), ensure_ascii=False))
-except Exception as error:
+except (OSError, ValueError, KeyError, TypeError, EOFError, ImportError,
+        tarfile.TarError, zipfile.BadZipFile, Bad7zFile) as error:
     print(json.dumps({"error": f"Не удалось прочитать архив: {error}"}, ensure_ascii=False))

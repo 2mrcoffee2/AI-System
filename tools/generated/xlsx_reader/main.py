@@ -2,8 +2,10 @@
 import json
 import sys
 from pathlib import Path
+from zipfile import BadZipFile
 
 from openpyxl import load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
 
 try:
     request = json.load(sys.stdin)
@@ -17,5 +19,5 @@ try:
         sheets[sheet.title] = rows
     book.close()
     print(json.dumps({"sheets": sheets}, ensure_ascii=False))
-except Exception as error:
+except (OSError, ValueError, KeyError, TypeError, BadZipFile, InvalidFileException) as error:
     print(json.dumps({"error": f"Не удалось прочитать XLSX: {error}"}, ensure_ascii=False))

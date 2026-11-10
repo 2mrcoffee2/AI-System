@@ -1,7 +1,9 @@
 """Живой контракт Docker-песочницы в отдельной CI job."""
 
+import json
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -27,3 +29,20 @@ def test_python_sandbox_runtime_contract(tmp_path):
     remaining = subprocess.run(["docker", "ps", "--filter", "name=agentos-", "--format", "{{.Names}}"],
                                capture_output=True, text=True, check=True)
     assert not remaining.stdout.strip()
+
+
+@pytest.mark.parametrize("name,payload", [
+    ("archive_reader", {"path": "missing.zip"}),
+    ("csv_reader", {"path": "missing.csv"}),
+    ("docx_reader", {"path": "missing.docx"}),
+    ("pdf_reader", {"path": "missing.pdf"}),
+    ("tree_search", {"path": ".", "pattern": "("}),
+    ("xlsx_reader", {"path": "missing.xlsx"}),
+])
+def test_generated_reader_returns_structured_error(tmp_path, name, payload):
+    ws = Workspace(tmp_path / "work")
+    root = Path(__file__).resolve().parent.parent / "tools" / "generated" / name
+    result = DockerExecutor(ws, "agentos-sandbox:py").run_tool_json(
+        root, json.dumps(payload), timeout_s=20)
+    assert result.exit_code == 0, result.stderr
+    assert "error" in json.loads(result.stdout)

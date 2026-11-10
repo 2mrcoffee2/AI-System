@@ -23,5 +23,5 @@ try:
                 if len(matches) >= 100:
                     break
     print(json.dumps({"matches": matches, "scanned": scanned}, ensure_ascii=False))
-except Exception as error:
+except (OSError, ValueError, KeyError, TypeError, re.error) as error:
     print(json.dumps({"error": f"Не удалось выполнить поиск: {error}"}, ensure_ascii=False))
