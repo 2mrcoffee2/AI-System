@@ -17,7 +17,7 @@ PUBLIC_ENV_TEMPLATES = frozenset({".env.example", ".env.sample", ".env.template"
 
 def _excluded(name: str) -> bool:
     lowered = name.casefold()
-    return (name in EXCLUDED or lowered == ".env"
+    return (lowered in EXCLUDED or lowered == ".env"
             or lowered.startswith(".env.") and lowered not in PUBLIC_ENV_TEMPLATES)
 
 
