@@ -85,6 +85,9 @@ def to_wsl_path(raw: str, *, repo_root: str | Path | None = None,
         raise ProjectPathError("Нужен путь Windows вида D:\\Projects\\shop")
     if not path.is_absolute():
         raise ProjectPathError("Путь должен быть абсолютным")
+    if (len(path.parts) >= 3 and path.parts[1] == "mnt" and len(path.parts[2]) == 1
+            and os.name != "nt" and not (Path("/mnt") / path.parts[2]).is_mount()):
+        raise ProjectPathError("Диск Windows не подключён к WSL")
     _reject_redirects(path)
     for forbidden in (repo_root, data_dir):
         if forbidden is None:

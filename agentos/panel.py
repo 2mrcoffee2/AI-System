@@ -8,6 +8,7 @@ import hmac
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import threading
@@ -15,6 +16,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
@@ -278,6 +280,19 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
                 "('queued','running','awaiting_approval','cancel_requested') GROUP BY project_id")}
         return [{**row, "active_tasks": counts.get(row["id"], 0)} for row in projects.list()]
 
+    @app.get("/status", dependencies=[Depends(authorize)])
+    def backend_status() -> dict:
+        """Проверить только локальную Ollama коротким запросом без модели."""
+        base = router.cfg.ollama.base_url
+        if urlsplit(base).hostname not in {"localhost", "127.0.0.1"}:
+            return {"backend": "ok", "ollama": "не проверена: адрес не локальный"}
+        try:
+            response = httpx.get(base.rstrip("/") + "/api/tags", timeout=2)
+            response.raise_for_status()
+        except (httpx.HTTPError, ValueError):
+            return {"backend": "ok", "ollama": "недоступна"}
+        return {"backend": "ok", "ollama": "доступна"}
+
     @app.post("/projects", dependencies=[Depends(authorize)])
     def add_project(project: NewProject) -> dict:
         try:
@@ -286,6 +301,21 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
         except (ValueError, OSError, RuntimeError) as error:
             raise HTTPException(400, str(error)) from error
         return projects.use(identifier)
+
+    @app.get("/fs/check", dependencies=[Depends(authorize)])
+    def check_windows_path(path: str) -> dict:
+        """Проверить папку до регистрации, не меняя список разрешённых корней."""
+        try:
+            folder = to_wsl_path(path, repo_root=router.cfg.root,
+                                 data_dir=worker.data_dir)
+            parent = folder.parent
+            allowed = any(root in folder.parents for root in projects.allowed_roots())
+            return {"path": to_windows_path(folder), "wsl_path": str(folder),
+                    "exists": folder.is_dir(), "allowed": allowed,
+                    "root": to_windows_path(parent),
+                    "allow_command": "agentos project allow " + shlex.quote(to_windows_path(parent))}
+        except (ProjectPathError, OSError) as error:
+            raise HTTPException(400, str(error)) from error
 
     @app.post("/projects/{project_id}/use", dependencies=[Depends(authorize)])
     def use_project(project_id: str) -> dict:
@@ -325,14 +355,14 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
                                     capture_output=True, text=True, timeout=120, check=False)
         except (FileNotFoundError, subprocess.TimeoutExpired) as error:
             raise HTTPException(503, "Диалог Windows недоступен; введите путь вручную") from error
-        if result.returncode or not result.stdout.strip():
-            raise HTTPException(400, "Папка не выбрана")
+        if result.returncode:
+            raise HTTPException(503, "Диалог Windows недоступен в этом режиме; введите путь вручную")
+        if not result.stdout.strip():
+            raise HTTPException(400, "Выбор папки отменён")
         selected = result.stdout.strip()
         try:
             folder = to_wsl_path(selected, repo_root=router.cfg.root,
                                  data_dir=worker.data_dir)
-            if not any(root in folder.parents for root in projects.allowed_roots()):
-                raise ProjectPathError("Папка вне разрешённых корней")
         except ProjectPathError as error:
             raise HTTPException(400, str(error)) from error
         return {"path": to_windows_path(folder)}
@@ -347,12 +377,18 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             raise HTTPException(400, str(error)) from error
 
     @app.get("/tasks", dependencies=[Depends(authorize)])
-    def list_tasks(project_id: str | None = None) -> list[dict]:
+    def list_tasks(project_id: str | None = None, unassigned: bool = False) -> list[dict]:
+        if unassigned:
+            clause, parameters = "project_id IS NULL", ()
+        elif project_id:
+            clause, parameters = "project_id=?", (project_id,)
+        else:
+            clause, parameters = "1=1", ()
         with worker.store.connection() as db:
             return [dict(row) for row in db.execute(
                 "SELECT id,request,status,created,project_id FROM tasks "
-                "WHERE (? IS NULL OR project_id=?) ORDER BY created DESC LIMIT 100",
-                (project_id, project_id))]
+                f"WHERE {clause} ORDER BY created DESC, rowid DESC LIMIT 100",
+                parameters)]
 
     @app.get("/tasks/{task_id}", dependencies=[Depends(authorize)])
     def get_task(task_id: str) -> dict:
@@ -360,11 +396,23 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             task = worker.store.task(task_id)
         except KeyError as error:
             raise HTTPException(404, "Задача не найдена") from error
+        with worker.store.connection() as db:
+            active = db.execute("SELECT payload FROM actions WHERE task_id=? AND status='running' "
+                                "ORDER BY rowid DESC LIMIT 1", (task_id,)).fetchone()
+        action = json.loads(active["payload"]) if active else None
+        stage = ({key: action[key] for key in ("stage", "step", "tool") if key in action}
+                 if action else None)
         root = (Path(projects.show(task["project_id"])["wsl_path"])
                 if task["project_id"] else worker.data_dir / "projects" / task_id)
-        report = root / "REPORT.md"
-        return {**task, "approvals": worker.approvals(task_id),
-                "report": report.read_text(encoding="utf-8") if report.is_file() else None}
+        report = None
+        if root.is_dir():
+            try:
+                with Workspace(root).open_file("REPORT.md") as stream:
+                    report = stream.read(256_001)
+            except (FileNotFoundError, ToolError, OSError):
+                pass
+        return {**task, "approvals": worker.approvals(task_id), "current_action": stage,
+                "report": report}
 
     @app.get("/tasks/{task_id}/events", dependencies=[Depends(authorize)])
     async def events(task_id: str, request: Request, after: int = 0):
@@ -438,20 +486,22 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
     def project_files(project_id: str, path: str = "") -> dict:
         try:
             root = Path(projects.show(project_id)["wsl_path"])
-            target = Workspace(root).resolve(path or ".")
+            workspace = Workspace(root)
+            target = workspace.resolve(path or ".")
             if target.is_dir():
                 entries = []
-                for item in sorted(target.iterdir()):
+                for name, _, _ in sorted(workspace.scan_dir(path or ".")):
                     try:
-                        Workspace(root).resolve(item.relative_to(root).as_posix())
+                        workspace.resolve("/".join(filter(None, [path, name])))
                     except ToolError:
                         continue
-                    if not item.is_symlink():
-                        entries.append(item.name)
+                    entries.append(name)
                 return {"path": path, "entries": entries}
-            if target.stat().st_size > 256_000:
+            with workspace.open_file(path) as stream:
+                content = stream.read(256_001)
+            if len(content) > 256_000:
                 raise ValueError("Файл слишком велик для просмотра")
-            return {"path": path, "content": target.read_text(encoding="utf-8")}
+            return {"path": path, "content": content}
         except KeyError as error:
             raise HTTPException(404, "Проект не найден") from error
         except (ValueError, ToolError, OSError, UnicodeError) as error:

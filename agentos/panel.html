@@ -5,20 +5,24 @@
 <title>Agent-OS</title>
 <style>
   :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; background: #101820; color: #e8eef2 }
-  body { margin: 0; max-width: 1300px; padding: 24px; margin-inline: auto }
+  body { margin: 0; max-width: 1480px; padding: 24px; margin-inline: auto }
   h1 { margin: 0 0 20px; font-size: 28px } h2 { font-size: 18px; margin: 0 0 12px }
-  .grid { display: grid; grid-template-columns: minmax(300px, 430px) 1fr; gap: 20px }
+  .grid { display: grid; grid-template-columns: minmax(320px, 410px) minmax(0, 1fr); gap: 20px }
   .panel { background: #182530; border: 1px solid #334757; border-radius: 12px; padding: 18px; margin-bottom: 20px }
   label { display: block; margin: 10px 0 5px } input, textarea, select, button { font: inherit; box-sizing: border-box }
   input, textarea, select { width: 100%; background: #0e1922; color: #e8eef2; border: 1px solid #456071; border-radius: 7px; padding: 9px }
   textarea { min-height: 110px; resize: vertical } button { background: #57b6a4; color: #082019; border: 0; border-radius: 7px; padding: 9px 13px; cursor: pointer; font-weight: 650; margin-top: 12px }
   button.secondary { background: #354b5b; color: #e8eef2; margin-left: 8px } button.danger { background: #e58a85; color: #311713 }
   pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #0e1922; border-radius: 7px; padding: 12px; max-height: 390px; overflow: auto }
-  .row { display: flex; gap: 8px } .row > * { flex: 1 } .item { padding: 10px; border-bottom: 1px solid #334757; cursor: pointer }
+  .row { display: flex; gap: 8px; flex-wrap: wrap } .row > * { flex: 1 } .item { padding: 10px; border-bottom: 1px solid #334757; cursor: pointer; overflow-wrap: anywhere }
   .item:hover { background: #243746 } .muted { color: #a4b6c2 } .hidden { display: none } #error { color: #ffaca6 }
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #ffd16e; outline-offset: 2px }
+  .selected { border-left: 4px solid #57b6a4; background: #243746 }
+  .notice { border-left: 4px solid #ffd16e; padding: 10px; background: #2a2d30; overflow-wrap: anywhere }
+  .good { color: #84dfba } .bad { color: #ffaca6 } .compact { margin: 5px 0 }
   @media (max-width: 760px) { .grid { grid-template-columns: 1fr } body { padding: 12px } }
 </style>
-<h1>Agent-OS</h1>
+<header class="panel"><h1>Agent-OS</h1><p id="connection" class="muted" role="status">Не подключено · backend и Ollama не проверены</p></header>
 <div class="grid">
   <div>
     <section class="panel">
@@ -28,16 +32,19 @@
       <p class="muted">Токен хранится только до закрытия вкладки.</p>
     </section>
     <section class="panel">
-      <h2>Проекты</h2><div id="projects"></div>
+      <h2>1. Проекты</h2><button id="unassigned" class="secondary">Задачи без проекта</button><div id="projects">Подключитесь, чтобы увидеть проекты.</div>
       <label for="project-path">Папка Windows</label><input id="project-path" placeholder="D:\Projects\shop">
-      <button id="choose-folder" class="secondary">Выбрать папку Windows</button>
+      <p class="muted compact">Введите путь вида D:\test_agent\1. Папка должна существовать в WSL как /mnt/d/test_agent/1.</p>
+      <button id="choose-folder" class="secondary">Попробовать диалог Windows</button>
+      <button id="check-path" class="secondary">Проверить доступ</button>
+      <div id="path-check" class="notice" role="status">Сначала проверьте папку и разрешённый корень.</div>
       <label for="project-name">Название</label><input id="project-name">
-      <div class="row"><select id="project-mode"><option value="mirror">Mirror</option><option value="direct">Direct</option></select><select id="project-template"><option value="empty">Пустой</option><option value="python">Python</option><option value="node">Node</option></select></div>
-      <button id="add-project">Добавить проект</button>
+      <div class="row"><label>Режим работы<select id="project-mode"><option value="mirror">Mirror: безопасная копия в WSL</option><option value="direct">Direct: правка Windows-папки через WSL</option></select></label><label>Шаблон<select id="project-template"><option value="empty">Пустой</option><option value="python">Python</option><option value="node">Node</option></select></label></div>
+      <button id="add-project" disabled>Создать проект</button>
       <p id="current-project" class="muted">Проект не выбран</p>
     </section>
     <section class="panel">
-      <h2>Новая задача</h2>
+      <h2>2. Новая задача</h2>
       <label for="request">Что сделать</label><textarea id="request"></textarea>
       <label for="criteria">Критерии приёмки</label><textarea id="criteria" style="min-height:65px"></textarea>
       <div class="row">
@@ -47,14 +54,15 @@
       <label for="verify">Проверка</label><input id="verify" value="auto">
       <button id="create">Поставить в очередь</button>
     </section>
-    <section class="panel"><h2>История</h2><div id="tasks"></div></section>
+    <section class="panel"><h2>Задачи выбранного проекта</h2><div id="tasks">Подключитесь, чтобы увидеть задачи.</div></section>
     <section class="panel"><h2>Прогоны evals</h2><div class="row"><select id="eval-before"></select><select id="eval-after"></select></div><button id="compare">Сравнить</button><pre id="comparison"></pre><div id="evals"></div></section>
   </div>
   <div>
-    <section class="panel"><div class="row"><button id="tab-tasks">Задачи</button><button id="tab-files" class="secondary">Файлы</button><button id="tab-changes" class="secondary">Изменения</button><button id="tab-settings" class="secondary">Настройки</button></div><pre id="project-view"></pre><button id="apply-changes" class="hidden">Применить изменения</button><button id="reject-changes" class="secondary hidden">Отклонить</button></section>
-    <section class="panel"><h2>Задача <span id="task-id"></span></h2><div id="status" class="muted">Выберите задачу</div><button id="cancel" class="danger hidden">Отменить</button><p id="error"></p></section>
+    <nav class="panel row" aria-label="Разделы проекта"><button id="tab-tasks">Задачи</button><button id="tab-files" class="secondary">Файлы</button><button id="tab-changes" class="secondary">Изменения</button><button id="tab-settings" class="secondary">Настройки</button></nav>
+    <section class="panel"><h2>Проект и раздел</h2><pre id="project-view">Выберите проект.</pre><button id="apply-changes" class="hidden">Подтвердить перенос изменений в Windows</button><button id="reject-changes" class="secondary hidden">Отклонить</button></section>
+    <section class="panel"><h2>Выбранная задача <span id="task-id"></span></h2><div id="status" class="muted" role="status">Выберите задачу</div><p id="task-stage" class="muted"></p><button id="cancel" class="danger hidden">Запросить отмену</button><p id="error" role="alert"></p></section>
     <section class="panel hidden" id="approval-box"><h2>Требуется подтверждение</h2><p id="approval-name"></p><pre id="approval-args"></pre><pre id="approval-diff"></pre><button id="approve">Разрешить</button><button id="reject" class="secondary">Отклонить</button></section>
-    <section class="panel"><h2>События</h2><pre id="events">Нет событий</pre></section>
+    <section class="panel"><h2>События выбранной задачи</h2><pre id="events" aria-live="polite">Нет событий</pre></section>
     <section class="panel"><h2>Отчёт REPORT.md</h2><pre id="report">Пока нет отчёта</pre></section>
   </div>
 </div>
@@ -65,30 +73,66 @@ let selected = null, approval = null, stream = null;
 let currentProject = null, projects = [], syncPlan = null;
 let filePath = '';
 let evalRuns = [];
+let pathReady = false;
+const statusNames = { queued: 'В очереди', running: 'Выполняется', awaiting_approval: 'Ожидает подтверждения',
+  cancel_requested: 'Отмена запрошена', done: 'Готово', completed: 'Готово', error: 'Ошибка',
+  failed: 'Ошибка', verify_failed: 'Проверка не пройдена', interrupted: 'Прервано',
+  cancelled: 'Отменено', budget_steps: 'Лимит шагов', budget_time: 'Лимит времени',
+  context_exhausted: 'Контекст исчерпан', paused: 'Пауза', pause_requested: 'Пауза запрошена' };
+const statusLabel = value => statusNames[value] || value;
 $('token').value = token;
 async function api(path, options = {}) {
   const response = await fetch(path, { ...options, headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', ...(options.headers || {}) } });
-  if (!response.ok) throw new Error('HTTP ' + response.status + ': ' + await response.text());
+  if (!response.ok) {
+    const problem = await response.json().catch(() => ({}));
+    throw new Error('HTTP ' + response.status + ': ' + (typeof problem.detail === 'string' ? problem.detail : 'Запрос не выполнен'));
+  }
   return response.json();
 }
-function showError(error) { $('error').textContent = String(error); }
+function showError(error) {
+  let message = String(error);
+  if (message.includes('Диалог Windows недоступен')) message = 'Диалог Windows недоступен из WSL. Введите путь вручную и нажмите «Проверить доступ».';
+  if (message.includes('Папка вне разрешённых корней')) message = 'Папка вне разрешённого корня. Проверьте путь и выполните предложенную команду в WSL.';
+  $('error').textContent = message;
+}
+async function checkPath() {
+  pathReady = false;
+  $('add-project').disabled = true;
+  const result = await api('/fs/check?path=' + encodeURIComponent($('project-path').value));
+  if (!result.exists) {
+    $('path-check').textContent = 'Папка недоступна в WSL: ' + result.wsl_path + '. Проверьте подключение диска и создайте папку вручную.';
+    return;
+  }
+  if (!result.allowed) {
+    $('path-check').textContent = 'Папка доступна: ' + result.wsl_path + '. Разрешите родительский каталог в интерактивном WSL-терминале: cd ~/agent-os && source .venv/bin/activate && ' + result.allow_command + '. Введите ALLOW, затем снова проверьте доступ.';
+    return;
+  }
+  $('path-check').textContent = 'Папка доступна и находится в разрешённом корне. Режим mirror создаст рабочую копию в WSL; direct будет изменять эту папку через WSL.';
+  pathReady = true;
+  $('add-project').disabled = false;
+}
 async function refreshList() {
   projects = await api('/projects');
   $('projects').replaceChildren();
+  if (!projects.length) $('projects').textContent = 'Проектов пока нет.';
+  if (currentProject && !projects.some(project => project.id === currentProject)) {
+    currentProject = null; sessionStorage.removeItem('agentos-project');
+  }
   for (const project of projects) {
-    const row = document.createElement('div');
-    row.className = 'item';
-    row.textContent = project.name + ' · ' + project.windows_path + ' · ' + project.privacy + ' · задач: ' + project.active_tasks;
+    const row = document.createElement('button');
+    row.className = 'item secondary' + (project.id === currentProject ? ' selected' : '');
+    row.textContent = project.name + ' · ' + project.windows_path + ' · ' + project.mode_sync + ' · активных задач: ' + project.active_tasks;
     row.onclick = () => selectProject(project.id);
     $('projects').append(row);
   }
   $('current-project').textContent = currentProject ? 'Выбран: ' + (projects.find(p => p.id === currentProject)?.name || currentProject) : 'Проект не выбран';
-  const tasks = await api('/tasks' + (currentProject ? '?project_id=' + encodeURIComponent(currentProject) : ''));
+  const tasks = await api(currentProject ? '/tasks?project_id=' + encodeURIComponent(currentProject) : '/tasks?unassigned=true');
   $('tasks').replaceChildren();
+  if (!tasks.length) $('tasks').textContent = currentProject ? 'У проекта пока нет задач.' : 'Задач без проекта пока нет.';
   for (const task of tasks) {
-    const row = document.createElement('div');
-    row.className = 'item';
-    row.textContent = task.status + ' · ' + task.request.slice(0, 90);
+    const row = document.createElement('button');
+    row.className = 'item secondary' + (task.id === selected ? ' selected' : '');
+    row.textContent = statusLabel(task.status) + ' · ' + task.created + ' · ' + task.request.slice(0, 90);
     row.onclick = () => selectTask(task.id);
     $('tasks').append(row);
   }
@@ -109,16 +153,22 @@ async function refreshList() {
     const row = document.createElement('div');
     row.className = 'item';
     row.textContent = item.name;
-    row.onclick = () => { $('events').textContent = JSON.stringify(item.result, null, 2); };
+    row.onclick = () => { $('comparison').textContent = JSON.stringify(item.result, null, 2); };
     $('evals').append(row);
   }
 }
 async function selectProject(id) {
-  await api('/projects/' + id + '/use', { method: 'POST' });
+  if (id) await api('/projects/' + id + '/use', { method: 'POST' });
   currentProject = id;
-  sessionStorage.setItem('agentos-project', id);
+  if (id) sessionStorage.setItem('agentos-project', id);
+  else sessionStorage.removeItem('agentos-project');
   if (stream) stream.abort();
   selected = null;
+  $('task-id').textContent = '';
+  $('status').textContent = 'Выберите задачу';
+  $('task-stage').textContent = '';
+  $('approval-box').classList.add('hidden');
+  $('cancel').classList.add('hidden');
   $('events').textContent = 'Нет событий';
   $('report').textContent = 'Пока нет отчёта';
   await refreshList();
@@ -130,10 +180,11 @@ async function showProjectTab(tab) {
   $('reject-changes').classList.add('hidden');
   if (!currentProject) { $('project-view').textContent = 'Сначала выберите проект'; return; }
   const project = projects.find(p => p.id === currentProject);
-  if (tab === 'settings') $('project-view').textContent = JSON.stringify(project, null, 2);
+  if (tab === 'settings') $('project-view').textContent = 'Название: ' + project.name + '\nПуть Windows: ' + project.windows_path + '\nРабочая папка WSL: ' + project.wsl_path + '\nРежим: ' + project.mode_sync + '\nПриватность: ' + project.privacy;
   if (tab === 'tasks') $('project-view').textContent = 'Задачи выбранного проекта показаны в истории слева.';
   if (tab === 'files') await browseFiles('');
   if (tab === 'changes') {
+    if (project.mode_sync !== 'mirror') { $('project-view').textContent = 'Режим direct: изменения сразу в папке Windows, синхронизация не нужна.'; return; }
     syncPlan = await api('/projects/' + currentProject + '/changes');
     $('project-view').textContent = JSON.stringify(syncPlan.changes, null, 2);
     const hasChanges = syncPlan.changes.length > 0;
@@ -159,9 +210,18 @@ async function browseFiles(path) {
 }
 async function refreshTask() {
   if (!selected) return;
-  const task = await api('/tasks/' + selected);
+  const taskId = selected;
+  const task = await api('/tasks/' + taskId);
+  if (selected !== taskId || task.project_id !== currentProject) return;
   $('task-id').textContent = task.id.slice(0, 10);
-  $('status').textContent = task.status + ' · ' + task.request;
+  $('status').textContent = statusLabel(task.status) + ' · ' + task.request;
+  const action = task.current_action;
+  $('task-stage').textContent = action ? 'Фактический этап: ' + action.stage +
+    (action.step === undefined ? '' : ' · шаг ' + action.step) +
+    (action.tool ? ' · инструмент ' + action.tool : '') :
+    task.status === 'cancel_requested' ? 'Отмена ожидает безопасной границы.' :
+    task.status === 'interrupted' ? 'Проверьте журнал и файлы перед возобновлением.' :
+    task.status === 'verify_failed' ? 'Проверка результата не прошла; смотрите события и отчёт.' : '';
   $('cancel').classList.toggle('hidden', !['queued', 'running', 'awaiting_approval', 'interrupted'].includes(task.status));
   $('report').textContent = task.report || 'Пока нет отчёта';
   approval = task.approvals[0] || null;
@@ -177,11 +237,15 @@ async function refreshTask() {
 async function selectTask(id) {
   if (stream) stream.abort();
   selected = id;
-  $('events').textContent = '';
+  $('events').textContent = 'Загрузка событий…';
   await refreshTask();
+  if (selected !== id) return;
   stream = new AbortController();
-  const response = await fetch('/tasks/' + id + '/events', { headers: { Authorization: 'Bearer ' + token }, signal: stream.signal });
+  const activeStream = stream;
+  const response = await fetch('/tasks/' + id + '/events', { headers: { Authorization: 'Bearer ' + token }, signal: activeStream.signal });
   if (!response.ok) throw new Error('Поток событий: HTTP ' + response.status);
+  if (selected !== id || stream !== activeStream) return;
+  $('events').textContent = '';
   const reader = response.body.getReader(), decoder = new TextDecoder();
   let buffer = '';
   (async () => {
@@ -196,7 +260,8 @@ async function selectTask(id) {
           const line = frame.split('\n').find(part => part.startsWith('data: '));
           if (line) {
             const event = JSON.parse(line.slice(6));
-            $('events').textContent += event.timestamp + ' · ' + event.component + ' · ' + event.payload + '\n';
+            if (selected !== id || stream !== activeStream || event.task_id !== id) return;
+            $('events').textContent += '#' + event.sequence + ' · ' + event.timestamp + ' · ' + event.component + ' · ' + event.payload + '\n';
             $('events').scrollTop = $('events').scrollHeight;
             await refreshTask();
             await refreshList();
@@ -206,14 +271,17 @@ async function selectTask(id) {
     } catch (error) { if (error.name !== 'AbortError') showError(error); }
   })();
 }
-$('connect').onclick = async () => { token = $('token').value; sessionStorage.setItem('agentos-token', token); try { await refreshList(); showError(''); } catch (error) { showError(error); } };
+$('connect').onclick = async () => { token = $('token').value; sessionStorage.setItem('agentos-token', token); try { await refreshList(); const state = await api('/status'); $('connection').textContent = 'Backend подключён · Ollama ' + state.ollama; showError(''); } catch (error) { $('connection').textContent = 'Подключение не удалось'; showError(error); } };
 $('create').onclick = async () => { try { const task = await api('/tasks', { method: 'POST', body: JSON.stringify({ request: $('request').value, criteria: $('criteria').value, mode: $('mode').value, role: $('role').value, verify: $('verify').value, project_id: currentProject }) }); await refreshList(); await selectTask(task.id); showError(''); } catch (error) { showError(error); } };
-$('choose-folder').onclick = async () => { try { const result = await api('/fs/select-windows', { method: 'POST' }); $('project-path').value = result.path; } catch (error) { showError(error); } };
-$('add-project').onclick = async () => { try { const project = await api('/projects', { method: 'POST', body: JSON.stringify({ path: $('project-path').value, name: $('project-name').value, mode: $('project-mode').value, template: $('project-template').value }) }); await selectProject(project.id); showError(''); } catch (error) { showError(error); } };
+$('project-path').oninput = () => { pathReady = false; $('add-project').disabled = true; $('path-check').textContent = 'Путь изменён. Проверьте доступ снова.'; };
+$('unassigned').onclick = () => selectProject(null).catch(showError);
+$('check-path').onclick = () => checkPath().catch(error => { $('path-check').textContent = 'Проверка не пройдена: ' + String(error); showError(error); });
+$('choose-folder').onclick = async () => { try { const result = await api('/fs/select-windows', { method: 'POST' }); $('project-path').value = result.path; await checkPath(); showError(''); } catch (error) { $('project-path').focus(); showError(error); } };
+$('add-project').onclick = async () => { if (!pathReady) return; try { const project = await api('/projects', { method: 'POST', body: JSON.stringify({ path: $('project-path').value, name: $('project-name').value, mode: $('project-mode').value, template: $('project-template').value }) }); await selectProject(project.id); showError(''); } catch (error) { showError(error); await checkPath().catch(showError); } };
 for (const tab of ['tasks', 'files', 'changes', 'settings']) $('tab-' + tab).onclick = () => showProjectTab(tab).catch(showError);
-$('apply-changes').onclick = async () => { if (!syncPlan || !currentProject) return; try { const result = await api('/projects/' + currentProject + '/changes', { method: 'POST', body: JSON.stringify({ digest: syncPlan.digest, approved: true }) }); $('project-view').textContent = JSON.stringify(result, null, 2); $('apply-changes').classList.add('hidden'); } catch (error) { showError(error); } };
+$('apply-changes').onclick = async () => { if (!syncPlan || !currentProject || !confirm('Перенести показанные изменения в папку Windows? Удалённые файлы попадут в .agentos-trash/')) return; try { const result = await api('/projects/' + currentProject + '/changes', { method: 'POST', body: JSON.stringify({ digest: syncPlan.digest, approved: true }) }); $('project-view').textContent = JSON.stringify(result, null, 2); $('apply-changes').classList.add('hidden'); } catch (error) { showError(error); } };
 $('reject-changes').onclick = () => { syncPlan = null; $('project-view').textContent = 'Перенос изменений отклонён'; $('apply-changes').classList.add('hidden'); $('reject-changes').classList.add('hidden'); };
-$('cancel').onclick = async () => { try { await api('/tasks/' + selected + '/cancel', { method: 'POST' }); await refreshTask(); } catch (error) { showError(error); } };
+$('cancel').onclick = async () => { if (!confirm('Запросить отмену задачи? Уже выполняемая команда завершится на безопасной границе.')) return; try { await api('/tasks/' + selected + '/cancel', { method: 'POST' }); await refreshTask(); } catch (error) { showError(error); } };
 async function decide(approved) { if (!approval) return; try { await api('/tasks/' + selected + '/approve', { method: 'POST', body: JSON.stringify({ approval_id: approval.approval_id, approved }) }); await refreshTask(); } catch (error) { showError(error); } }
 $('approve').onclick = () => decide(true);
 $('reject').onclick = () => decide(false);
@@ -226,6 +294,6 @@ $('compare').onclick = () => {
   $('comparison').textContent = lines.join('\n') || 'Изменений успеха по общим задачам нет';
 };
 currentProject = sessionStorage.getItem('agentos-project');
-if (token) refreshList().catch(showError);
+if (token) { refreshList().then(() => api('/status')).then(state => { $('connection').textContent = 'Backend подключён · Ollama ' + state.ollama; }).catch(showError); }
 </script>
 </html>
