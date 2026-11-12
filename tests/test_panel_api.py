@@ -109,3 +109,24 @@ def test_active_cancellation_shows_pending_state(tmp_path):
     assert worker.cancel_events[task_id].is_set()
     worker.store.transition(task_id, "cancelled")
     assert worker.store.task(task_id)["status"] == "cancelled"
+
+
+@pytest.mark.security
+def test_worker_records_error_type_without_exception_text(tmp_path, monkeypatch):
+    worker = PanelWorker(FakeRouter(), tmp_path / "data")
+    task_id = worker.add(NewTask(request="задача"))
+
+    def broken_run(*args, **kwargs):
+        raise RuntimeError("SECRET_TOKEN_from_worker")
+
+    monkeypatch.setattr("agentos.panel.TaskService.run", broken_run)
+    try:
+        worker.start()
+        for _ in range(200):
+            if worker.store.task(task_id)["status"] == "error":
+                break
+            time.sleep(0.01)
+        assert worker.store.task(task_id)["status"] == "error"
+        assert "SECRET_TOKEN_from_worker" not in str(worker.store.events(task_id))
+    finally:
+        worker.stop()

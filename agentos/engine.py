@@ -3,11 +3,15 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
+import subprocess
+import sys
 import threading
 import time
 from dataclasses import asdict
 from pathlib import Path
 
+import httpx
 from pydantic import BaseModel, Field
 
 from .code_index import RepoIndexer, register_find_code
@@ -17,7 +21,7 @@ from .forge import run_generated_tool
 from .generated_registry import GeneratedRegistry
 from .memory import VectorIndex
 from .project import load_project
-from .router import ContextOverflow, estimate_tokens
+from .router import AgentOSError, ContextOverflow, estimate_tokens
 from .scene_tools import SceneTools, register_scene_tools
 from .state import Store
 from .tool_lifecycle import ToolLifecycle
@@ -33,6 +37,10 @@ from .tools.base import Tool, ToolError, ToolResult
 from .tools.fs import register_fs_tools
 from .tools.sandbox import register_shell_tools
 from .web_tools import WebClient, register_web_tools
+
+HANDLED_ERRORS = (AgentOSError, ToolError, OSError, ValueError, TypeError, RuntimeError,
+                  KeyError, IndexError, AttributeError, StopIteration, sqlite3.Error,
+                  httpx.HTTPError, subprocess.SubprocessError)
 
 
 class FinishArgs(BaseModel):
@@ -340,12 +348,17 @@ class TaskService:
         except ContextOverflow:
             self.store.transition(task, "context_exhausted")
             return task
-        except Exception as exc:
+        except HANDLED_ERRORS as exc:
             with self.store.connection() as db:
                 self.store._event(db, task, "error", {"type": type(exc).__name__})
             self.store.transition(task, "error")
             return task
         finally:
+            unexpected = sys.exception()
+            if isinstance(unexpected, Exception) and self.store.task(task)["status"] == "running":
+                with self.store.connection() as db:
+                    self.store._event(db, task, "error", {"type": type(unexpected).__name__})
+                self.store.transition(task, "error")
             if use_memory:
                 self._remember(task, request, messages)
 
@@ -364,7 +377,7 @@ class TaskService:
             if hasattr(self.router, "embed"):
                 VectorIndex(self.store.path, self.router).add(
                     f"episodes/{task}.md", [(1, 1, summary)])
-        except Exception as error:
+        except HANDLED_ERRORS as error:
             with self.store.connection() as db:
                 self.store._event(db, task, "memory_error", {"type": type(error).__name__})
 

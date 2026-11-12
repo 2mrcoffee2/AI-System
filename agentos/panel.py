@@ -9,6 +9,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
 import uuid
 from pathlib import Path
@@ -18,7 +19,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from .engine import TaskService
+from .engine import HANDLED_ERRORS, TaskService
 from .paths import ProjectPathError, to_windows_path, to_wsl_path
 from .project import ProjectRegistry
 from .state import Store
@@ -214,11 +215,16 @@ class PanelWorker:
                             confirm=lambda name, args, task_id=task_id: self._confirm(task_id, name, args),
                             autonomy="ask-risky", cancel_event=cancel,
                             interrupt_event=self.stop_event)
-            except Exception as error:
+            except HANDLED_ERRORS as error:
                 with self.store.connection() as db:
                     self.store._event(db, task_id, "error", {"type": type(error).__name__})
                 self.store.transition(task_id, "error")
             finally:
+                unexpected = sys.exception()
+                if isinstance(unexpected, Exception) and self.store.task(task_id)["status"] == "running":
+                    with self.store.connection() as db:
+                        self.store._event(db, task_id, "error", {"type": type(unexpected).__name__})
+                    self.store.transition(task_id, "error")
                 self.cancel_events.pop(task_id, None)
 
 
