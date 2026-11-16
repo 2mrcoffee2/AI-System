@@ -29,7 +29,8 @@ class PhotoDescription(BaseModel):
 def describe_photo(path: str, workspace: str | Path, router,
                    model_manager: ModelManager | None = None) -> PhotoDescription:
     """Извлечь признаки; размеры разрешены только при видимом масштабе."""
-    image = Workspace(workspace).resolve(path)
+    ws = Workspace(workspace)
+    image = ws.resolve(path)
     if image.suffix.lower() not in {".png", ".jpg", ".jpeg"} or not image.is_file():
         raise ToolError("Нужно PNG или JPEG-фото в рабочей папке")
     if image.stat().st_size > 2_000_000:
@@ -38,7 +39,11 @@ def describe_photo(path: str, workspace: str | Path, router,
         raise ToolError("Для фото нужна локальная модель: ollama pull qwen3-vl:4b")
     if model_manager:
         model_manager.switch("vision")
-    encoded = base64.b64encode(image.read_bytes()).decode("ascii")
+    with ws.open_file(path, "rb") as stream:
+        data = stream.read(2_000_001)
+    if len(data) > 2_000_000:
+        raise ToolError("Фото превышает лимит 2 МБ")
+    encoded = base64.b64encode(data).decode("ascii")
     prompt = ("Опиши объект для 3D-моделирования: форма, детали, материал. "
               "Укажи размеры в миллиметрах только если на фото видна линейка или известный масштаб. "
               "Иначе dimensions_mm = null. Верни JSON по схеме.")

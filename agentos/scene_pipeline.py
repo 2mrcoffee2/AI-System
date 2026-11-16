@@ -87,35 +87,47 @@ def review_image(path: Path, requirements: SceneRequirements, router,
 
 def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
                 workspace: str | Path, *, backend: str = "openscad", max_attempts: int = 3,
-                service_factory=TaskService) -> SceneResult:
+                service_factory=TaskService, cancel_event=None, interrupt_event=None,
+                on_stage=None) -> SceneResult:
     """Создать сценарий, визуализировать и вернуть замечания для следующей правки."""
     if backend not in {"openscad", "blender"}:
         raise ValueError("Цикл поддерживает OpenSCAD и Blender")
     ws = Workspace(workspace)
     cfg = router.cfg.sandbox
-    scene = SceneTools(ws, DockerExecutor(ws, "agentos-sandbox:3d", cfg.memory, cfg.cpus, False))
+    def executor(work):
+        return DockerExecutor(work, "agentos-sandbox:3d", cfg.memory, cfg.cpus, False)
+
+    scene = SceneTools(ws, executor(ws))
     script = "model.scad" if backend == "openscad" else "model.py"
     feedback = ""
     manager = ModelManager(router)
     visual_ready = vision_available(router)
     for attempt in range(1, max_attempts + 1):
+        if on_stage:
+            on_stage("model", attempt)
         manager.switch("coder")
         instruction = (f"Создай 3D-сцену в {script} для {backend}. Описание: {requirements.description}. "
                        f"Признаки: {', '.join(requirements.features)}. "
                        "Размеры задавай в миллиметрах. "
+                       + (f"Точные габариты XYZ: {requirements.dimensions_mm} мм. " if requirements.dimensions_mm else "")
                        + (f"Исправь замечания предыдущего рендера: {feedback}" if feedback else ""))
         service = service_factory(router, data_dir)
         task_id = service.run(instruction, workspace=ws.root, verify=f"test -s {script}",
-                              sandbox_image="agentos-sandbox:3d")
+                              executor_factory=executor, use_memory=False,
+                              cancel_event=cancel_event, interrupt_event=interrupt_event)
         if service.store.task(task_id)["status"] != "done":
             return SceneResult("agent_failed", attempt, ws.root, None, None,
                                service.store.task(task_id)["status"])
         try:
+            if on_stage:
+                on_stage("render", attempt)
             mesh = json.loads(scene.render(RenderSceneArgs(script=script, backend=backend, format="stl")))["path"]
             image = json.loads(scene.render(RenderSceneArgs(script=script, backend=backend, format="png")))["path"]
             geometry = json.loads(scene.inspect(InspectMeshArgs(path=mesh)))
             problems = _geometry_feedback(geometry, requirements)
             if visual_ready:
+                if on_stage:
+                    on_stage("vision", attempt)
                 visual = review_image(ws.resolve(image), requirements, router, manager)
                 if not visual.passed or visual.missing_features:
                     problems.append(visual.explanation or "Не все визуальные признаки подтверждены")

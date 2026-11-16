@@ -5,7 +5,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends blender openscad xvfb libgl1 \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir cadquery trimesh numpy
+RUN pip install --no-cache-dir cadquery trimesh numpy ruff pytest mypy
 COPY render_blender.py /opt/agentos/render_blender.py
 COPY render_cadquery.py /opt/agentos/render_cadquery.py
 
