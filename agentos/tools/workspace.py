@@ -52,13 +52,13 @@ class Workspace:
     def open_file(self, rel: str, mode: str = "r", *, create_parents: bool = False):
         """Открыть файл относительно закреплённого каталога без перехода по symlink."""
         path = self.resolve(rel, writable=mode != "r")
-        if mode not in {"r", "w", "rb", "wb"}:
+        if mode not in {"r", "w", "rb", "wb", "xb"}:
             raise ValueError("Неподдерживаемый режим открытия файла")
         if os.name == "nt":
             if create_parents:
                 path.parent.mkdir(parents=True, exist_ok=True)
             return path.open(mode, encoding=None if "b" in mode else "utf-8")
-        directory = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+        directory = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             parts = Path(rel).parts
             for part in parts[:-1]:
@@ -73,7 +73,9 @@ class Workspace:
                                     dir_fd=directory)
                 os.close(directory)
                 directory = child
-            flags = os.O_RDONLY if mode.startswith("r") else os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+            flags = os.O_RDONLY
+            if not mode.startswith("r"):
+                flags = os.O_WRONLY | os.O_CREAT | (os.O_EXCL if mode == "xb" else os.O_TRUNC)
             descriptor = os.open(parts[-1], flags | os.O_NOFOLLOW, 0o600, dir_fd=directory)
             return os.fdopen(descriptor, mode, encoding=None if "b" in mode else "utf-8")
         except OSError as error:
@@ -87,7 +89,7 @@ class Workspace:
         if os.name == "nt":
             return [(entry.name, entry.is_dir(), entry.lstat().st_size)
                     for entry in path.iterdir() if not entry.is_symlink()]
-        descriptor = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+        descriptor = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             for part in Path(rel).parts:
                 if part == ".":

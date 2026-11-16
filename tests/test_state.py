@@ -32,7 +32,7 @@ def test_finished_action_survives_restart(tmp_path):
         store.finish_action(action, {})
 
 
-@pytest.mark.parametrize("old_version", [0, 2, 4, 5, 8])
+@pytest.mark.parametrize("old_version", [0, 2, 4, 5, 8, 9])
 def test_migration_preserves_old_task(tmp_path, old_version):
     path = tmp_path / "state.sqlite"
     old = Store(path)
@@ -46,6 +46,7 @@ def test_migration_preserves_old_task(tmp_path, old_version):
         db.execute("DROP TABLE summaries")
         db.execute("DROP TABLE recipes")
         db.execute("DROP TABLE generated_usage")
+        db.execute("ALTER TABLE tasks DROP COLUMN kind")
         db.execute(f"PRAGMA user_version={old_version}")
     migrated = Store(path)
     assert migrated.task(task_id)["request"] == "исходная задача"
@@ -58,7 +59,8 @@ def test_migration_preserves_old_task(tmp_path, old_version):
     migrated.save_summary(task_id, "сводка")
     migrated.save_recipe("python-cli", "рецепт")
     with migrated.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 10
+        assert migrated.task(task_id)["kind"] == "code"
     assert migrated.recipes()[0]["name"] == "python-cli"
 
 

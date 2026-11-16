@@ -16,7 +16,7 @@ from pathlib import Path
 import yaml
 
 from .config import Config
-from .paths import ProjectPathError, to_windows_path, to_wsl_path
+from .paths import ProjectPathError, reject_redirects, to_windows_path, to_wsl_path
 from .project_sync import ProjectSync
 from .state import Store
 
@@ -59,8 +59,27 @@ class ProjectRegistry:
         with self.store.connection() as db:
             recorded = [row["path"] for row in db.execute("SELECT path FROM allowed_roots")]
         values = [*self.cfg.projects.allowed_roots, *recorded]
-        return [to_wsl_path(value, repo_root=self.cfg.root, data_dir=self.data_dir)
-                for value in values]
+        roots = []
+        for value in values:
+            try:
+                root = to_wsl_path(value, repo_root=self.cfg.root, data_dir=self.data_dir)
+                if root.is_dir():
+                    roots.append(root)
+            except ProjectPathError:
+                # Отключённый диск или заменённый каталог не разрешает доступ.
+                continue
+        return roots
+
+    def workspace_path(self, project: dict) -> Path:
+        root = Path(project["wsl_path"])
+        reject_redirects(root)
+        if project["mode_sync"] == "direct":
+            actual = to_wsl_path(project["windows_path"], repo_root=self.cfg.root, data_dir=self.data_dir)
+            if root != actual or not any(parent in root.parents for parent in self.allowed_roots()):
+                raise ProjectPathError("Рабочая папка вышла за пределы разрешённого корня")
+        if not root.is_dir():
+            raise ProjectPathError("Рабочая папка проекта недоступна")
+        return root
 
     def allow_root(self, windows_path: str) -> str:
         path = to_wsl_path(windows_path, repo_root=self.cfg.root, data_dir=self.data_dir)
@@ -97,6 +116,7 @@ class ProjectRegistry:
         if not any(target.iterdir()):
             self._create_template(target, template, name.strip())
         settings = target / ".agentos" / "project.yaml"
+        reject_redirects(settings)
         settings.parent.mkdir(parents=True, exist_ok=True)
         if not settings.exists():
             settings.write_text(f"name: {name.strip()!r}\nmode: {mode_sync}\nprivacy: confidential\n",

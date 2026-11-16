@@ -19,6 +19,7 @@ _RESERVED = re.compile(r"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", re.IGN
 def _parts(raw: str) -> list[str]:
     parts = [part for part in re.split(r"[\\/]+", raw) if part]
     if any(part in {".", ".."} or part.endswith((" ", "."))
+           or part.casefold() == ".git" or part.casefold().startswith(".env")
            or any(char in part for char in ':<>|"?*\x00') or _RESERVED.match(part)
            for part in parts):
         raise ProjectPathError("Недопустимый компонент пути")
@@ -36,7 +37,7 @@ def _reject_system(drive: str, parts: list[str]) -> None:
             raise ProjectPathError("Домашняя или служебная папка пользователя запрещена")
 
 
-def _reject_redirects(path: Path) -> None:
+def reject_redirects(path: Path) -> None:
     current = Path(path.anchor)
     for part in path.parts[1:]:
         current = current / part
@@ -88,7 +89,7 @@ def to_wsl_path(raw: str, *, repo_root: str | Path | None = None,
     if (len(path.parts) >= 3 and path.parts[1] == "mnt" and len(path.parts[2]) == 1
             and os.name != "nt" and not (Path("/mnt") / path.parts[2]).is_mount()):
         raise ProjectPathError("Диск Windows не подключён к WSL")
-    _reject_redirects(path)
+    reject_redirects(path)
     for forbidden in (repo_root, data_dir):
         if forbidden is None:
             continue

@@ -90,7 +90,7 @@ class DockerExecutor(Executor):
                       executable: list[str] | None = None,
                       mount_workspace: bool = True) -> list[str]:
         args = [
-            "docker", "run", "--rm", "--name", name,
+            "docker", "run", "--rm", "--pull=never", "--name", name,
             "--memory", self.memory, "--cpus", str(self.cpus), "--pids-limit", "256",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=512m", "--ulimit", "nofile=1024",

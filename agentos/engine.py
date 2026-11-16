@@ -101,16 +101,21 @@ class TaskService:
         registered = None
         if project_id:
             from .project import ProjectRegistry
-            registered = ProjectRegistry(self.store, self.root, self.router.cfg).show(project_id)
+            registry = ProjectRegistry(self.store, self.root, self.router.cfg)
+            registered = registry.show(project_id)
             if registered["archived"]:
                 raise ValueError("Архивный проект недоступен для задачи")
             if workspace and Path(workspace).resolve() != Path(registered["wsl_path"]).resolve():
                 raise ValueError("Рабочая папка не совпадает с проектом задачи")
-            workspace = registered["wsl_path"]
-        self.store.transition(task, "running")
+            workspace = registry.workspace_path(registered)
+        if cancel_event is not None and not self.store.transition(
+                task, "running", expected={"queued", "running", "interrupted"}):
+            return task
+        if cancel_event is None:
+            self.store.transition(task, "running")
         ws = Workspace(workspace or self.root / "projects" / task)
         snaps = Snapshots(ws, self.root / "runs" / task / "snapshots.git")
-        snaps.ensure_repo()
+        snaps.ensure_repo(capture_baseline=True)
         reg = ToolRegistry()
         register_fs_tools(reg, ws)
         if registered:
@@ -288,7 +293,7 @@ class TaskService:
                 if indexer is not None:
                     indexer.update_from_snapshot(snaps, before)
                 if not finish_requested:
-                    initial = snaps._git("rev-list", "--max-parents=0", "HEAD").strip()
+                    initial = snaps.baseline()
                     if not snaps.diff_since(initial):
                         messages.append({"role": "user", "content":
                                          "В рабочей папке пока нет результата. Создайте файлы инструментами и запустите проверку."})

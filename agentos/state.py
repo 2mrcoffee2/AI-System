@@ -11,7 +11,7 @@ STATES = frozenset(["queued", "running", "awaiting_approval", "pause_requested",
 TRANSITIONS = {
     "queued": {"running", "cancelled"},
     "running": STATES - {"queued"},
-    "awaiting_approval": {"running", "cancelled", "interrupted"},
+    "awaiting_approval": {"running", "cancel_requested", "cancelled", "interrupted", "error"},
     "pause_requested": {"paused", "interrupted", "cancelled"},
     "cancel_requested": {"cancelled", "interrupted"},
     "paused": {"queued", "running", "cancelled"},
@@ -74,6 +74,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS project_audit(
               id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL,
               timestamp TEXT NOT NULL, action TEXT NOT NULL, details TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS panel_jobs(
+              task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+              role TEXT NOT NULL, verify TEXT NOT NULL, options TEXT NOT NULL DEFAULT '{}');
             CREATE UNIQUE INDEX IF NOT EXISTS projects_windows_path_unique ON projects(windows_path);
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(tasks)")}
@@ -83,7 +86,13 @@ class Store:
                 db.execute("ALTER TABLE tasks ADD COLUMN owner_start TEXT")
             if "project_id" not in columns:
                 db.execute("ALTER TABLE tasks ADD COLUMN project_id TEXT")
-            db.execute("PRAGMA user_version=9")
+            if "kind" not in columns:
+                db.execute("ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'code'")
+            panel_columns = {row["name"] for row in db.execute("PRAGMA table_info(panel_jobs)")}
+            if "options" not in panel_columns:
+                db.execute("ALTER TABLE panel_jobs ADD COLUMN options TEXT NOT NULL DEFAULT '{}'")
+            db.execute("CREATE INDEX IF NOT EXISTS events_task_sequence ON events(task_id,sequence)")
+            db.execute("PRAGMA user_version=10")
 
     @contextmanager
     def connection(self):
@@ -102,11 +111,14 @@ class Store:
         return datetime.now(UTC).isoformat()
 
     def create(self, request, criteria="", project_id=None):
-        task_id = uuid.uuid4().hex
         with self.connection() as db:
-            db.execute("INSERT INTO tasks(id,request,criteria,status,created,project_id) VALUES(?,?,?,?,?,?)",
-                       (task_id, request, criteria, "queued", self.now(), project_id))
-            self._event(db, task_id, "state", {"status": "queued"})
+            return self.insert_task(db, request, criteria, project_id)
+
+    def insert_task(self, db, request, criteria, project_id, kind="code"):
+        task_id = uuid.uuid4().hex
+        db.execute("INSERT INTO tasks(id,request,criteria,status,created,project_id,kind) VALUES(?,?,?,?,?,?,?)",
+                   (task_id, request, criteria, "queued", self.now(), project_id, kind))
+        self._event(db, task_id, "state", {"status": "queued"})
         return task_id
 
     def task(self, task_id: str) -> dict:
@@ -119,7 +131,8 @@ class Store:
     def queued(self) -> list[dict]:
         with self.connection() as db:
             return [dict(row) for row in db.execute(
-                "SELECT * FROM tasks WHERE status='queued' ORDER BY created, id")]
+                """SELECT * FROM tasks WHERE status='queued' AND kind='code'
+                   AND id NOT IN (SELECT task_id FROM panel_jobs) ORDER BY created, id""")]
 
     def claim_next(self, panel_only: bool = False) -> dict | None:
         with self.connection() as db:
@@ -131,7 +144,8 @@ class Store:
                      AND active.id!=tasks.id AND active.status IN ('running','awaiting_approval','pause_requested','cancel_requested'))
                     ORDER BY tasks.created,tasks.id LIMIT 1""").fetchone()
             else:
-                row = db.execute("""SELECT * FROM tasks AS candidate WHERE status='queued' AND NOT EXISTS
+                row = db.execute("""SELECT * FROM tasks AS candidate WHERE status='queued' AND kind='code'
+                    AND id NOT IN (SELECT task_id FROM panel_jobs) AND NOT EXISTS
                     (SELECT 1 FROM tasks AS active WHERE active.project_id=candidate.project_id
                      AND active.id!=candidate.id AND active.status IN ('running','awaiting_approval','pause_requested','cancel_requested'))
                     ORDER BY candidate.created,candidate.id LIMIT 1""").fetchone()
@@ -147,7 +161,7 @@ class Store:
         db.execute("INSERT INTO events(task_id,timestamp,component,payload) VALUES(?,?,?,?)",
                    (task_id, self.now(), component, json.dumps(payload, ensure_ascii=False)))
 
-    def transition(self, task_id, status):
+    def transition(self, task_id, status, *, expected=None):
         if status not in STATES:
             raise ValueError("Неизвестное состояние")
         with self.connection() as db:
@@ -156,6 +170,8 @@ class Store:
             if row is None:
                 raise KeyError(task_id)
             current = row["status"]
+            if expected is not None and current not in expected:
+                return False
             if status != current and status not in TRANSITIONS.get(current, set()):
                 raise ValueError(f"Недопустимый переход: {current} → {status}")
             if status == "running":
@@ -168,6 +184,7 @@ class Store:
             db.execute("UPDATE tasks SET status=?,owner_pid=?,owner_start=? WHERE id=?",
                        (status, pid, _process_start(pid) if pid else None, task_id))
             self._event(db, task_id, "state", {"status": status})
+            return True
 
     def begin_action(self, task_id, payload):
         action_id = uuid.uuid4().hex
@@ -188,20 +205,38 @@ class Store:
 
     def recover(self, panel_only: bool = False):
         with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
             if panel_only:
-                rows = db.execute("""SELECT id,owner_pid,owner_start FROM tasks WHERE status IN ('running','pause_requested','awaiting_approval','cancel_requested')
+                rows = db.execute("""SELECT id,status,owner_pid,owner_start FROM tasks WHERE status IN ('running','pause_requested','awaiting_approval','cancel_requested')
                     AND id IN (SELECT task_id FROM panel_jobs)""").fetchall()
             else:
-                rows = db.execute("SELECT id,owner_pid,owner_start FROM tasks WHERE status IN ('running','pause_requested','awaiting_approval','cancel_requested')").fetchall()
+                rows = db.execute("SELECT id,status,owner_pid,owner_start FROM tasks WHERE status IN ('running','pause_requested','awaiting_approval','cancel_requested')").fetchall()
             rows = [row for row in rows if not _owner_alive(row["owner_pid"], row["owner_start"])]
             for row in rows:
                 db.execute("UPDATE actions SET status='unknown' WHERE task_id=? AND status='running'",
                            (row["id"],))
             for row in rows:
-                db.execute("UPDATE tasks SET status='interrupted',owner_pid=NULL,owner_start=NULL WHERE id=?",
-                           (row["id"],))
-                self._event(db, row["id"], "recovery", {"status": "interrupted", "requires_reconciliation": True})
+                unknown = db.execute("SELECT 1 FROM actions WHERE task_id=? AND status='unknown' LIMIT 1",
+                                     (row["id"],)).fetchone() is not None
+                status = "cancelled" if row["status"] == "cancel_requested" and not unknown else "interrupted"
+                db.execute("UPDATE tasks SET status=?,owner_pid=NULL,owner_start=NULL WHERE id=?",
+                           (status, row["id"]))
+                self._event(db, row["id"], "recovery", {"status": status, "requires_reconciliation": unknown})
         return len(rows)
+
+    def interrupt(self, task_id, *, expected):
+        """Отметить неизвестный исход незавершённых действий при остановке."""
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if row is None or row["status"] not in expected:
+                return
+            db.execute("UPDATE actions SET status='unknown' WHERE task_id=? AND status='running'",
+                       (task_id,))
+            if row["status"] != "interrupted":
+                db.execute("UPDATE tasks SET status='interrupted',owner_pid=NULL,owner_start=NULL WHERE id=?",
+                           (task_id,))
+                self._event(db, task_id, "state", {"status": "interrupted"})
 
     def events(self, task_id, after=0, limit=500):
         with self.connection() as db:
