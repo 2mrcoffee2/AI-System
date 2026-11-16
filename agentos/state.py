@@ -194,6 +194,27 @@ class Store:
             self._event(db, task_id, "action", {"action_id": action_id, "status": "running"})
         return action_id
 
+    def fail_active(self, task_id, error_type, *, status="error"):
+        """Завершить активную задачу, сохранив неизвестный исход операции."""
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if row is None or row["status"] not in {"running", "awaiting_approval"}:
+                return
+            actions = db.execute("SELECT id,payload FROM actions WHERE task_id=? AND status='running'",
+                                 (task_id,)).fetchall()
+            for action in actions:
+                stage = json.loads(action["payload"]).get("stage")
+                known = stage in {"plan", "model"} or error_type == "ApprovalExpired"
+                settled = "finished" if known else "unknown"
+                db.execute("UPDATE actions SET status=?,result=? WHERE id=?",
+                           (settled, json.dumps({"ok": False, "type": error_type}), action["id"]))
+                self._event(db, task_id, "action", {"action_id": action["id"], "status": settled})
+            self._event(db, task_id, "error", {"type": error_type})
+            db.execute("UPDATE tasks SET status=?,owner_pid=NULL,owner_start=NULL WHERE id=?",
+                       (status, task_id))
+            self._event(db, task_id, "state", {"status": status})
+
     def finish_action(self, action_id, result):
         with self.connection() as db:
             row = db.execute("SELECT * FROM actions WHERE id=?", (action_id,)).fetchone()

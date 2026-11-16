@@ -101,7 +101,7 @@
   <div class="workspace">
     <nav class="panel row" data-code aria-label="Разделы проекта"><button id="tab-tasks">Задачи</button><button id="tab-files" class="secondary">Файлы</button><button id="tab-changes" class="secondary">Изменения</button><button id="tab-settings" class="secondary">Настройки</button></nav>
     <section class="panel" data-code><h2>Проект и раздел</h2><pre id="project-view">Выберите проект.</pre><button id="apply-changes" class="hidden">Подтвердить перенос изменений в Windows</button><button id="reject-changes" class="secondary hidden">Отклонить</button></section>
-    <section class="panel"><h2>Выбранная задача <span id="task-id"></span></h2><div id="status" class="muted" role="status">Выберите задачу</div><p id="task-criteria"></p><p id="task-stage" class="muted"></p><button id="cancel" class="danger hidden">Запросить отмену</button></section>
+    <section class="panel"><h2>Выбранная задача <span id="task-id"></span></h2><div id="status" class="muted" role="status">Выберите задачу</div><p id="task-criteria"></p><p id="task-policy" class="notice" hidden></p><p id="task-stage" class="muted"></p><button id="open-blocker" class="secondary" hidden>Открыть блокирующую задачу</button><button id="cancel" class="danger hidden">Запросить отмену</button></section>
     <section class="panel hidden" id="approval-box"><h2>Требуется подтверждение</h2><p id="approval-name"></p><pre id="approval-args"></pre><pre id="approval-diff"></pre><button id="approve">Разрешить</button><button id="reject" class="secondary">Отклонить</button></section>
     <section class="panel"><h2>События выбранной задачи</h2><pre id="events" aria-live="polite">Нет событий</pre></section>
     <section class="panel" data-code><h2>Результат задачи</h2><button id="load-diff" class="secondary" disabled>Открыть diff и REPORT.md</button>
@@ -114,6 +114,7 @@
 const $ = id => document.getElementById(id);
 let token = sessionStorage.getItem('agentos-token') || '';
 let selected = null, approval = null, stream = null;
+let selectedStatus = null, queuePoll = null, blocker = null, detailVersion = 0;
 let currentProject = null, projects = [], syncPlan = null;
 let domain = 'code', connected = false, taskOffset = 0, listVersion = 0, projectVersion = 0;
 let evalRuns = [];
@@ -135,7 +136,7 @@ for (const [value, label] of Object.entries(statusNames)) {
   $('task-filter').add(new Option(ambiguous ? label + ' (' + value + ')' : label, value));
 }
 async function api(path, options = {}) {
-  const response = await fetch(path, { ...options, headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', ...(options.headers || {}) } });
+  const response = await fetch(path, {cache: 'no-store', ...options, headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', ...(options.headers || {}) } });
   if (!response.ok) {
     const problem = await response.json().catch(() => ({}));
     throw new Error('HTTP ' + response.status + ': ' + (typeof problem.detail === 'string' ? problem.detail : 'Запрос не выполнен'));
@@ -253,10 +254,15 @@ function clearTask() {
   if (stream) stream.abort();
   stream = null;
   selected = null;
+  selectedStatus = null;
+  blocker = null;
+  clearInterval(queuePoll);
   approval = null;
   $('task-id').textContent = '';
   $('status').textContent = 'Выберите задачу';
   $('task-stage').textContent = '';
+  $('task-policy').hidden = true;
+  $('open-blocker').hidden = true;
   $('approval-box').classList.add('hidden');
   $('cancel').classList.add('hidden');
   $('events').textContent = 'Нет событий';
@@ -304,29 +310,66 @@ async function browseFiles(path) {
 async function refreshTask(active = stream) {
   if (!selected) return;
   const taskId = selected;
+  const version = ++detailVersion;
   const task = await api('/tasks/' + taskId);
-  if (selected !== taskId || stream !== active || task.project_id !== currentProject || task.kind !== domain) return;
+  if (version !== detailVersion || selected !== taskId || stream !== active ||
+      task.project_id !== currentProject || task.kind !== domain) return;
+  selectedStatus = task.status;
   $('task-id').textContent = task.id.slice(0, 10);
   $('status').textContent = statusLabel(task.status) + ' · ' + task.request;
   $('task-criteria').textContent = task.criteria || '';
+  const hasSecretPath = /\.env(?:\.[\w-]+)?/gi;
+  const envRequest = (task.request.match(hasSecretPath) || []).some(
+    name => !['.env.example', '.env.sample', '.env.template'].includes(name.toLowerCase()));
+  const videoRequest = /youtube|ютуб/i.test(task.request);
+  $('task-policy').hidden = task.kind !== 'code' || (!envRequest && !videoRequest);
+  $('task-policy').textContent = [
+    envRequest ? 'Путь .env защищён. Для URL используйте config.example.yaml или .env.example с пустым значением.' : '',
+    videoRequest ? 'Код можно проверить на локальных данных. Получение новых видео требует сети при отдельном запуске скрипта.' : ''
+  ].filter(Boolean).join(' ');
   const action = task.current_action;
   const stage = action ? (stageNames[action.stage] || action.stage) +
     (action.step === undefined ? '' : ' · шаг ' + action.step) +
     (action.attempt ? ' · попытка ' + action.attempt : '') +
-    (action.tool ? ' · инструмент ' + action.tool : '') : '';
-  const guidance = task.status === 'cancel_requested' ? 'Отмена ожидает безопасной границы.' :
+    (action.tool ? ' · инструмент ' + action.tool : '') +
+    (action.role ? ' · роль ' + action.role : '') +
+    (task.action_started ? ' · ' + new Date(task.action_started).toLocaleTimeString() : '') : '';
+  const errors = {
+    ApprovalExpired: 'Срок подтверждения истёк. Действие пропущено, очередь продолжится.',
+    OllamaUnavailable: 'Ollama не отвечает. Проверьте запуск Ollama в Windows и связь из WSL.',
+    OllamaTimeout: 'Истёк тайм-аут Ollama. Проверьте модель и её настройки перед новым запуском.',
+    ModelNotInstalled: 'Выбранная модель недоступна. Проверьте список ролей.',
+    ToolError: 'Инструмент или Docker не смог начать операцию. Проверьте журнал, образ и доступ к папке.'
+  };
+  const queue = task.queue;
+  blocker = queue?.blocker || null;
+  const queueMessages = {
+    approval: 'Очередь ждёт подтверждения задачи ' + (blocker?.id.slice(0, 10) || '') + '.',
+    active_task: 'Выполняется другая задача ' + (blocker?.id.slice(0, 10) || '') + '.',
+    busy: 'Worker занят предыдущей задачей.',
+    sqlite_retry: 'SQLite временно занят. Worker повторяет попытку.',
+    cli_queue: 'Эта задача добавлена в очередь CLI. Проверьте отдельный CLI worker.',
+    stopping: 'Worker останавливается. Задача сохранена в очереди.',
+    stopped: 'Worker остановлен. Проверьте запуск сервера панели.',
+    polling: 'Задача сохранена и ожидает своей очереди.'
+  };
+  $('open-blocker').hidden = !blocker || blocker.kind !== domain;
+  const guidance = task.status === 'queued' ? (queueMessages[queue?.reason] || 'Задача ещё не запущена.') :
+    task.status === 'cancel_requested' ? 'Отмена ожидает безопасной границы.' :
     task.status === 'interrupted' ? 'Проверьте журнал и файлы перед возобновлением.' :
     task.status === 'verify_failed' ? 'Проверка результата не прошла. Откройте журнал и diff.' :
-    ['error', 'failed'].includes(task.status) ? 'Выполнение завершилось ошибкой. Подробности в журнале.' : '';
-  $('task-stage').textContent = [stage, guidance].filter(Boolean).join(' · ');
+    ['error', 'failed'].includes(task.status) ? (errors[task.error_type] || 'Выполнение завершилось ошибкой. Подробности в журнале.') : '';
+  const queuePollTime = queue?.last_poll_at ? 'Последний опрос очереди: ' + new Date(queue.last_poll_at).toLocaleTimeString() : '';
+  $('task-stage').textContent = [stage, guidance, queuePollTime].filter(Boolean).join(' · ');
   $('cancel').classList.toggle('hidden', !['queued', 'running', 'awaiting_approval', 'interrupted'].includes(task.status));
+  $('cancel').textContent = task.status === 'queued' ? 'Убрать из очереди' : 'Запросить отмену';
   $('load-diff').disabled = false;
   if (task.report) $('report').textContent = task.report;
   if (domain !== 'code') renderMediaResult(task);
   approval = task.approvals[0] || null;
   $('approval-box').classList.toggle('hidden', !approval);
   if (approval) {
-    $('approval-name').textContent = approval.name;
+    $('approval-name').textContent = approval.name + (approval.remaining_s === undefined ? '' : ' · осталось ' + approval.remaining_s + ' с');
     const args = { ...approval.arguments };
     $('approval-diff').textContent = args.preview_diff || '';
     delete args.preview_diff;
@@ -341,6 +384,13 @@ async function selectTask(id) {
   $('events').textContent = 'Загрузка событий…';
   await refreshTask(activeStream);
   if (stream !== activeStream) return;
+  let pending = false;
+  queuePoll = setInterval(async () => {
+    if (pending || stream !== activeStream || !['queued', 'running', 'awaiting_approval', 'cancel_requested'].includes(selectedStatus)) return;
+    pending = true;
+    try { await refreshTask(activeStream); } catch (error) { if (stream === activeStream) showError(error); }
+    finally { pending = false; }
+  }, 3000);
   watchTask(id, activeStream).catch(error => {
     if (stream === activeStream && error.name !== 'AbortError') showError(error);
   });
@@ -446,7 +496,22 @@ $('add-project').onclick = async () => { if (!pathReady) return; try { const pro
 for (const tab of ['tasks', 'files', 'changes', 'settings']) $('tab-' + tab).onclick = () => showProjectTab(tab).catch(showError);
 $('apply-changes').onclick = async () => { if (!syncPlan || !currentProject || !confirm('Перенести показанные изменения в папку Windows? Удалённые файлы попадут в .agentos-trash/')) return; try { const result = await api('/projects/' + currentProject + '/changes', { method: 'POST', body: JSON.stringify({ digest: syncPlan.digest, approved: true }) }); $('project-view').textContent = JSON.stringify(result, null, 2); $('apply-changes').classList.add('hidden'); } catch (error) { showError(error); } };
 $('reject-changes').onclick = () => { syncPlan = null; $('project-view').textContent = 'Перенос изменений отклонён'; $('apply-changes').classList.add('hidden'); $('reject-changes').classList.add('hidden'); };
-$('cancel').onclick = async () => { if (!confirm('Запросить отмену задачи? Уже выполняемая команда завершится на безопасной границе.')) return; try { await api('/tasks/' + selected + '/cancel', { method: 'POST' }); await refreshTask(); } catch (error) { showError(error); } };
+$('open-blocker').onclick = async () => {
+  const target = blocker;
+  if (!target || target.kind !== domain) return;
+  try {
+    if (target.project_id !== currentProject) await selectProject(target.project_id);
+    if (target.project_id === currentProject && target.kind === domain) await selectTask(target.id);
+  } catch (error) { showError(error); }
+};
+$('cancel').onclick = async () => {
+  const id = selected;
+  const message = selectedStatus === 'queued' ? 'Убрать задачу из очереди?' :
+    'Запросить отмену задачи? Уже выполняемая команда завершится на безопасной границе.';
+  if (!id || !confirm(message)) return;
+  try { await api('/tasks/' + id + '/cancel', {method: 'POST'}); if (selected === id) await refreshTask(); }
+  catch (error) { showError(error); }
+};
 async function decide(approved) { if (!approval) return; try { await api('/tasks/' + selected + '/approve', { method: 'POST', body: JSON.stringify({ approval_id: approval.approval_id, approved }) }); await refreshTask(); } catch (error) { showError(error); } }
 $('approve').onclick = () => decide(true);
 $('reject').onclick = () => decide(false);

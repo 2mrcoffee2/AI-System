@@ -39,7 +39,7 @@ class Workspace:
             if name == ".git":
                 raise ToolError("Это служебная область: доступ к метаданным запрещён.")
             if name == ".env" or (name.startswith(".env.") and name not in PUBLIC_ENV_TEMPLATES):
-                raise ToolError("Доступ к секретам запрещён.")
+                raise ToolError("Доступ к секретам запрещён. Для шаблона используйте config.example.yaml или .env.example.")
         p = (self.root / rel).resolve()
         if p != self.root and self.root not in p.parents:
             raise ToolError(f"Путь {rel} выходит за пределы рабочей папки.")
@@ -107,9 +107,11 @@ class Workspace:
         finally:
             os.close(descriptor)
 
-    def assert_no_secrets(self) -> None:
+    def assert_no_secrets(self, *, reject_git: bool = False) -> None:
         """Не монтировать в песочницу рабочую папку с секретными env-файлами."""
         for path in self.root.rglob("*"):
             name = path.name.casefold()
+            if reject_git and name == ".git":
+                raise ToolError("Для запуска команды без доступа к .git используйте mirror-проект.")
             if name == ".env" or name.startswith(".env.") and name not in PUBLIC_ENV_TEMPLATES:
                 raise ToolError(f"Секретный файл {path.relative_to(self.root)} находится в рабочей папке.")

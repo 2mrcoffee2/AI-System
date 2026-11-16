@@ -9,9 +9,11 @@ import json
 import os
 import re
 import shlex
+import sqlite3
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -27,7 +29,7 @@ from fastapi.responses import (
 )
 from pydantic import BaseModel, Field
 
-from .engine import HANDLED_ERRORS, TaskService
+from .engine import HANDLED_ERRORS, ApprovalExpired, TaskService
 from .panel_media import PanelMedia, installed_roles, media_routes
 from .paths import ProjectPathError, to_windows_path, to_wsl_path
 from .project import ProjectRegistry
@@ -68,16 +70,19 @@ class SyncDecision(BaseModel):
 
 
 class _Approval:
-    def __init__(self, name: str, arguments: dict):
+    def __init__(self, name: str, arguments: dict, timeout_s: float):
         self.id = uuid.uuid4().hex
         self.name = name
         self.arguments = arguments
         self.answer: bool | None = None
         self.ready = threading.Event()
+        self.deadline = time.monotonic() + timeout_s
 
 
 class PanelWorker:
     """Один поток исполнения; подтверждения и отмена приходят через API."""
+
+    approval_timeout_s = 300
 
     def __init__(self, router, data_dir: Path, image_providers=None):
         self.router = router
@@ -90,6 +95,9 @@ class PanelWorker:
         self.wake = threading.Event()
         self.stop_event = threading.Event()
         self.thread: threading.Thread | None = None
+        self.last_poll_at: str | None = None
+        self.claim_error = False
+        self.active_task_id: str | None = None
         self.media = PanelMedia(self, image_providers)
 
     def start(self) -> None:
@@ -149,13 +157,38 @@ class PanelWorker:
 
     def approvals(self, task_id: str) -> list[dict]:
         with self.lock:
-            return [{"approval_id": item.id, "name": item.name, "arguments": item.arguments}
+            return [{"approval_id": item.id, "name": item.name, "arguments": item.arguments,
+                     "remaining_s": max(0, int(item.deadline - time.monotonic()))}
                     for key, item in self.pending.items() if key == task_id]
+
+    def health(self) -> dict:
+        alive = self.thread is not None and self.thread.is_alive()
+        return {"alive": alive, "last_poll_at": self.last_poll_at,
+                "state": ("stopped" if not alive else "stopping" if self.stop_event.is_set() else
+                          "sqlite_retry" if self.claim_error else "busy" if self.active_task_id else "polling")}
+
+    def queue_status(self, task: dict) -> dict:
+        health = self.health()
+        with self.store.connection() as db:
+            if db.execute("SELECT 1 FROM panel_jobs WHERE task_id=?", (task["id"],)).fetchone() is None:
+                return {"reason": "cli_queue", "blocker": None, "last_poll_at": None}
+            blocker = db.execute("""SELECT id,status,project_id,kind FROM tasks
+                WHERE id != ? AND status IN ('running','awaiting_approval','cancel_requested','pause_requested')
+                AND (id=? OR project_id=?) ORDER BY (id=?) DESC, created,id LIMIT 1""",
+                (task["id"], self.active_task_id, task["project_id"], self.active_task_id)).fetchone()
+        reason = health["state"]
+        if blocker is not None:
+            reason = "approval" if blocker["status"] == "awaiting_approval" else "active_task"
+        if health["state"] in {"stopped", "stopping", "sqlite_retry"}:
+            reason = health["state"]
+        return {"reason": reason, "blocker": dict(blocker) if blocker else None,
+                "last_poll_at": health["last_poll_at"]}
 
     def decide(self, task_id: str, decision: ApprovalDecision) -> bool:
         with self.lock:
             approval = self.pending.get(task_id)
-            if not approval or approval.id != decision.approval_id or approval.ready.is_set():
+            if (not approval or approval.id != decision.approval_id or approval.ready.is_set()
+                    or time.monotonic() >= approval.deadline):
                 return False
             approval.answer = decision.approved
             approval.ready.set()
@@ -180,7 +213,7 @@ class PanelWorker:
         arguments = dict(arguments)
         if name in {"write_file", "edit_file"}:
             arguments["preview_diff"] = self._preview_diff(task_id, name, arguments)
-        approval = _Approval(name, arguments)
+        approval = _Approval(name, arguments, self.approval_timeout_s)
         with self.lock:
             if self.stop_event.is_set() or not self.store.transition(
                     task_id, "awaiting_approval", expected={"running"}):
@@ -188,12 +221,15 @@ class PanelWorker:
             self.pending[task_id] = approval
         with self.store.connection() as db:
             self.store._event(db, task_id, "approval", {"id": approval.id, "name": name})
-        while not approval.ready.wait(0.5):
-            if self.stop_event.is_set() or self.cancel_events[task_id].is_set():
-                break
+        approval.ready.wait(max(0, approval.deadline - time.monotonic()))
         with self.lock:
             self.pending.pop(task_id, None)
+            expired = (not approval.ready.is_set() and not self.stop_event.is_set()
+                       and not self.cancel_events[task_id].is_set())
             self.store.transition(task_id, "running", expected={"awaiting_approval"})
+            if expired:
+                self.media.event(task_id, "approval_expired", {"name": name})
+                raise ApprovalExpired("Истёк срок подтверждения. Действие пропущено.")
             return approval.answer is True and not self.stop_event.is_set() and not self.cancel_events[task_id].is_set()
 
     def _preview_diff(self, task_id: str, name: str, arguments: dict) -> str:
@@ -226,38 +262,50 @@ class PanelWorker:
 
     def _loop(self) -> None:
         while not self.stop_event.is_set():
-            row = self.store.claim_next(panel_only=True)
+            self.last_poll_at = self.store.now()
+            try:
+                row = self.store.claim_next(panel_only=True)
+            except sqlite3.OperationalError:
+                self.claim_error = True
+                self.stop_event.wait(0.5)
+                continue
+            self.claim_error = False
             if row is None:
                 self.wake.wait(0.5)
                 self.wake.clear()
                 continue
             task_id = row["id"]
-            with self.store.connection() as db:
-                job = db.execute("SELECT * FROM panel_jobs WHERE task_id=?", (task_id,)).fetchone()
-            if job is None:
-                self.store.transition(task_id, "interrupted")
-                continue
+            self.active_task_id = task_id
             with self.lock:
                 cancel = self.cancel_events.setdefault(task_id, threading.Event())
-            self._run_job(row, job, cancel)
+            try:
+                self._run_job(row, cancel)
+            finally:
+                self.active_task_id = None
 
-    def _run_job(self, row, job, cancel):
+    def _run_job(self, row, cancel):
         task_id = row["id"]
         # Внешний адаптер может бросить неизвестный класс исключения. После
         # фиксации исхода не выводим его текст из потока и обслуживаем очередь.
         with suppress(Exception):
             try:
                 if not cancel.is_set() and not self.stop_event.is_set():
+                    with self.store.connection() as db:
+                        job = db.execute("SELECT * FROM panel_jobs WHERE task_id=?", (task_id,)).fetchone()
+                    if job is None:
+                        raise LookupError("Задание исчезло из очереди")
                     self._execute(row, job, cancel)
             except HANDLED_ERRORS as error:
                 if not cancel.is_set() and not self.stop_event.is_set():
-                    self.media.event(task_id, "error", {"type": type(error).__name__})
-                    self.store.transition(task_id, "error" if row["kind"] == "code" else "failed",
-                                          expected={"running", "awaiting_approval"})
+                    self.store.fail_active(task_id, type(error).__name__,
+                                           status="error" if row["kind"] == "code" else "failed")
             finally:
                 with self.lock:
-                    self._settle(task_id, cancel, sys.exception())
-                    self.cancel_events.pop(task_id, None)
+                    try:
+                        self._settle(task_id, cancel, sys.exception())
+                    finally:
+                        self.cancel_events.pop(task_id, None)
+                        self.pending.pop(task_id, None)
 
     def _execute(self, row, job, cancel):
         task_id = row["id"]
@@ -273,7 +321,8 @@ class PanelWorker:
                 confirm=lambda name, args: self._confirm(task_id, name, args),
                 autonomy=options.get("autonomy", "ask-risky"),
                 max_steps=options.get("max_steps", 24), timeout_s=options.get("timeout_s", 1800),
-                sandbox_image=image, cancel_event=cancel, interrupt_event=self.stop_event)
+                sandbox_image=image, cancel_event=cancel, interrupt_event=self.stop_event,
+                read_only_workspace=True)
         else:
             final = self.media.run(row, options, cancel)
             self.store.transition(task_id, final, expected={"running"})
@@ -371,6 +420,10 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             return {"backend": "ok", "ollama": "недоступна"}
         return {"backend": "ok", "ollama": "доступна"}
 
+    @app.get("/worker", dependencies=[Depends(authorize)])
+    def worker_status() -> dict:
+        return worker.health()
+
     @app.post("/projects", dependencies=[Depends(authorize)])
     def add_project(project: NewProject) -> dict:
         try:
@@ -451,6 +504,8 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
 
     @app.post("/tasks", dependencies=[Depends(authorize)])
     def create_task(task: NewTask) -> dict:
+        if worker.thread is not None and not worker.thread.is_alive():
+            raise HTTPException(503, "Worker панели остановлен. Перезапустите сервер.")
         try:
             return {"id": worker.add(task)}
         except KeyError as error:
@@ -483,12 +538,23 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             task = worker.store.task(task_id)
         except KeyError as error:
             raise HTTPException(404, "Задача не найдена") from error
+        if task["status"] == "queued":
+            task["queue"] = worker.queue_status(task)
         with worker.store.connection() as db:
-            active = db.execute("SELECT payload FROM actions WHERE task_id=? AND status='running' "
-                                "ORDER BY rowid DESC LIMIT 1", (task_id,)).fetchone()
-        action = json.loads(active["payload"]) if active else None
-        stage = ({key: action[key] for key in ("stage", "step", "tool") if key in action}
+            active = db.execute("""SELECT payload, (SELECT timestamp FROM events
+                WHERE events.task_id=actions.task_id AND component='action'
+                AND json_extract(events.payload,'$.action_id')=actions.id ORDER BY sequence LIMIT 1) AS started
+                FROM actions WHERE task_id=? AND status='running' ORDER BY rowid DESC LIMIT 1""",
+                (task_id,)).fetchone()
+        action = json.loads(active["payload"]) if active and task["status"] in {
+            "running", "awaiting_approval", "cancel_requested"} else None
+        stage = ({key: action[key] for key in ("stage", "step", "tool", "role") if key in action}
                  if action else None)
+        if active and stage is not None:
+            task["action_started"] = active["started"]
+        if task["status"] in {"error", "failed"}:
+            detail = worker.media.latest(task_id, "error")
+            task["error_type"] = detail.get("type") if detail else None
         if task["kind"] != "code":
             return {**task, "approvals": [], "current_action": worker.media.latest(task_id, "stage"), "report": None,
                     "media_result": worker.media.result(task_id)}

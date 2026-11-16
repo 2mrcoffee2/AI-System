@@ -26,6 +26,10 @@ class OllamaUnavailable(AgentOSError):
     """Ollama не отвечает по адресу из config.yaml."""
 
 
+class OllamaTimeout(AgentOSError):
+    """Истёк тайм-аут обращения к Ollama."""
+
+
 class ModelNotInstalled(AgentOSError):
     """Модель из конфига не установлена в Ollama."""
 
@@ -136,7 +140,7 @@ class Router:
                 f"Из WSL нужен режим networkingMode=mirrored. ({e})"
             ) from e
         except httpx.TimeoutException as e:
-            raise AgentOSError(f"Тайм-аут {timeout:.0f} с на {path}") from e
+            raise OllamaTimeout(f"Тайм-аут {timeout:.0f} с на {path}") from e
         if r.status_code == 404:
             raise ModelNotInstalled(f"Ollama ответила 404 на {path}: {r.text[:300]}")
         if r.status_code >= 400:

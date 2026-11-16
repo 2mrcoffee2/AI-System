@@ -42,6 +42,33 @@ HANDLED_ERRORS = (AgentOSError, ToolError, OSError, ValueError, TypeError, Runti
                   KeyError, IndexError, AttributeError, StopIteration, sqlite3.Error,
                   httpx.HTTPError, subprocess.SubprocessError)
 
+CONFIG_POLICY = (
+    "Секретные .env и .env.* недоступны. Если пользователю надо заполнить URL или ключ, "
+    "создай config.example.yaml или .env.example с пустым значением. Не выдумывай секреты. "
+    "У песочницы нет сети. Для сетевого скрипта отдели запуск у пользователя от разработки "
+    "и проверяй обработку ответов на локальных тестовых данных."
+)
+
+
+class ApprovalExpired(ToolError):
+    """Действие не выполнено: истёк срок подтверждения панели."""
+
+
+def _write_path_error(workspace, name, args):
+    if name not in {"write_file", "edit_file"}:
+        return None
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            return None
+    if isinstance(args, dict) and isinstance(args.get("path"), str):
+        try:
+            workspace.resolve(args["path"], writable=True)
+        except ToolError as error:
+            return str(error)
+    return None
+
 
 class FinishArgs(BaseModel):
     summary: str = Field(description="Итог выполненной задачи")
@@ -87,7 +114,7 @@ class TaskService:
             executor_factory=None, verify="auto", max_verify_attempts=3, resume=None,
             autonomy="autonomous-in-sandbox", confirm=None, workspace=None, think=None,
             use_memory=True, web_client=None, cancel_event=None, interrupt_event=None,
-            sandbox_image=None, project_id=None):
+            sandbox_image=None, project_id=None, read_only_workspace=False):
         if autonomy not in {"ask-always", "ask-risky", "autonomous-in-sandbox"}:
             raise ValueError("Неизвестный уровень автономности")
         task = resume or self.store.create(request, criteria, project_id=project_id)
@@ -162,12 +189,14 @@ class TaskService:
                               FindToolArgs, find_tool))
         sb = self.router.cfg.sandbox
         executor = executor_factory(ws) if executor_factory else build_executor(self.router.cfg, ws)
-        if sandbox_image and isinstance(executor, DockerExecutor):
-            executor = DockerExecutor(ws, sandbox_image, sb.memory, sb.cpus, sb.allow_network)
+        if (sandbox_image or read_only_workspace) and isinstance(executor, DockerExecutor):
+            executor = DockerExecutor(ws, sandbox_image or executor.image, sb.memory, sb.cpus,
+                                      sb.allow_network, read_only_workspace=read_only_workspace)
         register_shell_tools(reg, executor, sb.default_timeout_s, sb.max_timeout_s)
         if isinstance(executor, DockerExecutor):
-            register_dependency_tool(reg, DependencyBroker(self.router.cfg, executor,
-                                                           self.root / "wheelhouse"))
+            if not read_only_workspace:
+                register_dependency_tool(reg, DependencyBroker(self.router.cfg, executor,
+                                                               self.root / "wheelhouse"))
             if executor.image == "agentos-sandbox:3d":
                 register_scene_tools(reg, SceneTools(ws, executor))
         reg.register(Tool("finish", "Сообщить итог задачи; успех будет проверен командой.",
@@ -187,10 +216,21 @@ class TaskService:
         repeat_count = 0
         error_streak = 0
         verify_attempts = 0
+        policy = CONFIG_POLICY
+        if read_only_workspace:
+            policy += (" Файлы проекта меняй через write_file и edit_file. "
+                       "Контейнер читает проект, временные результаты сохраняй в /tmp.")
+        if not messages or messages[0]["role"] != "system":
+            messages.insert(0, {"role": "system", "content": policy})
+        elif CONFIG_POLICY not in messages[0]["content"]:
+            messages[0] = {**messages[0], "content": messages[0]["content"] + "\n" + policy}
         try:
             if start_step == 0:
-                plan_action = self.store.begin_action(task, {"stage": "plan"})
-                plan = self.router.chat(role, [{"role": "user", "content": "Составь краткий план и критерии проверки задачи: " + request + "\n" + criteria}], num_predict=512)
+                plan_action = self.store.begin_action(task, {"stage": "plan", "role": role})
+                plan = self._observed_chat(role=role, task=task, stage="plan", messages=[
+                    {"role": "system", "content": CONFIG_POLICY},
+                    {"role": "user", "content": "Составь краткий план и критерии проверки задачи: " + request + "\n" + criteria},
+                ], num_predict=512)
                 self.store.finish_action(plan_action, {"plan": plan.content})
                 messages.append({"role": "user", "content": "План: " + plan.content})
             for step in range(start_step, start_step + max_steps):
@@ -248,7 +288,10 @@ class TaskService:
                                           or (autonomy == "ask-always" and (project.is_open or not web_request))
                                           or (autonomy == "ask-risky" and (project.is_open or not web_request)
                                               and bool(tool and tool.risky or name in active_generated)))
-                        if needs_approval and not (confirm and confirm(name, args)):
+                        path_error = _write_path_error(ws, name, args)
+                        if path_error:
+                            result = ToolResult(False, path_error)
+                        elif needs_approval and not (confirm and confirm(name, args)):
                             result = ToolResult(False, "Действие отклонено человеком. Выберите другой путь.")
                         elif name in active_generated and generated is not None:
                             try:
@@ -323,7 +366,7 @@ class TaskService:
                     from .orchestrator import Spec
                     from .solved import RunChecks, is_solved
 
-                    initial = snaps._git("rev-list", "--max-parents=0", "HEAD").strip()
+                    initial = snaps.baseline()
                     diff = snaps.diff_since(initial)
                     spec = Spec(goal=request or "Проверить задачу",
                                 acceptance_criteria=[criteria] if criteria else [])
@@ -354,9 +397,7 @@ class TaskService:
             self.store.transition(task, "context_exhausted")
             return task
         except HANDLED_ERRORS as exc:
-            with self.store.connection() as db:
-                self.store._event(db, task, "error", {"type": type(exc).__name__})
-            self.store.transition(task, "error")
+            self.store.fail_active(task, type(exc).__name__)
             return task
         finally:
             unexpected = sys.exception()
@@ -364,7 +405,9 @@ class TaskService:
                 with self.store.connection() as db:
                     self.store._event(db, task, "error", {"type": type(unexpected).__name__})
                 self.store.transition(task, "error")
-            if use_memory:
+            if use_memory and self.store.task(task)["status"] not in {
+                "error", "cancel_requested", "cancelled", "interrupted",
+            }:
                 self._remember(task, request, messages)
 
     def _remember(self, task: str, request: str, messages: list[dict]) -> None:

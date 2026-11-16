@@ -82,8 +82,9 @@ class LocalExecutor(Executor):
 
 class DockerExecutor(Executor):
     def __init__(self, ws: Workspace, image: str, memory: str = "2g", cpus: float = 2.0,
-                 allow_network: bool = False):
+                 allow_network: bool = False, *, read_only_workspace: bool = False):
         self.ws, self.image, self.memory, self.cpus, self.allow_network = ws, image, memory, cpus, allow_network
+        self.read_only_workspace = read_only_workspace
 
     def build_command(self, cmd: str, name: str, *,
                       readonly_mounts: list[tuple[Path, str]] | None = None,
@@ -102,7 +103,11 @@ class DockerExecutor(Executor):
             "-w", "/work",
         ]
         if mount_workspace:
-            args += ["-v", f"{self.ws.root}:/work"]
+            mode = ":ro" if self.read_only_workspace else ""
+            args += ["-v", f"{self.ws.root}:/work{mode}"]
+        if self.read_only_workspace:
+            args += ["-e", "RUFF_CACHE_DIR=/tmp/ruff", "-e", "MYPY_CACHE_DIR=/tmp/mypy",
+                     "-e", "PYTEST_ADDOPTS=-p no:cacheprovider"]
         if not self.allow_network:
             args += ["--network", "none"]
         for source, target in readonly_mounts or []:
@@ -173,7 +178,7 @@ class DockerExecutor(Executor):
         return ExecResult(result.returncode, result.stdout, result.stderr)
 
     def run(self, cmd: str, timeout_s: int) -> ExecResult:
-        self.ws.assert_no_secrets()
+        self.ws.assert_no_secrets(reject_git=self.read_only_workspace)
         name = f"agentos-{uuid.uuid4().hex[:8]}"
         try:
             p = subprocess.run(

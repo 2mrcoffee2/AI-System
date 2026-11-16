@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from agentos.tools import DockerExecutor, Workspace
+from agentos.tools.base import ToolError
 
 pytestmark = pytest.mark.docker
 
@@ -29,6 +30,21 @@ def test_python_sandbox_runtime_contract(tmp_path):
     remaining = subprocess.run(["docker", "ps", "--filter", "name=agentos-", "--format", "{{.Names}}"],
                                capture_output=True, text=True, check=True)
     assert not remaining.stdout.strip()
+
+
+def test_panel_sandbox_mount_is_read_only_and_checks_still_run(tmp_path):
+    ws = Workspace(tmp_path / "direct")
+    with ws.open_file("test_probe.py", "w") as stream:
+        stream.write("def test_probe():\n    assert True\n")
+    executor = DockerExecutor(ws, "agentos-sandbox:py", read_only_workspace=True)
+    assert executor.run("python -m pytest -q && ruff check .", 20).exit_code == 0
+    assert executor.run("touch .env", 20).exit_code != 0
+    assert executor.run("mkdir .git", 20).exit_code != 0
+    assert not (ws.root / ".env").exists()
+    assert not (ws.root / ".git").exists()
+    (ws.root / ".git").mkdir()
+    with pytest.raises(ToolError, match="mirror"):
+        executor.run("test ! -e .git", 20)
 
 
 @pytest.mark.parametrize("name,payload", [

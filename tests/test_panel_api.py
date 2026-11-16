@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sqlite3
 import threading
 import time
 
@@ -11,6 +12,8 @@ from fastapi.testclient import TestClient
 from agentos.config import Config
 from agentos.panel import ApprovalDecision, NewTask, PanelWorker, create_app
 from agentos.paths import ProjectPathError, to_wsl_path
+from agentos.router import ChatResult, OllamaTimeout, OllamaUnavailable
+from agentos.tools.sandbox import ExecResult
 
 
 class FakeRouter:
@@ -273,6 +276,7 @@ def test_task_list_and_events_stay_with_project(tmp_path):
     events = app.state.worker.store.events(first)
     assert [row["task_id"] for row in events] == [first]
     assert events[0]["sequence"] < app.state.worker.store.events(second)[0]["sequence"]
+    app.state.worker.store.transition(first, "running")
     action = app.state.worker.store.begin_action(first, {"stage": "tool", "step": 2,
                                                         "tool": "write_file", "arguments": {"content": "private"}})
     detail = client.get(f"/tasks/{first}", headers=headers).json()
@@ -280,6 +284,174 @@ def test_task_list_and_events_stay_with_project(tmp_path):
     assert "private" not in str(detail)
     app.state.worker.store.finish_action(action, {"ok": True})
     assert client.get(f"/tasks/{first}", headers=headers).json()["current_action"] is None
+
+
+def test_queue_reports_other_project_approval_then_continues(tmp_path, monkeypatch):
+    app = create_app(FakeRouter(), tmp_path, token="test-token")
+    worker = app.state.worker
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer test-token", "Host": "localhost"}
+    first = worker.add(NewTask(request="старое задание"))
+    second = worker.add(NewTask(request="следующее задание"))
+    assert client.get("/worker", headers={"Host": "localhost"}).status_code == 401
+    assert client.get(f"/tasks/{second}", headers=headers).json()["queue"]["reason"] == "stopped"
+    monkeypatch.setattr(worker, "approval_timeout_s", 0.8)
+    executed = []
+
+    def run(self, **options):
+        task = options["resume"]
+        if task == first:
+            worker.store.begin_action(task, {"stage": "tool", "tool": "write_file"})
+            if options["confirm"]("write_file", {"path": "out.py", "content": "x=1"}):
+                executed.append(task)
+        worker.store.transition(task, "done")
+
+    monkeypatch.setattr("agentos.panel.TaskService.run", run)
+    worker.start()
+    try:
+        for _ in range(100):
+            if worker.approvals(first):
+                break
+            time.sleep(.01)
+        approval = worker.approvals(first)[0]
+        queue = client.get(f"/tasks/{second}", headers=headers).json()["queue"]
+        assert queue["reason"] == "approval"
+        assert queue["blocker"]["id"] == first
+        assert queue["last_poll_at"]
+        worker.thread.join(timeout=1.5)
+        failed = client.get(f"/tasks/{first}", headers=headers).json()
+        assert failed["status"] == "error"
+        assert failed["error_type"] == "ApprovalExpired"
+        assert failed["current_action"] is None
+        assert any(event["component"] == "approval_expired" for event in worker.store.events(first))
+        assert not worker.decide(first, ApprovalDecision(approval_id=approval["approval_id"], approved=True))
+        assert worker.store.task(second)["status"] == "done"
+        assert not executed
+    finally:
+        worker.stop()
+
+
+def test_post_rejects_stopped_worker_instead_of_silently_queuing(tmp_path):
+    app = create_app(FakeRouter(), tmp_path, token="test-token")
+    worker = app.state.worker
+    worker.thread = threading.Thread()
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer test-token", "Host": "localhost"}
+    assert client.get("/worker", headers=headers).json()["alive"] is False
+    assert client.post("/tasks", headers=headers, json={"request": "тест"}).status_code == 503
+    assert client.get("/tasks", headers=headers).json() == []
+
+
+def test_worker_retries_sqlite_operational_error(tmp_path, monkeypatch):
+    worker = PanelWorker(FakeRouter(), tmp_path)
+    task = worker.add(NewTask(request="очередь переживает SQLite"))
+    claimed = worker.store.claim_next
+    retry = threading.Event()
+
+    def claim(**options):
+        if not retry.is_set():
+            raise sqlite3.OperationalError("database is locked")
+        return claimed(**options)
+
+    def run(self, **options):
+        worker.store.transition(options["resume"], "done")
+
+    monkeypatch.setattr(worker.store, "claim_next", claim)
+    monkeypatch.setattr("agentos.panel.TaskService.run", run)
+    worker.start()
+    try:
+        for _ in range(100):
+            if worker.health()["state"] == "sqlite_retry":
+                break
+            time.sleep(.01)
+        assert worker.health()["state"] == "sqlite_retry"
+        assert worker.queue_status(worker.store.task(task))["reason"] == "sqlite_retry"
+        retry.set()
+        for _ in range(200):
+            if worker.store.task(task)["status"] == "done":
+                break
+            time.sleep(.01)
+        assert worker.store.task(task)["status"] == "done"
+        assert worker.health()["alive"]
+    finally:
+        worker.stop()
+
+
+@pytest.mark.parametrize("model_error", [OllamaUnavailable, OllamaTimeout])
+def test_plan_error_settles_action_and_ui_reason(tmp_path, model_error):
+    class BrokenModel(FakeRouter):
+        def chat(self, *_args, **_kwargs):
+            raise model_error("synthetic-private-text")
+
+    app = create_app(BrokenModel(), tmp_path, token="test-token")
+    headers = {"Authorization": "Bearer test-token", "Host": "localhost"}
+    with TestClient(app) as client:
+        task = client.post("/tasks", headers=headers, json={"request": "тест"}).json()["id"]
+        for _ in range(120):
+            detail = client.get(f"/tasks/{task}", headers=headers).json()
+            if detail["status"] == "error":
+                break
+            time.sleep(.01)
+        assert detail["status"] == "error"
+        assert detail["current_action"] is None
+        assert detail["error_type"] == model_error.__name__
+        with app.state.worker.store.connection() as db:
+            assert db.execute("SELECT status FROM actions WHERE task_id=?", (task,)).fetchone()[0] == "finished"
+        journal = client.get(f"/tasks/{task}/journal", headers=headers).text
+        assert "synthetic-private-text" not in journal
+
+
+@pytest.mark.security
+def test_direct_task_writes_safe_template_visible_through_api(tmp_path, monkeypatch):
+    drive = tmp_path / "allowed"
+    source = drive / "project"
+    source.mkdir(parents=True)
+
+    class ScriptedModel(FakeRouter):
+        def chat(self, _role, messages, **_kwargs):
+            assert ".env.example" in messages[0]["content"]
+            calls = [{"function": {"name": name, "arguments": args}} for name, args in (
+                ("write_file", {"path": ".env", "content": "CHANNEL_URL="}),
+                ("write_file", {"path": "config.example.yaml", "content": 'channel_url: ""\\n'}),
+                ("finish", {"summary": "готово", "success": True}),
+            )]
+            return ChatResult("coder", "fake", "план", raw={"message": {
+                "role": "assistant", "content": "готово", "tool_calls": calls}})
+
+    def run(executor, _cmd, _timeout):
+        assert executor.ws.root == source
+        assert executor.read_only_workspace
+        return ExecResult(0, "", "")
+
+    monkeypatch.setattr("agentos.tools.sandbox.DockerExecutor.run", run)
+    monkeypatch.setattr("agentos.critic.review_step", lambda *args, **kwargs: type("Verdict", (), {
+        "passed": True, "issues": []})())
+    monkeypatch.setattr("agentos.project.to_wsl_path", lambda path, **_: source if path.endswith("project") else drive)
+    monkeypatch.setattr("agentos.project.to_windows_path", lambda path: "D:\\\\allowed\\\\project" if path == source else "D:\\\\allowed")
+    app = create_app(ScriptedModel(), tmp_path / "data", token="test-token")
+    app.state.worker.projects.allow_root(r"D:\allowed")
+    headers = {"Authorization": "Bearer test-token", "Host": "localhost"}
+    with TestClient(app) as client:
+        project = client.post("/projects", headers=headers, json={
+            "path": r"D:\allowed\project", "name": "direct", "mode": "direct",
+        }).json()["id"]
+        task = client.post("/tasks", headers=headers, json={
+            "request": "Сделай .env для ссылки", "project_id": project, "verify": "true",
+            "autonomy": "autonomous-in-sandbox",
+        }).json()["id"]
+        for _ in range(180):
+            detail = client.get(f"/tasks/{task}", headers=headers).json()
+            if detail["status"] == "done":
+                break
+            time.sleep(.01)
+        assert detail["status"] == "done"
+        files = client.get(f"/projects/{project}/files", headers=headers).json()["entries"]
+        assert "config.example.yaml" in files
+        assert (source / "config.example.yaml").is_file()
+        assert not (source / ".env").exists()
+        diff = client.get(f"/tasks/{task}/changes", headers=headers).json()
+        assert "config.example.yaml" in diff["diff"]
+        assert diff["report"] is None
 
 
 def test_panel_uses_text_insertion_for_untrusted_content():
