@@ -73,7 +73,15 @@
 
 ## Модули и хранилище
 
-`agentos/config.py`, `router.py`, `engine.py` задают настройки, Ollama и цикл агента. `agentos/tools/` содержит файловые операции, Docker без сети и git-снапшоты вне рабочей папки. `state.py` хранит задачи, действия, события, чекпоинты, шаги, сводки, рецепты и использование инструментов в SQLite (схема 9). `orchestrator.py`, `planner.py`, `execution.py`, `critic.py`, `escalation.py`, `delivery.py` реализуют путь от запроса до отчёта и архива.
+16 ноября 2026 года в панели добавлены разделы «Код», «3D», «Изображения и арт».
+Схема SQLite 10 добавляет вид работы и параметры панели. Старые задачи
+сохраняют историю и получают вид `code`. Браузерный smoke во временном
+mirror-проекте прошёл до отчёта с тестовым исполнителем. В 3D проверено
+предупреждение об отсутствующем Docker-образе, в 2D — состояние пустого
+реестра. Полный pytest в WSL дал 191 passed, Ruff чист. Семь Docker-интеграций
+и проверка песочницы прошли. Живой рендер и генерация 2D ожидают установленных сред.
+
+`agentos/config.py`, `router.py`, `engine.py` задают настройки, Ollama и цикл агента. `agentos/tools/` содержит файловые операции, Docker без сети и git-снапшоты вне рабочей папки. `state.py` хранит задачи, действия, события, чекпоинты, шаги, сводки, рецепты и использование инструментов в SQLite. `orchestrator.py`, `planner.py`, `execution.py`, `critic.py`, `escalation.py`, `delivery.py` реализуют путь от запроса до отчёта и архива.
 
 `memory.py`, `code_index.py`, `recipes.py` отвечают за поиск и память. `forge.py`, `tool_forge.py`, `generated_registry.py`, `tool_lifecycle.py` — за сгенерированные инструменты. `web_tools.py`, `docs_research.py`, `cloud.py` — за внешний поиск, документы и подтверждаемое облако. `panel.py` и `panel.html` — за локальную панель. `dependencies.py` — за пакеты. `scene_tools.py`, `scene_pipeline.py`, `photo_scene.py` — за 3D. `communications.py`, `drafting.py`, `outbox.py`, `connectors.py` — за контакты и сообщения в отдельной БД.
 
