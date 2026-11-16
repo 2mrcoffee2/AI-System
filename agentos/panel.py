@@ -13,20 +13,28 @@ import subprocess
 import sys
 import threading
 import uuid
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    StreamingResponse,
+)
 from pydantic import BaseModel, Field
 
 from .engine import HANDLED_ERRORS, TaskService
+from .panel_media import PanelMedia, installed_roles, media_routes
 from .paths import ProjectPathError, to_windows_path, to_wsl_path
 from .project import ProjectRegistry
-from .state import Store
-from .tools import Workspace
+from .state import STATES, Store
+from .tools import Snapshots, Workspace
 from .tools.base import ToolError
+from .tools.sandbox import image_for_stack
 
 
 class NewTask(BaseModel):
@@ -36,6 +44,10 @@ class NewTask(BaseModel):
     role: str = Field(default="coder", pattern="^(fast|coder|heavy)$")
     verify: str = Field(default="auto", max_length=500)
     project_id: str | None = None
+    stack: str = Field(default="python", pattern="^(python|node|build-tools)$")
+    max_steps: int = Field(default=24, ge=1, le=100)
+    timeout_s: int = Field(default=1800, ge=10, le=3600)
+    autonomy: str = Field(default="ask-risky", pattern="^(ask-always|ask-risky|autonomous-in-sandbox)$")
 
 
 class NewProject(BaseModel):
@@ -67,7 +79,7 @@ class _Approval:
 class PanelWorker:
     """Один поток исполнения; подтверждения и отмена приходят через API."""
 
-    def __init__(self, router, data_dir: Path):
+    def __init__(self, router, data_dir: Path, image_providers=None):
         self.router = router
         self.data_dir = data_dir
         self.store = Store(data_dir / "state.sqlite")
@@ -78,17 +90,15 @@ class PanelWorker:
         self.wake = threading.Event()
         self.stop_event = threading.Event()
         self.thread: threading.Thread | None = None
-        with self.store.connection() as db:
-            db.execute("""CREATE TABLE IF NOT EXISTS panel_jobs(
-                task_id TEXT PRIMARY KEY REFERENCES tasks(id),
-                role TEXT NOT NULL, verify TEXT NOT NULL)""")
+        self.media = PanelMedia(self, image_providers)
 
     def start(self) -> None:
         if self.thread and self.thread.is_alive():
             return
+        self.stop_event.clear()
         self.store.recover(panel_only=True)
         with self.store.connection() as db:
-            rows = db.execute("""SELECT id FROM tasks WHERE status='interrupted'
+            rows = db.execute("""SELECT id FROM tasks WHERE status='interrupted' AND kind='code'
                 AND id IN (SELECT task_id FROM panel_jobs)
                 AND NOT EXISTS (SELECT 1 FROM actions WHERE task_id=tasks.id AND status='unknown')""").fetchall()
         for row in rows:
@@ -110,14 +120,30 @@ class PanelWorker:
         project = self.projects.show(task.project_id) if task.project_id else None
         if project and project["archived"]:
             raise ValueError("Архивный проект недоступен")
-        task_id = self.store.create(task.request, task.criteria, project_id=task.project_id)
-        if not project:
-            workspace = self.data_dir / "projects" / task_id
-            workspace.mkdir(parents=True, exist_ok=True)
-            (workspace / ".agentos-project.yaml").write_text(
-                f"mode: {task.mode}\n", encoding="utf-8", newline="\n")
+        if project:
+            self.projects.workspace_path(project)
+        if self.router.cfg.sandbox.mode != "docker" or self.router.cfg.sandbox.allow_network:
+            raise ValueError("Панель требует Docker-песочницу без сети")
+        if task.role not in self.router.cfg.roles:
+            raise ValueError("Роль отсутствует в конфигурации Ollama")
+        return self.enqueue(task.request, task.criteria, task.project_id, "code", task.model_dump())
+
+    def enqueue(self, request, criteria, project_id, kind, options, reference=None):
         with self.store.connection() as db:
-            db.execute("INSERT INTO panel_jobs VALUES(?,?,?)", (task_id, task.role, task.verify))
+            task_id = self.store.insert_task(db, request, criteria, project_id, kind)
+            if kind == "code" and project_id is None:
+                workspace = self.data_dir / "projects" / task_id
+                workspace.mkdir(parents=True, exist_ok=True)
+                (workspace / ".agentos-project.yaml").write_text(
+                    f"mode: {options['mode']}\n", encoding="utf-8", newline="\n")
+            if reference is not None:
+                with self.media.workspace(task_id).open_file("reference.png", "xb") as stream:
+                    stream.write(reference)
+            saved = {key: value for key, value in options.items() if key not in {"request", "criteria", "project_id"}}
+            saved["has_reference"] = reference is not None
+            db.execute("INSERT INTO panel_jobs(task_id,role,verify,options) VALUES(?,?,?,?)",
+                       (task_id, options.get("role", "coder"), options.get("verify", "auto"),
+                        json.dumps(saved)))
         self.wake.set()
         return task_id
 
@@ -129,20 +155,17 @@ class PanelWorker:
     def decide(self, task_id: str, decision: ApprovalDecision) -> bool:
         with self.lock:
             approval = self.pending.get(task_id)
-            if not approval or approval.id != decision.approval_id:
+            if not approval or approval.id != decision.approval_id or approval.ready.is_set():
                 return False
             approval.answer = decision.approved
             approval.ready.set()
             return True
 
     def cancel(self, task_id: str) -> None:
-        task = self.store.task(task_id)
-        if task["status"] in {"queued", "interrupted"}:
-            self.store.transition(task_id, "cancelled")
-        elif task["status"] in {"running", "awaiting_approval"}:
-            self.cancel_events.setdefault(task_id, threading.Event()).set()
-            self.store.transition(task_id, "cancel_requested")
         with self.lock:
+            if (not self.store.transition(task_id, "cancelled", expected={"queued", "interrupted"})
+                    and self.store.transition(task_id, "cancel_requested", expected={"running", "awaiting_approval"})):
+                self.cancel_events.setdefault(task_id, threading.Event()).set()
             approval = self.pending.get(task_id)
             if approval:
                 approval.answer = False
@@ -159,8 +182,10 @@ class PanelWorker:
             arguments["preview_diff"] = self._preview_diff(task_id, name, arguments)
         approval = _Approval(name, arguments)
         with self.lock:
+            if self.stop_event.is_set() or not self.store.transition(
+                    task_id, "awaiting_approval", expected={"running"}):
+                return False
             self.pending[task_id] = approval
-        self.store.transition(task_id, "awaiting_approval")
         with self.store.connection() as db:
             self.store._event(db, task_id, "approval", {"id": approval.id, "name": name})
         while not approval.ready.wait(0.5):
@@ -168,16 +193,22 @@ class PanelWorker:
                 break
         with self.lock:
             self.pending.pop(task_id, None)
-        if self.store.task(task_id)["status"] == "awaiting_approval":
-            self.store.transition(task_id, "running")
-        return approval.answer is True and not self.cancel_events[task_id].is_set()
+            self.store.transition(task_id, "running", expected={"awaiting_approval"})
+            return approval.answer is True and not self.stop_event.is_set() and not self.cancel_events[task_id].is_set()
 
     def _preview_diff(self, task_id: str, name: str, arguments: dict) -> str:
         try:
             project_id = self.store.task(task_id)["project_id"]
-            root = self.projects.show(project_id)["wsl_path"] if project_id else self.data_dir / "projects" / task_id
-            target = Workspace(root).resolve(arguments["path"])
-            old = target.read_text(encoding="utf-8") if target.is_file() else ""
+            root = (self.projects.workspace_path(self.projects.show(project_id))
+                    if project_id else self.data_dir / "projects" / task_id)
+            workspace = Workspace(root)
+            target = workspace.resolve(arguments["path"])
+            old = ""
+            if target.is_file():
+                with workspace.open_file(arguments["path"]) as stream:
+                    old = stream.read(256_001)
+                if len(old) > 256_000:
+                    return "Файл слишком велик для предпросмотра"
             if name == "write_file":
                 new = arguments["content"]
             else:
@@ -190,7 +221,7 @@ class PanelWorker:
                                         fromfile="до/" + arguments["path"],
                                         tofile="после/" + arguments["path"])
             return "".join(diff)[:12_000]
-        except (KeyError, OSError, ToolError, UnicodeError) as error:
+        except (KeyError, OSError, ToolError, UnicodeError, ProjectPathError) as error:
             return f"Предпросмотр недоступен: {type(error).__name__}"
 
     def _loop(self) -> None:
@@ -206,39 +237,76 @@ class PanelWorker:
             if job is None:
                 self.store.transition(task_id, "interrupted")
                 continue
-            cancel = self.cancel_events.setdefault(task_id, threading.Event())
-            if cancel.is_set():
-                self.store.transition(task_id, "cancelled")
-                continue
+            with self.lock:
+                cancel = self.cancel_events.setdefault(task_id, threading.Event())
+            self._run_job(row, job, cancel)
+
+    def _run_job(self, row, job, cancel):
+        task_id = row["id"]
+        # Внешний адаптер может бросить неизвестный класс исключения. После
+        # фиксации исхода не выводим его текст из потока и обслуживаем очередь.
+        with suppress(Exception):
             try:
-                service = TaskService(self.router, self.data_dir)
-                service.run(resume=task_id, role=job["role"], verify=job["verify"],
-                            workspace=(None if row["project_id"] else self.data_dir / "projects" / task_id),
-                            confirm=lambda name, args, task_id=task_id: self._confirm(task_id, name, args),
-                            autonomy="ask-risky", cancel_event=cancel,
-                            interrupt_event=self.stop_event)
+                if not cancel.is_set() and not self.stop_event.is_set():
+                    self._execute(row, job, cancel)
             except HANDLED_ERRORS as error:
-                with self.store.connection() as db:
-                    self.store._event(db, task_id, "error", {"type": type(error).__name__})
-                self.store.transition(task_id, "error")
+                if not cancel.is_set() and not self.stop_event.is_set():
+                    self.media.event(task_id, "error", {"type": type(error).__name__})
+                    self.store.transition(task_id, "error" if row["kind"] == "code" else "failed",
+                                          expected={"running", "awaiting_approval"})
             finally:
-                unexpected = sys.exception()
-                if isinstance(unexpected, Exception) and self.store.task(task_id)["status"] == "running":
-                    with self.store.connection() as db:
-                        self.store._event(db, task_id, "error", {"type": type(unexpected).__name__})
-                    self.store.transition(task_id, "error")
-                self.cancel_events.pop(task_id, None)
+                with self.lock:
+                    self._settle(task_id, cancel, sys.exception())
+                    self.cancel_events.pop(task_id, None)
+
+    def _execute(self, row, job, cancel):
+        task_id = row["id"]
+        options = json.loads(job["options"])
+        if row["kind"] == "code":
+            if self.router.cfg.sandbox.mode != "docker" or self.router.cfg.sandbox.allow_network:
+                raise ValueError("Панель требует Docker-песочницу без сети")
+            image = (image_for_stack(options["stack"], self.router.cfg.sandbox.image)
+                     if options.get("stack") else None)
+            TaskService(self.router, self.data_dir).run(
+                resume=task_id, role=job["role"], verify=job["verify"],
+                workspace=(None if row["project_id"] else self.data_dir / "projects" / task_id),
+                confirm=lambda name, args: self._confirm(task_id, name, args),
+                autonomy=options.get("autonomy", "ask-risky"),
+                max_steps=options.get("max_steps", 24), timeout_s=options.get("timeout_s", 1800),
+                sandbox_image=image, cancel_event=cancel, interrupt_event=self.stop_event)
+        else:
+            final = self.media.run(row, options, cancel)
+            self.store.transition(task_id, final, expected={"running"})
+
+    def _settle(self, task_id, cancel, unexpected):
+        active = {"running", "awaiting_approval", "cancel_requested"}
+        if cancel.is_set() and not self.stop_event.is_set():
+            self.store.transition(task_id, "cancelled", expected=active)
+        elif self.stop_event.is_set():
+            self.store.interrupt(task_id, expected=active | {"interrupted"})
+        elif isinstance(unexpected, Exception):
+            self.media.event(task_id, "error", {"type": type(unexpected).__name__})
+            self.store.interrupt(task_id, expected=active)
 
 
 def create_app(router, data_dir: str | Path, token: str | None = None,
-               allowed_hosts: tuple[str, ...] = ("127.0.0.1", "localhost")) -> FastAPI:
+               allowed_hosts: tuple[str, ...] = ("127.0.0.1", "localhost"),
+               image_providers=None) -> FastAPI:
     """Создать API, доступный только с токеном владельца."""
     secret = token or os.environ.get("AGENTOS_PANEL_TOKEN", "")
     if not secret:
         raise ValueError("Задайте AGENTOS_PANEL_TOKEN в .env")
-    worker = PanelWorker(router, Path(data_dir).expanduser().resolve())
+    worker = PanelWorker(router, Path(data_dir).expanduser().resolve(), image_providers)
     projects = ProjectRegistry(worker.store, worker.data_dir, router.cfg)
-    app = FastAPI(title="Agent-OS")
+    @asynccontextmanager
+    async def lifespan(_app):
+        worker.start()
+        try:
+            yield
+        finally:
+            worker.stop()
+
+    app = FastAPI(title="Agent-OS", lifespan=lifespan)
     app.state.worker = worker
 
     @app.middleware("http")
@@ -260,17 +328,22 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
         if not value.startswith("Bearer ") or not hmac.compare_digest(value[7:], secret):
             raise HTTPException(401, "Нужен токен панели")
 
-    @app.on_event("startup")
-    def startup() -> None:
-        worker.start()
-
-    @app.on_event("shutdown")
-    def shutdown() -> None:
-        worker.stop()
+    app.include_router(media_routes(worker, authorize))
 
     @app.get("/", response_class=HTMLResponse)
     def page() -> str:
         return (Path(__file__).parent / "panel.html").read_text(encoding="utf-8")
+
+    @app.get("/panel-media.js", include_in_schema=False)
+    def media_script():
+        return FileResponse(Path(__file__).with_name("panel_media.js"), media_type="text/javascript")
+
+    @app.get("/status/roles", dependencies=[Depends(authorize)])
+    def roles_status() -> dict:
+        try:
+            return installed_roles(router)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return dict.fromkeys(router.cfg.roles, False)
 
     @app.get("/projects", dependencies=[Depends(authorize)])
     def list_projects() -> list[dict]:
@@ -278,7 +351,12 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             counts = {row["project_id"]: row["count"] for row in db.execute(
                 "SELECT project_id,COUNT(*) AS count FROM tasks WHERE status IN "
                 "('queued','running','awaiting_approval','cancel_requested') GROUP BY project_id")}
-        return [{**row, "active_tasks": counts.get(row["id"], 0)} for row in projects.list()]
+        return [{**row, "active_tasks": counts.get(row["id"], 0),
+                 "available": Path(row["wsl_path"]).is_dir(),
+                 "sync": ("direct" if row["mode_sync"] == "direct" else
+                          "ready" if (worker.data_dir / "projects" / row["id"] / "sync-manifest.json").is_file()
+                          else "missing")}
+                for row in projects.list()]
 
     @app.get("/status", dependencies=[Depends(authorize)])
     def backend_status() -> dict:
@@ -287,7 +365,7 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
         if urlsplit(base).hostname not in {"localhost", "127.0.0.1"}:
             return {"backend": "ok", "ollama": "не проверена: адрес не локальный"}
         try:
-            response = httpx.get(base.rstrip("/") + "/api/tags", timeout=2)
+            response = httpx.get(base.rstrip("/") + "/api/tags", timeout=2, trust_env=False)
             response.raise_for_status()
         except (httpx.HTTPError, ValueError):
             return {"backend": "ok", "ollama": "недоступна"}
@@ -310,10 +388,12 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
                                  data_dir=worker.data_dir)
             parent = folder.parent
             allowed = any(root in folder.parents for root in projects.allowed_roots())
+            windows_parent = to_windows_path(parent)
+            allow_command = (None if parent.parent == Path("/mnt")
+                             else "agentos project allow " + shlex.quote(windows_parent))
             return {"path": to_windows_path(folder), "wsl_path": str(folder),
                     "exists": folder.is_dir(), "allowed": allowed,
-                    "root": to_windows_path(parent),
-                    "allow_command": "agentos project allow " + shlex.quote(to_windows_path(parent))}
+                    "root": windows_parent, "allow_command": allow_command}
         except (ProjectPathError, OSError) as error:
             raise HTTPException(400, str(error)) from error
 
@@ -347,13 +427,15 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
 
     @app.post("/fs/select-windows", dependencies=[Depends(authorize)])
     def select_windows() -> dict:
-        script = ("Add-Type -AssemblyName System.Windows.Forms; "
+        script = ("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+                  "Add-Type -AssemblyName System.Windows.Forms; "
                   "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
                   "if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.SelectedPath) }")
         try:
-            result = subprocess.run(["powershell.exe", "-NoProfile", "-Command", script],
-                                    capture_output=True, text=True, timeout=120, check=False)
-        except (FileNotFoundError, subprocess.TimeoutExpired) as error:
+            result = subprocess.run(["powershell.exe", "-NoProfile", "-STA", "-Command", script],
+                                    capture_output=True, encoding="utf-8", errors="replace",
+                                    timeout=120, check=False)
+        except (OSError, subprocess.TimeoutExpired) as error:
             raise HTTPException(503, "Диалог Windows недоступен; введите путь вручную") from error
         if result.returncode:
             raise HTTPException(503, "Диалог Windows недоступен в этом режиме; введите путь вручную")
@@ -377,7 +459,11 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             raise HTTPException(400, str(error)) from error
 
     @app.get("/tasks", dependencies=[Depends(authorize)])
-    def list_tasks(project_id: str | None = None, unassigned: bool = False) -> list[dict]:
+    def list_tasks(project_id: str | None = None, unassigned: bool = False,
+                   kind: str = "code", status: str | None = None,
+                   limit: int = Query(100, ge=1, le=100), offset: int = Query(0, ge=0)) -> list[dict]:
+        if kind not in {"code", "scene", "image"} or status is not None and status not in STATES:
+            raise HTTPException(422, "Неизвестный вид задачи или состояние")
         if unassigned:
             clause, parameters = "project_id IS NULL", ()
         elif project_id:
@@ -386,9 +472,10 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             clause, parameters = "1=1", ()
         with worker.store.connection() as db:
             return [dict(row) for row in db.execute(
-                "SELECT id,request,status,created,project_id FROM tasks "
-                f"WHERE {clause} ORDER BY created DESC, rowid DESC LIMIT 100",
-                parameters)]
+                "SELECT id,request,status,created,project_id,kind FROM tasks "
+                f"WHERE {clause} AND kind=? AND (? IS NULL OR status=?) "
+                "ORDER BY created DESC, rowid DESC LIMIT ? OFFSET ?",
+                (*parameters, kind, status, status, limit, offset))]
 
     @app.get("/tasks/{task_id}", dependencies=[Depends(authorize)])
     def get_task(task_id: str) -> dict:
@@ -402,17 +489,36 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
         action = json.loads(active["payload"]) if active else None
         stage = ({key: action[key] for key in ("stage", "step", "tool") if key in action}
                  if action else None)
-        root = (Path(projects.show(task["project_id"])["wsl_path"])
-                if task["project_id"] else worker.data_dir / "projects" / task_id)
+        if task["kind"] != "code":
+            return {**task, "approvals": [], "current_action": worker.media.latest(task_id, "stage"), "report": None,
+                    "media_result": worker.media.result(task_id)}
+        root = worker.data_dir / "projects" / task_id
         report = None
         if root.is_dir():
             try:
                 with Workspace(root).open_file("REPORT.md") as stream:
-                    report = stream.read(256_001)
-            except (FileNotFoundError, ToolError, OSError):
+                    report = stream.read(256_000)
+            except (ToolError, OSError, UnicodeError):
                 pass
         return {**task, "approvals": worker.approvals(task_id), "current_action": stage,
                 "report": report}
+
+    @app.get("/tasks/{task_id}/changes", dependencies=[Depends(authorize)])
+    def task_changes(task_id: str) -> dict:
+        try:
+            task = worker.store.task(task_id)
+        except KeyError as error:
+            raise HTTPException(404, "Задача не найдена") from error
+        git_dir = worker.data_dir / "runs" / task_id / "snapshots.git"
+        empty = {"diff": "", "report": None}
+        if task["kind"] != "code" or not git_dir.is_dir():
+            return empty
+        # Команды читают только Git-объекты задачи. Живая папка проекта не нужна.
+        snapshots = Snapshots(Workspace(worker.data_dir / "projects"), git_dir)
+        try:
+            return snapshots.panel_result()
+        except (OSError, ToolError, subprocess.TimeoutExpired) as error:
+            raise HTTPException(409, "Снимок задачи пока недоступен") from error
 
     @app.get("/tasks/{task_id}/events", dependencies=[Depends(authorize)])
     async def events(task_id: str, request: Request, after: int = 0):
@@ -422,9 +528,9 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             raise HTTPException(404, "Задача не найдена") from error
 
         async def stream():
-            cursor = after
-            while not await request.is_disconnected():
-                rows = worker.store.events(task_id, after=cursor)
+            cursor = max(after, 0)
+            while not worker.stop_event.is_set() and not await request.is_disconnected():
+                rows = worker.store.events(task_id, after=cursor, limit=100)
                 for row in rows:
                     cursor = row["sequence"]
                     yield f"id: {cursor}\nevent: update\ndata: {json.dumps(row, ensure_ascii=False)}\n\n"
@@ -432,6 +538,14 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
 
         return StreamingResponse(stream(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store"})
+
+    @app.get("/tasks/{task_id}/journal", dependencies=[Depends(authorize)])
+    def journal(task_id: str, after: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=100)):
+        try:
+            worker.store.task(task_id)
+        except KeyError as error:
+            raise HTTPException(404, "Задача не найдена") from error
+        return worker.store.events(task_id, after=after, limit=limit)
 
     @app.post("/tasks/{task_id}/approve", dependencies=[Depends(authorize)])
     def approve(task_id: str, decision: ApprovalDecision) -> dict:
@@ -485,7 +599,7 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
     @app.get("/projects/{project_id}/files", dependencies=[Depends(authorize)])
     def project_files(project_id: str, path: str = "") -> dict:
         try:
-            root = Path(projects.show(project_id)["wsl_path"])
+            root = projects.workspace_path(projects.show(project_id))
             workspace = Workspace(root)
             target = workspace.resolve(path or ".")
             if target.is_dir():

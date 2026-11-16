@@ -368,7 +368,7 @@ def cmd_panel(router, args) -> int:
 
     data_dir = Path(os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser()
     app = create_app(router, data_dir)
-    uvicorn.run(app, host="127.0.0.1", port=args.port)
+    uvicorn.run(app, host="127.0.0.1", port=args.port, timeout_graceful_shutdown=5)
     return 0
 
 

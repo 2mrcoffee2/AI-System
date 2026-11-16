@@ -133,7 +133,39 @@ def test_worker_records_error_type_without_exception_text(tmp_path, monkeypatch)
         worker.stop()
 
 
+def test_unknown_worker_exception_retains_action_and_keeps_queue(tmp_path, monkeypatch):
+    worker = PanelWorker(FakeRouter(), tmp_path)
+    first = worker.add(NewTask(request="первый"))
+    second = worker.add(NewTask(request="второй"))
+
+    class UnknownAdapterError(Exception):
+        pass
+
+    def run(self, **kwargs):
+        task = kwargs["resume"]
+        if task == first:
+            worker.store.begin_action(task, {"stage": "tool"})
+            raise UnknownAdapterError("synthetic-secret")
+        worker.store.transition(task, "done")
+
+    monkeypatch.setattr("agentos.panel.TaskService.run", run)
+    worker.start()
+    try:
+        for _ in range(200):
+            if worker.store.task(second)["status"] == "done":
+                break
+            time.sleep(.01)
+        assert worker.store.task(second)["status"] == "done"
+        assert worker.store.task(first)["status"] == "interrupted"
+        with worker.store.connection() as db:
+            assert db.execute("SELECT status FROM actions WHERE task_id=?", (first,)).fetchone()[0] == "unknown"
+        assert "synthetic-secret" not in str(worker.store.events(first))
+    finally:
+        worker.stop()
+
+
 def test_windows_path_and_allowlist_preflight(tmp_path, monkeypatch):
+    monkeypatch.setattr("agentos.paths.Path.is_mount", lambda self: True)
     assert str(to_wsl_path(r"D:\test_agent\1")) == "/mnt/d/test_agent/1"
     with pytest.raises(ProjectPathError):
         to_wsl_path(r"D:\test_agent\..\escape")
@@ -173,6 +205,27 @@ def test_windows_path_and_allowlist_preflight(tmp_path, monkeypatch):
     assert created.status_code == 200
     assert created.json()["mode_sync"] == "mirror"
     assert created.json()["wsl_path"] != str(project_folder)
+    mirror = created.json()["id"]
+    second = parent / "direct"
+    second.mkdir()
+    with app.state.worker.store.connection() as db:
+        db.execute("INSERT INTO projects VALUES(?,?,?,?,?,?,?,0)",
+                   ("direct", "direct", r"D:\test_agent\direct", str(second), "direct", "confidential", "now"))
+
+    def both_paths(value, **kwargs):
+        if value == r"D:\test_agent\direct":
+            return second
+        return fake_path(value, **kwargs)
+
+    monkeypatch.setattr("agentos.project.to_wsl_path", both_paths)
+    posted = client.post("/tasks", headers=headers, json={"request": "проверка", "project_id": "direct"})
+    assert posted.status_code == 200
+    second.rmdir()
+    assert client.post("/tasks", headers=headers,
+                       json={"request": "проверка", "project_id": "direct"}).status_code == 400
+    assert not second.exists()
+    assert client.post("/tasks", headers=headers,
+                       json={"request": "проверка", "project_id": mirror}).status_code == 200
     assert client.get("/fs/check", params={"path": r"D:\test_agent\..\escape"}, headers=headers).status_code == 400
 
 
@@ -192,14 +245,14 @@ def test_status_checks_only_local_ollama(tmp_path, monkeypatch):
     client = TestClient(app)
     calls = []
 
-    def local_get(url, timeout):
-        calls.append((url, timeout))
+    def local_get(url, timeout, trust_env):
+        calls.append((url, timeout, trust_env))
         return type("Response", (), {"raise_for_status": lambda self: None})()
 
     monkeypatch.setattr("agentos.panel.httpx.get", local_get)
     result = client.get("/status", headers={"Authorization": "Bearer test-token", "Host": "localhost"})
     assert result.json() == {"backend": "ok", "ollama": "доступна"}
-    assert calls == [("http://localhost:11434/api/tags", 2)]
+    assert calls == [("http://localhost:11434/api/tags", 2, False)]
 
 
 def test_task_list_and_events_stay_with_project(tmp_path):
@@ -265,7 +318,7 @@ def test_panel_files_and_report_do_not_follow_secret_links(tmp_path):
     app = create_app(FakeRouter(), tmp_path / "data", token="test-token")
     with app.state.worker.store.connection() as db:
         db.execute("INSERT INTO projects VALUES(?,?,?,?,?,?,?,0)",
-                   ("project", "project", "D:\\test", str(root), "direct", "confidential", "now"))
+                   ("project", "project", "D:\\test", str(root), "mirror", "confidential", "now"))
     task_id = app.state.worker.store.create("задача", project_id="project")
     client = TestClient(app)
     headers = {"Authorization": "Bearer test-token", "Host": "localhost"}
@@ -274,3 +327,76 @@ def test_panel_files_and_report_do_not_follow_secret_links(tmp_path):
     for path in (".env", "link.txt", "../outside.txt"):
         assert client.get("/projects/project/files", params={"path": path}, headers=headers).status_code == 400
     assert client.get(f"/tasks/{task_id}", headers=headers).json()["report"] is None
+
+
+def test_cancel_while_waiting_for_approval(tmp_path):
+    worker = PanelWorker(FakeRouter(), tmp_path)
+    task = worker.add(NewTask(request="отмена подтверждения"))
+    worker.store.transition(task, "running")
+    worker.cancel_events[task] = threading.Event()
+    reached = threading.Event()
+    answers = []
+
+    def request_confirmation():
+        answers.append(worker._confirm(task, "run_command", {"cmd": "false"}))
+        reached.set()
+
+    thread = threading.Thread(target=request_confirmation, daemon=True)
+    thread.start()
+    for _ in range(100):
+        if worker.approvals(task):
+            break
+        time.sleep(.01)
+    assert worker.approvals(task)
+    worker.cancel(task)
+    assert reached.wait(2)
+    worker._settle(task, worker.cancel_events[task], None)
+    assert answers == [False]
+    assert worker.store.task(task)["status"] == "cancelled"
+
+
+def test_code_options_and_task_specific_report(tmp_path, monkeypatch):
+    from agentos.tools import Snapshots, Workspace
+
+    app = create_app(FakeRouter(), tmp_path / "data", token="test-token")
+    worker = app.state.worker
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer test-token", "Host": "localhost"}
+    request = {"request": "<script>alert(1)</script>", "stack": "node", "verify": "npm test",
+               "max_steps": 4, "timeout_s": 60, "autonomy": "ask-always"}
+    assert client.post("/tasks", headers=headers, json={**request, "role": "fast"}).status_code == 400
+    first = client.post("/tasks", headers=headers, json=request).json()["id"]
+    assert worker.store.claim_next() is None
+    assert client.get("/tasks", headers=headers, params={"status": "done"}).json() == []
+    observed = {}
+
+    def run(self, **options):
+        observed.update(options)
+        ws = Workspace(options["workspace"])
+        report = ws.root / "REPORT.md"
+        report.write_text("ранний отчёт", encoding="utf-8")
+        snapshots = Snapshots(ws, self.root / "runs" / first / "snapshots.git")
+        snapshots.ensure_repo(capture_baseline=True)
+        report.write_text("отчёт этой задачи", encoding="utf-8")
+        snapshots.snapshot("работа")
+        report.write_text("отчёт более новой задачи", encoding="utf-8")
+        worker.store.transition(first, "done")
+
+    monkeypatch.setattr("agentos.panel.TaskService.run", run)
+    worker.start()
+    try:
+        for _ in range(200):
+            if worker.store.task(first)["status"] == "done":
+                break
+            time.sleep(.01)
+        assert worker.store.task(first)["status"] == "done"
+    finally:
+        worker.stop()
+    for field in ("max_steps", "timeout_s", "verify", "autonomy"):
+        assert observed[field] == request[field]
+    assert observed["sandbox_image"] == "agentos-sandbox:node"
+    result = client.get(f"/tasks/{first}/changes", headers=headers).json()
+    assert result["report"] == "отчёт этой задачи"
+    assert "+отчёт этой задачи" in result["diff"]
+    assert "отчёт более новой задачи" not in str(result)
+    assert client.get(f"/tasks/{first}/changes", headers={"Host": "localhost"}).status_code == 401

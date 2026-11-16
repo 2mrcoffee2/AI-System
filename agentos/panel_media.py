@@ -1,0 +1,349 @@
+"""Локальная очередь 3D и изображений, экспорт и галерея."""
+
+import base64
+import hashlib
+import json
+import os
+import subprocess
+from io import BytesIO
+from typing import Literal
+from urllib.parse import urlsplit
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import Response
+from PIL import Image
+from pydantic import BaseModel, Field
+
+from .bitmaps import MAX_UPLOAD, decode_bitmap
+from .image_providers import provider_ready, require_provider
+from .photo_scene import describe_photo
+from .privacy import scan
+from .router import Router
+from .scene_pipeline import SceneRequirements, build_scene
+from .tools.base import ToolError
+from .tools.workspace import Workspace
+
+SCENE_IMAGE = "agentos-sandbox:3d"
+EXPORT_LIMIT = 32_000_000
+ARTIFACT_TYPES = {
+    "preview.png": "image/png", "image.png": "image/png", "model.stl": "application/octet-stream",
+}
+
+
+class MediaInput(BaseModel):
+    project_id: str | None = None
+    prompt: str = Field(min_length=1, max_length=4000)
+    reference: str | None = None
+    mime: str = ""
+
+
+class SceneInput(MediaInput):
+    backend: Literal["openscad", "blender"] = "openscad"
+    features: list[str] = Field(default_factory=list, max_length=25)
+    dimensions_mm: tuple[float, float, float] | None = None
+
+
+class ImageInput(MediaInput):
+    provider: str = Field(min_length=1, max_length=80)
+    confirmed: bool = False
+
+
+class SaveImage(BaseModel):
+    filename: str = Field(pattern=r"^[\w][\w .-]{0,90}\.png$")
+
+
+def local_ollama(router) -> bool:
+    endpoint = urlsplit(router.cfg.ollama.base_url)
+    return endpoint.scheme in {"http", "https"} and endpoint.hostname in {"localhost", "127.0.0.1", "::1"}
+
+
+def installed_roles(router) -> dict[str, bool]:
+    if not local_ollama(router):
+        return dict.fromkeys(router.cfg.roles, False)
+    with httpx.Client(trust_env=False) as client:
+        response = client.get(router.cfg.ollama.base_url.rstrip("/") + "/api/tags", timeout=2)
+        response.raise_for_status()
+    models = {item["name"] for item in response.json().get("models", [])}
+    return {role: spec.model in models or f"{spec.model}:latest" in models
+            for role, spec in router.cfg.roles.items()}
+
+
+def scene_image_available() -> bool:
+    try:
+        return subprocess.run(["docker", "image", "inspect", SCENE_IMAGE], timeout=4,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              check=False).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+async def media_input(request, schema):
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > (MAX_UPLOAD * 4 // 3 + 65_536):
+            raise HTTPException(413, "Запрос превышает лимит загрузки")
+        body.extend(chunk)
+    try:
+        value = schema.model_validate_json(body)
+        incoming = (base64.b64decode(value.reference, validate=True)
+                    if value.reference is not None else None)
+        if incoming is not None and len(incoming) > MAX_UPLOAD:
+            raise HTTPException(413, "Изображение превышает 2 МБ")
+        reference = decode_bitmap(incoming, value.mime) if incoming is not None else None
+    except (ValueError, OSError, Image.DecompressionBombError) as error:
+        raise HTTPException(422, "Проверьте поля и референс PNG/JPEG до 2 МБ") from error
+    return value, reference
+
+
+class PanelMedia:
+    def __init__(self, worker, providers=None):
+        self.worker = worker
+        self.providers = dict(providers or {})
+
+    def workspace(self, task_id):
+        return Workspace(self.worker.data_dir / "runs" / task_id / "media")
+
+    def project(self, project_id):
+        if project_id is None:
+            return None
+        project = self.worker.projects.show(project_id)
+        if project["archived"]:
+            raise PermissionError("Архивный проект недоступен")
+        return project
+
+    def image_provider(self, job, project, reference):
+        adapter = require_provider(
+            self.providers, job["provider"], cloud_enabled=self.worker.router.cfg.cloud.enabled,
+            privacy=project["privacy"] if project else "confidential",
+            confirmed=job["confirmed"], reference=reference,
+        )
+        if adapter.external and scan(job["prompt"], self.worker.router.cfg.projects.sensitive_terms):
+            raise PermissionError("Проверка приватности обнаружила чувствительный текст запроса")
+        return adapter
+
+    def run(self, task, job, cancel):
+        task_id = task["id"]
+        artifacts = self.workspace(task_id)
+        reference = None
+        if job["has_reference"]:
+            with artifacts.open_file("reference.png", "rb") as stream:
+                reference = stream.read(MAX_UPLOAD)
+        project = self.project(task["project_id"])
+
+        def stage(name, attempt=None):
+            if self.worker.stop_event.is_set() or cancel.is_set():
+                raise InterruptedError("Запрошена остановка")
+            self.event(task_id, "stage", {"stage": name, "attempt": attempt})
+
+        if task["kind"] == "image":
+            adapter = self.image_provider({**job, "prompt": task["request"]}, project, reference)
+            if adapter.external and adapter.destination != job.get("destination"):
+                raise PermissionError("Адрес провайдера изменился. Нужно новое согласие.")
+            stage("generate")
+            if adapter.external:
+                self.event(task_id, "image_transfer", {
+                    "provider": job["provider"], "prompt_sha256": hashlib.sha256(task["request"].encode()).hexdigest(),
+                    "has_reference": reference is not None,
+                })
+            generated, mime = adapter.generate(task["request"], reference,
+                                               os.getenv(adapter.key_env) if adapter.key_env else None)
+            stage("prepare_result")
+            png = decode_bitmap(generated, mime)
+            with Image.open(BytesIO(png), formats=["PNG"]) as image:
+                dimensions = list(image.size)
+            with artifacts.open_file("image.png", "wb") as stream:
+                stream.write(png)
+            result = {"status": "done", "files": ["image.png"], "provider": job["provider"],
+                      "dimensions": dimensions, "format": "PNG"}
+        else:
+            result = self.scene(task, job, reference, artifacts, stage, cancel)
+        self.event(task_id, "media_result", result)
+        return "done" if result["status"] in {"done", "geometry_only"} else "failed"
+
+    def scene(self, task, job, reference, artifacts, stage, cancel):
+        router = self.worker.router
+        if not local_ollama(router) or not scene_image_available():
+            raise RuntimeError("Требуются локальная Ollama и Docker-образ 3D")
+        cfg = router.cfg.model_copy(deep=True)
+        cfg.cloud.enabled = False
+        with httpx.Client(trust_env=False) as client:
+            return self.render_scene(task, job, reference, artifacts, stage, cancel, Router(cfg, client))
+
+    def render_scene(self, task, job, reference, artifacts, stage, cancel, router):
+        requirements = SceneRequirements(description=task["request"], features=job["features"],
+                                         dimensions_mm=job["dimensions_mm"])
+        if reference is not None:
+            stage("describe_photo")
+            photo = describe_photo("reference.png", artifacts.root, router)
+            requirements.description += "\nОписание референса: " + photo.description
+            requirements.features.extend(photo.features)
+            if requirements.dimensions_mm is None and photo.scale_evidence.strip():
+                requirements.dimensions_mm = photo.dimensions_mm
+        run = artifacts.root.parent
+        result = build_scene(requirements, router, run / "scene-state", run / "scene-work",
+                             backend=job["backend"], cancel_event=cancel,
+                             interrupt_event=self.worker.stop_event, on_stage=stage)
+        stage("prepare_result")
+        files = []
+        work = Workspace(result.workspace)
+        for name, relative in (("model.stl", result.mesh), ("preview.png", result.image)):
+            if relative is None:
+                continue
+            with work.open_file(relative, "rb") as stream:
+                data = stream.read(EXPORT_LIMIT + 1)
+            if len(data) > EXPORT_LIMIT:
+                raise ValueError("Экспорт превышает лимит")
+            if name == "preview.png":
+                data = decode_bitmap(data, "image/png")
+            with artifacts.open_file(name, "wb") as stream:
+                stream.write(data)
+            files.append(name)
+        return {"status": result.status, "attempts": result.attempts, "files": files,
+                "backend": job["backend"], "visual_review": result.status == "done"}
+
+    def event(self, task_id, component, payload):
+        with self.worker.store.connection() as db:
+            self.worker.store._event(db, task_id, component, payload)
+
+    def result(self, task_id):
+        return self.latest(task_id, "media_result")
+
+    def latest(self, task_id, component):
+        with self.worker.store.connection() as db:
+            row = db.execute("SELECT payload FROM events WHERE task_id=? AND component=? "
+                             "ORDER BY sequence DESC LIMIT 1", (task_id, component)).fetchone()
+        return json.loads(row["payload"]) if row else None
+
+    def artifact(self, task_id, name):
+        if name not in ARTIFACT_TYPES:
+            raise KeyError(name)
+        task = self.worker.store.task(task_id)
+        result = self.result(task_id)
+        if task["status"] not in {"done", "failed"} or not result or name not in result["files"]:
+            raise KeyError(name)
+        return task
+
+
+def media_routes(worker, authorize):
+    routes = APIRouter(dependencies=[Depends(authorize)])
+    media = worker.media
+
+    @routes.get("/scene/capabilities")
+    def scene_capabilities():
+        try:
+            roles = installed_roles(worker.router)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            roles = {}
+        return {"docker_image": SCENE_IMAGE, "image_available": scene_image_available(),
+                "coder": roles.get("coder", False), "critic": roles.get("heavy", False),
+                "vision": roles.get("vision", False)}
+
+    @routes.get("/images/providers")
+    def image_providers():
+        return {"providers": [
+            {"id": key, "name": adapter.name, "destination": adapter.destination,
+             "external": adapter.external, "accepts_reference": adapter.accepts_reference,
+             "available": provider_ready(adapter, worker.router.cfg.cloud.enabled)}
+            for key, adapter in media.providers.items()]}
+
+    def project(identifier):
+        try:
+            return media.project(identifier)
+        except KeyError as error:
+            raise HTTPException(404, "Проект не найден") from error
+        except PermissionError as error:
+            raise HTTPException(403, str(error)) from error
+
+    def enqueue(kind, value, reference, *, destination=None):
+        options = value.model_dump(exclude={"prompt", "project_id", "reference", "mime"})
+        if destination is not None:
+            options["destination"] = destination
+        return {"id": worker.enqueue(value.prompt, "", value.project_id, kind, options, reference)}
+
+    @routes.post("/scene/tasks", status_code=201)
+    async def enqueue_scene(request: Request):
+        from starlette.concurrency import run_in_threadpool
+
+        value, reference = await media_input(request, SceneInput)
+        project(value.project_id)
+        if (value.dimensions_mm and not all(0 < size <= 100_000 for size in value.dimensions_mm)
+                or any(len(feature) > 200 for feature in value.features)):
+            raise HTTPException(422, "Проверьте габариты и список признаков")
+        capabilities = await run_in_threadpool(scene_capabilities)
+        if not capabilities["image_available"]:
+            raise HTTPException(503, f"Требуется локальный Docker-образ {SCENE_IMAGE}")
+        if (not capabilities["coder"] or not capabilities["critic"]
+                or reference is not None and not capabilities["vision"]):
+            raise HTTPException(503, "Проверьте роли Ollama coder, heavy и vision (для фото)")
+        return enqueue("scene", value, reference)
+
+    @routes.post("/images/tasks", status_code=201)
+    async def enqueue_image(request: Request):
+        value, reference = await media_input(request, ImageInput)
+        selected_project = project(value.project_id)
+        try:
+            adapter = media.image_provider(value.model_dump(), selected_project, reference)
+        except LookupError as error:
+            raise HTTPException(503, str(error)) from error
+        except PermissionError as error:
+            raise HTTPException(403, str(error)) from error
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        return enqueue("image", value, reference, destination=adapter.destination)
+
+    @routes.get("/media/{task_id}/{name}")
+    def download(task_id: str, name: str):
+        try:
+            media.artifact(task_id, name)
+            with media.workspace(task_id).open_file(name, "rb") as stream:
+                content = stream.read(EXPORT_LIMIT + 1)
+        except (KeyError, OSError, ToolError) as error:
+            raise HTTPException(404, "Файл результата недоступен") from error
+        if len(content) > EXPORT_LIMIT:
+            raise HTTPException(413, "Файл результата превышает лимит")
+        return Response(content, media_type=ARTIFACT_TYPES[name], headers={
+            "Content-Disposition": f'attachment; filename="{name}"',
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+        })
+
+    @routes.delete("/media/{task_id}/image.png")
+    def delete_image(task_id: str):
+        try:
+            media.artifact(task_id, "image.png")
+        except KeyError as error:
+            raise HTTPException(404, "Изображение не найдено") from error
+        result = media.result(task_id)
+        result["files"] = []
+        media.event(task_id, "media_result", result)
+        (media.workspace(task_id).root / "image.png").unlink(missing_ok=True)
+        return {"ok": True}
+
+    @routes.post("/media/{task_id}/save")
+    def save_image(task_id: str, value: SaveImage):
+        try:
+            task = media.artifact(task_id, "image.png")
+            target = project(task["project_id"])
+            if not target or target["mode_sync"] != "mirror":
+                raise HTTPException(409, "Сохранение доступно в связанном проекте mirror")
+            workspace = Workspace(worker.projects.workspace_path(target))
+            with media.workspace(task_id).open_file("image.png", "rb") as source:
+                data = source.read(MAX_UPLOAD + 1)
+            if len(data) > MAX_UPLOAD:
+                raise HTTPException(413, "Изображение превышает лимит")
+            with worker.store.connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                busy = db.execute("""SELECT 1 FROM tasks WHERE project_id=? AND status IN
+                                  ('running','awaiting_approval','cancel_requested','pause_requested')
+                                  LIMIT 1""", (task["project_id"],)).fetchone()
+                if busy:
+                    raise HTTPException(409, "Дождитесь завершения активной задачи проекта")
+                with workspace.open_file(value.filename, "xb") as destination:
+                    destination.write(data)
+        except KeyError as error:
+            raise HTTPException(404, "Изображение или проект не найдены") from error
+        except (ToolError, OSError, ValueError) as error:
+            raise HTTPException(409, "Не удалось создать файл. Проверьте имя и рабочую папку") from error
+        return {"filename": value.filename}
+
+    return routes
