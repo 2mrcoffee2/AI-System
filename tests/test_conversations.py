@@ -2,6 +2,7 @@
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -126,11 +127,15 @@ def test_approval_survives_age_restart_and_changed_arguments(tmp_path):
     with pytest.raises(ApprovalPending):
         worker._confirm(task, "run_command", {"cmd": "echo first"})
     approval = worker.approvals(task)[0]
+    # 23 часа: без TTL запрос ждёт и после рестарта; повтор нужен только после 24 часов.
     with worker.store.connection() as db:
-        db.execute("UPDATE approvals SET created='2000-01-01'")
+        db.execute("UPDATE approvals SET created=?",
+                   ((datetime.now(UTC) - timedelta(hours=23)).isoformat(),))
     restarted = PanelWorker(Router(), tmp_path)
     assert restarted.store.recover(panel_only=True) == 0
-    assert restarted.approvals(task)[0]["approval_id"] == approval["approval_id"]
+    waiting = restarted.approvals(task)[0]
+    assert waiting["approval_id"] == approval["approval_id"]
+    assert 23 * 3600 - 60 < waiting["age_s"] and 0 < waiting["reapprove_in_s"] <= 3600
     assert restarted.decide(task, ApprovalDecision(approval_id=approval["approval_id"], approved=True))
     restarted.store.transition(task, "running")
     with pytest.raises(ApprovalPending):
