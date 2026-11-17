@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 STATES = frozenset(["queued", "running", "awaiting_approval", "pause_requested", "cancel_requested", "paused", "interrupted", "completed", "failed", "cancelled", "done", "gave_up", "verify_failed", "stuck", "budget_steps", "budget_time", "context_exhausted", "error"])
+SCHEMA_VERSION = 10
 TRANSITIONS = {
     "queued": {"running", "cancelled"},
     "running": STATES - {"queued"},
@@ -41,6 +42,9 @@ class Store:
     def __init__(self, path):
         self.path = Path(path).expanduser().resolve()
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(self.path) as existing:
+            if existing.execute("PRAGMA user_version").fetchone()[0] > SCHEMA_VERSION:
+                raise ValueError("База создана более новой версией Agent-OS. Обновите backend.")
         with self.connection() as db:
             db.executescript("""
             CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, request TEXT NOT NULL,
@@ -92,7 +96,7 @@ class Store:
             if "options" not in panel_columns:
                 db.execute("ALTER TABLE panel_jobs ADD COLUMN options TEXT NOT NULL DEFAULT '{}'")
             db.execute("CREATE INDEX IF NOT EXISTS events_task_sequence ON events(task_id,sequence)")
-            db.execute("PRAGMA user_version=10")
+            db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     @contextmanager
     def connection(self):
@@ -166,7 +170,7 @@ class Store:
             raise ValueError("Неизвестное состояние")
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
+            row = db.execute("SELECT status,owner_pid,owner_start FROM tasks WHERE id=?", (task_id,)).fetchone()
             if row is None:
                 raise KeyError(task_id)
             current = row["status"]
@@ -175,6 +179,10 @@ class Store:
             if status != current and status not in TRANSITIONS.get(current, set()):
                 raise ValueError(f"Недопустимый переход: {current} → {status}")
             if status == "running":
+                if (current in {"running", "awaiting_approval", "cancel_requested"}
+                        and row["owner_pid"] != os.getpid()
+                        and _owner_alive(row["owner_pid"], row["owner_start"])):
+                    raise RuntimeError("Задача уже принадлежит другому работающему процессу")
                 project = db.execute("SELECT project_id FROM tasks WHERE id=?", (task_id,)).fetchone()[0]
                 if project and db.execute("""SELECT 1 FROM tasks WHERE project_id=? AND id!=?
                     AND status IN ('running','awaiting_approval','pause_requested','cancel_requested')""",
@@ -258,6 +266,12 @@ class Store:
                 db.execute("UPDATE tasks SET status='interrupted',owner_pid=NULL,owner_start=NULL WHERE id=?",
                            (task_id,))
                 self._event(db, task_id, "state", {"status": "interrupted"})
+
+    def mark_unknown(self, task_id):
+        """Сохранить неоднозначный исход перед окончательной отменой."""
+        with self.connection() as db:
+            db.execute("UPDATE actions SET status='unknown' WHERE task_id=? AND status='running'",
+                       (task_id,))
 
     def events(self, task_id, after=0, limit=500):
         with self.connection() as db:

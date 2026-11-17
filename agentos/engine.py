@@ -120,6 +120,10 @@ class TaskService:
         task = resume or self.store.create(request, criteria, project_id=project_id)
         if resume:
             saved = self.store.task(task)
+            with self.store.connection() as db:
+                if db.execute("SELECT 1 FROM actions WHERE task_id=? AND status IN ('unknown','running') LIMIT 1",
+                              (task,)).fetchone():
+                    raise ValueError("Есть действие неизвестного исхода. Требуется разбор перед продолжением")
             request = request or saved["request"]
             criteria = criteria or saved["criteria"]
             if project_id and project_id != saved["project_id"]:

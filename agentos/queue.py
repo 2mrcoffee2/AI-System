@@ -21,8 +21,12 @@ class TaskQueue:
         row = self.store.claim_next()
         if row is None:
             return None
-        if self.model_manager is not None:
-            self.model_manager.switch(role)
-        service = service_factory(router, self.store.path.parent)
-        service.run(resume=row["id"], role=role)
+        try:
+            if self.model_manager is not None:
+                self.model_manager.switch(role)
+            service = service_factory(router, self.store.path.parent)
+            service.run(resume=row["id"], role=role)
+        except Exception as error:
+            self.store.fail_active(row["id"], type(error).__name__)
+            raise
         return row["id"]

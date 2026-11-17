@@ -1,3 +1,5 @@
+import pytest
+
 from agentos.queue import TaskQueue
 from agentos.state import Store
 
@@ -18,3 +20,16 @@ def test_queue_survives_new_store_instance(tmp_path):
 
     assert second.run_next(None, service_factory=FakeService) == task_id
     assert second.list() == []
+
+
+def test_cli_queue_model_setup_failure_has_terminal_status(tmp_path):
+    store = Store(tmp_path / "state.sqlite")
+    task = store.create("задача")
+    class Manager:
+        def switch(self, _role):
+            raise RuntimeError("synthetic error")
+    queue = TaskQueue(store, Manager())
+    with pytest.raises(RuntimeError):
+        queue.run_next(None)
+    assert store.task(task)["status"] == "error"
+    assert not queue.list()

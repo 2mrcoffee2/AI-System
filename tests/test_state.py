@@ -64,6 +64,35 @@ def test_migration_preserves_old_task(tmp_path, old_version):
     assert migrated.recipes()[0]["name"] == "python-cli"
 
 
+def test_newer_schema_is_not_silently_downgraded(tmp_path):
+    from agentos.state import SCHEMA_VERSION
+    path = tmp_path / "future.sqlite"
+    store = Store(path)
+    task = store.create("future data")
+    with store.connection() as db:
+        db.execute(f"PRAGMA user_version={SCHEMA_VERSION + 1}")
+    with pytest.raises(ValueError, match="новой версией"):
+        Store(path)
+    with store.connection() as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION + 1
+        assert db.execute("SELECT request FROM tasks WHERE id=?", (task,)).fetchone()[0] == "future data"
+
+
+def test_running_owner_cannot_be_stolen(tmp_path, monkeypatch):
+    import os
+
+    store = Store(tmp_path / "state.sqlite")
+    task = store.create("другая задача")
+    store.transition(task, "running")
+    other_pid = os.getpid() + 100
+    with store.connection() as db:
+        db.execute("UPDATE tasks SET owner_pid=?,owner_start=? WHERE id=?", (other_pid, "active", task))
+    monkeypatch.setattr("agentos.state._owner_alive", lambda pid, start: pid == other_pid and start == "active")
+    with pytest.raises(RuntimeError, match="другому работающему"):
+        store.transition(task, "running")
+    assert store.task(task)["owner_pid"] == other_pid
+
+
 def test_migration_preserves_project_binding(tmp_path):
     path = tmp_path / "state.sqlite"
     old = Store(path)

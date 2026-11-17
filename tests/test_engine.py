@@ -133,6 +133,35 @@ def test_error_event_does_not_store_exception_text(tmp_path):
     assert "SECRET_TOKEN_from_model" not in str(service.store.events(task))
 
 
+def test_resume_cannot_repeat_action_with_unknown_outcome(tmp_path):
+    class NeverCalled:
+        cfg = Config.model_validate({"roles": {"coder": {"model": "fake"}}})
+
+        def chat(self, *_args, **_kwargs):
+            pytest.fail("Неизвестное действие нельзя автоматически повторять")
+
+    service = TaskService(NeverCalled(), tmp_path)
+    task = service.store.create("исходная задача")
+    service.store.transition(task, "running")
+    action = service.store.begin_action(task, {"stage": "tool", "tool": "run_command"})
+    service.store.interrupt(task, expected={"running"})
+    with pytest.raises(ValueError, match="неизвестного исхода"):
+        service.run(resume=task)
+    with service.store.connection() as db:
+        assert db.execute("SELECT status FROM actions WHERE id=?", (action,)).fetchone()[0] == "unknown"
+
+
+def test_resume_cannot_repeat_unfinished_action_before_recovery(tmp_path):
+    class NeverCalled:
+        cfg = Config.model_validate({"roles": {"coder": {"model": "fake"}}})
+    service = TaskService(NeverCalled(), tmp_path)
+    task = service.store.create("работа до аварии")
+    service.store.transition(task, "running")
+    service.store.begin_action(task, {"stage": "tool", "tool": "write_file"})
+    with pytest.raises(ValueError, match="неизвестного исхода"):
+        service.run(resume=task)
+
+
 def test_compact_history_preserves_prefix_and_latest_tool():
     messages = [
         {"role": "system", "content": "правила"},
