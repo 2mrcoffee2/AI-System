@@ -18,7 +18,8 @@ LOGS = Path(__file__).parent / "data" / "dotnet"
 
 
 def log(name: str) -> str:
-    return (LOGS / f"{name}.log").read_text(encoding="utf-8")
+    """Записанный вывод agentos-dotnet из контейнера (файлы .txt: *.log исключены .gitignore)."""
+    return (LOGS / f"{name}.txt").read_text(encoding="utf-8")
 
 
 def test_parse_successful_run():

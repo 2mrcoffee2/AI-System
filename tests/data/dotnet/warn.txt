@@ -1,0 +1,8 @@
+AGENTOS-DOTNET: target=./Reference.sln mode=test
+  Determining projects to restore...
+  Restored /tmp/agentos-dotnet-src/Standard/Standard.csproj (in 79 ms).
+  Restored /tmp/agentos-dotnet-src/Calc/Calc.csproj (in 130 ms).
+  Restored /tmp/agentos-dotnet-src/Calc.Tests/Calc.Tests.csproj (in 138 ms).
+/tmp/agentos-dotnet-src/Calc/Calculator.cs(7,13): error CS0219: The variable 'unused' is assigned but its value is never used [/tmp/agentos-dotnet-src/Calc/Calc.csproj]
+  Standard -> /tmp/agentos-dotnet-src/Standard/bin/Debug/netstandard2.1/Standard.dll
+AGENTOS-DOTNET: build=failed

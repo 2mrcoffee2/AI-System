@@ -1,0 +1,9 @@
+AGENTOS-DOTNET: target=./Reference.sln mode=test
+  Determining projects to restore...
+  Restored /tmp/agentos-dotnet-src/Standard/Standard.csproj (in 81 ms).
+  Restored /tmp/agentos-dotnet-src/Calc/Calc.csproj (in 138 ms).
+  Restored /tmp/agentos-dotnet-src/Calc.Tests/Calc.Tests.csproj (in 149 ms).
+/tmp/agentos-dotnet-src/Calc/Calculator.cs(5,58): error CS0103: The name 'rigth' does not exist in the current context [/tmp/agentos-dotnet-src/Calc/Calc.csproj]
+/tmp/agentos-dotnet-src/Calc/Calculator.cs(9,16): error CS0029: Cannot implicitly convert type 'string' to 'int' [/tmp/agentos-dotnet-src/Calc/Calc.csproj]
+  Standard -> /tmp/agentos-dotnet-src/Standard/bin/Debug/netstandard2.1/Standard.dll
+AGENTOS-DOTNET: build=failed
