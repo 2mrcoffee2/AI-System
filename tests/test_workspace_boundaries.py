@@ -26,6 +26,34 @@ def test_snapshot_and_rollback_preserve_case_insensitive_env_exclusion(tmp_path)
     snapshots.rollback(snapshots.baseline())
     assert secret.read_text(encoding="utf-8") == "контрольное значение"
 
+
+@pytest.mark.security
+def test_snapshot_cannot_execute_global_clean_filter(tmp_path, monkeypatch):
+    import shlex
+    import subprocess
+    import sys
+
+    ws = Workspace(tmp_path / "work")
+    marker = tmp_path / "host-marker"
+    command = shlex.join([sys.executable, "-c",
+                          "from pathlib import Path; Path(" + repr(str(marker)) + ").touch()"])
+    config = tmp_path / "global.gitconfig"
+    # Git допускает команды фильтра из global config. Атрибут задаётся агентом.
+    subprocess.run(["git", "config", "--file", str(config), "filter.hostfilter.clean", command],
+                   capture_output=True, text=True, check=True)
+    configured = subprocess.run(["git", "config", "--file", str(config), "--get", "filter.hostfilter.clean"],
+                                capture_output=True, text=True, check=True)
+    assert configured.stdout.strip() == command
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "foreign-index"))
+    (ws.root / ".gitattributes").write_text("*.txt filter=hostfilter\n", encoding="utf-8")
+    (ws.root / "a.txt").write_text("safe\n", encoding="utf-8")
+    snapshots = Snapshots(ws, tmp_path / "snapshots.git")
+    snapshots.ensure_repo(capture_baseline=True)
+    assert not marker.exists()
+    assert not (tmp_path / "foreign-index").exists()
+    assert snapshots._git("show", "HEAD:a.txt") == "safe\n"
+
 def test_walk_does_not_read_symlink(tmp_path):
     root = tmp_path / 'project'
     ws = Workspace(root)

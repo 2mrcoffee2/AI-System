@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -37,6 +38,9 @@ class Delivery:
 
 def archive_workspace(ws: Workspace, output: Path) -> Path:
     """Архивировать только допустимые файлы рабочей папки."""
+    destination = output.resolve()
+    if destination == ws.root or ws.root in destination.parents:
+        raise ToolError("Архив должен храниться вне рабочей папки проекта")
     output.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(output, "w", ZIP_DEFLATED) as archive:
         for path in sorted(ws.root.rglob("*")):
@@ -51,7 +55,8 @@ def archive_workspace(ws: Workspace, output: Path) -> Path:
                 ws.resolve(rel)
             except ToolError:
                 continue
-            archive.write(path, rel)
+            with ws.open_file(rel, "rb") as source, archive.open(rel, "w") as target:
+                shutil.copyfileobj(source, target)
     return output
 
 

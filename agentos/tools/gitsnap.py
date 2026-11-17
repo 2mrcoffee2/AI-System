@@ -18,6 +18,13 @@ _REF_RE = re.compile(r"^(?:[0-9a-fA-F]{4,40}|HEAD(?:~\d{1,3})?)$")
 _PROTECTED = (":(exclude,icase,glob)**/.git", ":(exclude,icase,glob)**/.git/**",
               ":(exclude,icase,glob)**/.env*")
 
+def _git_environment():
+    """Личные фильтры Git и переменные индекса не участвуют в снапшотах."""
+    return {**{key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+            "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ATTR_NOSYSTEM": "1",
+            "GIT_COMMIT_ENCODING": "UTF-8"}
+
 
 class Snapshots:
     def __init__(self, ws: Workspace, git_dir: str | Path | None = None):
@@ -30,9 +37,9 @@ class Snapshots:
             raise ToolError("Каталог снапшотов должен находиться вне рабочей папки.")
 
     def _git(self, *args: str, output_limit: int | None = None) -> str:
-        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1",
-               "GIT_COMMIT_ENCODING": "UTF-8"}
+        env = _git_environment()
         cmd = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+               "-c", "core.attributesFile=" + os.devnull,
                "--git-dir=" + str(self.git_dir), "--work-tree=" + str(self.ws.root), *args]
         try:
             if output_limit is None:
@@ -59,8 +66,9 @@ class Snapshots:
             return
         self.git_dir.parent.mkdir(parents=True, exist_ok=True)
         try:
-            p = subprocess.run(["git", "init", "-q", "--bare", str(self.git_dir)],
-                               capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
+            p = subprocess.run(["git", "-c", "init.templateDir=", "init", "-q", "--bare", str(self.git_dir)],
+                               capture_output=True, text=True, encoding="utf-8", timeout=60, check=False,
+                               env=_git_environment())
         except FileNotFoundError as e:
             raise ToolError("git не установлен (sudo apt install git).") from e
         if p.returncode != 0:
