@@ -15,6 +15,7 @@ from fastapi.responses import Response
 from PIL import Image
 from pydantic import BaseModel, Field
 
+from . import stacks as stack_registry
 from .bitmaps import MAX_UPLOAD, decode_bitmap
 from .comfyui import MAX_RESULT, validate_art_request
 from .image_providers import provider_ready, require_provider
@@ -25,7 +26,7 @@ from .scene_pipeline import SceneRequirements, build_scene
 from .tools.base import ToolError
 from .tools.workspace import Workspace
 
-SCENE_IMAGE = "agentos-sandbox:3d"
+SCENE_IMAGE = stack_registry.get("3d").image
 EXPORT_LIMIT = 32_000_000
 ARTIFACT_TYPES = {
     "preview.png": "image/png", "image.png": "image/png", "model.stl": "application/octet-stream",

@@ -12,6 +12,7 @@ from .cloud import CloudBlocked, ask_cloud
 from .config import load_config
 from .project import load_project
 from .router import AgentOSError, Router, estimate_tokens
+from .stacks import templates as project_templates
 from .tools import DockerExecutor, ToolError, Workspace, build_registry
 
 BENCH_PROMPT = "Напиши на Python функцию сортировки слиянием с докстрингом и тестами pytest."
@@ -163,13 +164,10 @@ def cmd_tool(router: Router, args) -> int:
 def cmd_sandbox(router: Router, args) -> int:
     sb = router.cfg.sandbox
     if args.action == "build":
+        from .stacks import build_images
+
         ctx = router.cfg.root / "sandbox"
-        images = [(sb.image, "Dockerfile")]
-        if args.all:
-            images.extend([("agentos-sandbox:node", "Dockerfile.node"),
-                           ("agentos-sandbox:build-tools", "Dockerfile.build-tools"),
-                           ("agentos-sandbox:3d", "Dockerfile.3d")])
-        for image, dockerfile in images:
+        for image, dockerfile in build_images(sb.image, args.all):
             print(f"Сборка образа {image} из {ctx} (нужен интернет)...")
             status = subprocess.call(["docker", "build", "-f", str(ctx / dockerfile),
                                       "-t", image, str(ctx)])
@@ -570,7 +568,7 @@ def main(argv: list[str] | None = None) -> int:
     add.add_argument("path")
     add.add_argument("--name", required=True)
     add.add_argument("--mode", choices=["mirror", "direct"], default="mirror")
-    add.add_argument("--template", choices=["python", "node", "empty"], default="empty")
+    add.add_argument("--template", choices=project_templates(), default="empty")
     add.set_defaults(fn=cmd_project)
     project_list = project_sub.add_parser("list")
     project_list.add_argument("--all", action="store_true")
@@ -735,7 +733,7 @@ def main(argv: list[str] | None = None) -> int:
 
     sbx = sub.add_parser("sandbox", help="песочница: build | check")
     sbx.add_argument("action", choices=["build", "check"])
-    sbx.add_argument("--all", action="store_true", help="собрать образы Python, Node и build-tools")
+    sbx.add_argument("--all", action="store_true", help="собрать все образы реестра стеков")
     sbx.set_defaults(fn=cmd_sandbox)
 
     args = p.parse_args(argv)

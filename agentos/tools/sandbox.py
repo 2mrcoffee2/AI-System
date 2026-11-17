@@ -199,14 +199,9 @@ class DockerExecutor(Executor):
 
 def image_for_stack(stack: str, python_image: str = "agentos-sandbox:py") -> str:
     """Выбрать образ по стеку спецификации без выполнения входного текста."""
-    text = stack.lower()
-    if any(word in text for word in ("3d", "blender", "openscad", "cadquery")):
-        return "agentos-sandbox:3d"
-    if any(word in text for word in ("node", "javascript", "typescript", "react", "express")):
-        return "agentos-sandbox:node"
-    if any(word in text for word in ("c++", "c/c++", "cmake", "rust", "build-tools")):
-        return "agentos-sandbox:build-tools"
-    return python_image
+    from ..stacks import for_text
+
+    return for_text(stack).image_or(python_image)
 
 
 def _txt(x) -> str:

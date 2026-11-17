@@ -30,6 +30,7 @@ from fastapi.responses import (
 )
 from pydantic import BaseModel, Field
 
+from . import stacks
 from .conversations import History, fingerprint
 from .engine import HANDLED_ERRORS, ApprovalPending, TaskService
 from .panel_history import history_routes
@@ -103,7 +104,8 @@ class NewTask(BaseModel):
     role: str = Field(default="coder", pattern="^(fast|coder|heavy)$")
     verify: str = Field(default="auto", max_length=500)
     project_id: str | None = None
-    stack: str = Field(default="python", pattern="^(python|node|build-tools)$")
+    # Допустимые значения проверяет реестр стеков в PanelWorker.add (понятный текст ошибки).
+    stack: str = Field(default="python", min_length=1, max_length=40)
     max_steps: int = Field(default=24, ge=1, le=100)
     timeout_s: int = Field(default=28800, ge=10, le=604800)
     autonomy: str = Field(default="autonomous-in-sandbox", pattern="^(ask-always|ask-risky|autonomous-in-sandbox)$")
@@ -114,7 +116,8 @@ class NewProject(BaseModel):
     path: str = Field(min_length=3, max_length=1000)
     name: str = Field(min_length=1, max_length=100)
     mode: str = Field(default="mirror", pattern="^(mirror|direct)$")
-    template: str = Field(default="empty", pattern="^(empty|python|node)$")
+    # Шаблон проверяет ProjectRegistry.add по реестру стеков.
+    template: str = Field(default="empty", min_length=1, max_length=40)
 
 
 class ApprovalDecision(BaseModel):
@@ -169,6 +172,7 @@ class PanelWorker:
             self.thread.join(timeout=2)
 
     def add(self, task: NewTask) -> str:
+        stacks.require(task.stack)
         project = self.projects.show(task.project_id) if task.project_id else None
         if project and project["archived"]:
             raise ValueError("Архивный проект недоступен")
@@ -465,7 +469,7 @@ class PanelWorker:
                 autonomy=options.get("autonomy", "autonomous-in-sandbox"),
                 max_steps=options.get("max_steps", 24), timeout_s=options.get("timeout_s", 28800),
                 sandbox_image=image, cancel_event=cancel, interrupt_event=self.stop_event,
-                read_only_workspace=True,
+                read_only_workspace=True, stack=options.get("stack") or stacks.DEFAULT,
                 use_memory=self._memory_enabled(row),
                 context_messages=self._context(row))
         else:
@@ -551,6 +555,15 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             raise HTTPException(404, "Файл не найден")
         return FileResponse(target, media_type=STATIC_TYPES[match.group(1)],
                             headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
+
+    @app.get("/stacks", dependencies=[Depends(authorize)])
+    def stack_list() -> dict:
+        """Стеки для выбора в панели и шаблоны проектов из единого реестра."""
+        return {"default": stacks.DEFAULT, "templates": stacks.templates(),
+                "stacks": [{"name": item.name, "title": item.title, "image": item.image_or(router.cfg.sandbox.image)}
+                           for item in stacks.panel_stacks()],
+                "planned": [{"name": item.name, "title": item.title, "note": item.note}
+                            for item in stacks.STACKS.values() if not item.implemented]}
 
     @app.get("/status/roles", dependencies=[Depends(authorize)])
     def roles_status() -> dict:

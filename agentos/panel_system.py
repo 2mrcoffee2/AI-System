@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 
+from . import stacks
 from .panel_media import SCENE_IMAGE, installed_roles, local_ollama
 
 BUILD_COMMAND = "cd ~/agent-os && source .venv/bin/activate && agentos sandbox build --all"
@@ -68,7 +69,7 @@ def service(identifier, name, state, detail, fix=None, command=None):
 def collect_status(worker) -> dict:
     """Собрать только имена и состояния: без путей, адресов и секретов."""
     router = worker.router
-    images = [router.cfg.sandbox.image, "agentos-sandbox:node", "agentos-sandbox:build-tools", SCENE_IMAGE]
+    images = stacks.sandbox_images(router.cfg.sandbox.image)
     with ThreadPoolExecutor(max_workers=6) as pool:
         ollama_future = pool.submit(ollama_ready, router)
         docker_future = pool.submit(docker_ready)
@@ -102,7 +103,7 @@ def collect_status(worker) -> dict:
         services.append(service("docker", "Docker", "error" if docker == "missing" else "warn",
                                 "не установлен" if docker == "missing" else "выключен",
                                 "Запустите Docker Desktop с интеграцией WSL и проверьте", "docker info"))
-    sandbox = [name for name in images[:3] if not present[name]]
+    sandbox = [name for name in images if name != SCENE_IMAGE and not present[name]]
     services.append(service("sandbox", "Образы песочницы", "ok" if not sandbox else "error",
                             "собраны" if not sandbox else "не собраны: " + ", ".join(sandbox),
                             None if not sandbox else "Соберите образы песочницы",

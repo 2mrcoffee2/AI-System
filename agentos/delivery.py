@@ -20,6 +20,7 @@ from .orchestrator import intake
 from .planner import build_plan
 from .project import load_project
 from .recipes import RecipeManager
+from .stacks import for_text
 from .state import Store
 from .tools import DockerExecutor, Snapshots, ToolRegistry, Workspace
 from .tools.base import ToolError
@@ -63,9 +64,10 @@ def archive_workspace(ws: Workspace, output: Path) -> Path:
 def ensure_delivery_files(ws: Workspace, stack: str) -> None:
     """Добавить инструкции запуска и Dockerfile, когда структура сервиса известна."""
     text = stack.lower()
+    node = for_text(stack).name == "node"
     readme = ws.resolve("README.md")
     if not readme.exists():
-        if "node" in text or "typescript" in text or "javascript" in text:
+        if node:
             launch = "npm install && npm start"
         elif "fastapi" in text:
             entry = "app" if ws.resolve("app.py").is_file() else "main"
@@ -84,7 +86,7 @@ def ensure_delivery_files(ws: Workspace, stack: str) -> None:
                                 encoding="utf-8", newline="\n")
     if dockerfile.exists():
         return
-    if ("node" in text or "typescript" in text or "javascript" in text) and ws.resolve("package.json").is_file():
+    if node and ws.resolve("package.json").is_file():
         dockerfile.write_text(
             "FROM node:22-bookworm-slim\nWORKDIR /app\nCOPY package*.json ./\n"
             "RUN npm ci --ignore-scripts\nCOPY . .\nCMD [\"npm\", \"start\"]\n",

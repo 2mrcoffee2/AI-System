@@ -29,16 +29,24 @@ def _issue_from_output(command: str, output: str) -> Issue:
     return Issue(file=path, line=line, description=f"{command}: {output[:500]}")
 
 
-def review_step(spec: Spec, diff: str, workspace: str | Path, executor: Executor,
-                router, role: str = "heavy", require_tests: bool = True) -> Verdict:
-    """Запустить проверки и запросить у Critic независимый вердикт по diff."""
-    root = Path(workspace)
+def review_commands(root: Path, require_tests: bool, stack=None) -> list[str]:
+    """Команды проверки Critic по стеку; для Python — ruff, pytest и mypy, как раньше."""
+    if stack is not None and stack.review != "python":
+        return []
     commands = ["ruff check ."]
     if require_tests or any(root.rglob("test_*.py")):
         commands.append("python -m pytest -q")
     pyproject = root / "pyproject.toml"
     if pyproject.is_file() and "[tool.mypy]" in pyproject.read_text(encoding="utf-8"):
         commands.insert(1, "mypy .")
+    return commands
+
+
+def review_step(spec: Spec, diff: str, workspace: str | Path, executor: Executor,
+                router, role: str = "heavy", require_tests: bool = True, stack=None) -> Verdict:
+    """Запустить проверки и запросить у Critic независимый вердикт по diff."""
+    root = Path(workspace)
+    commands = review_commands(root, require_tests, stack)
     failures: list[Issue] = []
     outputs = []
     for command in commands:

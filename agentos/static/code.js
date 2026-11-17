@@ -58,7 +58,8 @@ function select(id, options, value) {
 function buildForm(root) {
   ui.request = el('textarea', {id: 'code-request', maxlength: '20000', placeholder: 'Например: добавь в shop экспорт заказов в CSV с тестами'});
   ui.criteria = el('textarea', {id: 'code-criteria', class: 'short', maxlength: '4000', placeholder: 'pytest проходит; README описывает запуск'});
-  ui.stack = select('code-stack', [['python', 'Python'], ['node', 'Node.js'], ['build-tools', 'C/C++, Rust (build-tools)']], 'python');
+  // Список стеков приходит из реестра backend (GET /stacks); до ответа доступен только стек по умолчанию.
+  ui.stack = select('code-stack', [['python', 'Python']], 'python');
   ui.autonomy = select('code-autonomy', [['ask-risky', 'Рискованные'], ['ask-always', 'Все действия'], ['autonomous-in-sandbox', 'Автономно в Docker']], 'ask-risky');
   ui.role = select('code-role', [['coder', 'coder'], ['fast', 'fast'], ['heavy', 'heavy']], 'coder');
   ui.verify = el('input', {id: 'code-verify', value: 'auto', maxlength: '500', spellcheck: 'false'});
@@ -90,10 +91,21 @@ function buildForm(root) {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') formNode.requestSubmit();
   });
   on('connected', () => {
+    loadStacks();
     for (const option of ui.role.options) option.disabled = state.roles[option.value] === false;
     if (ui.role.selectedOptions[0]?.disabled) ui.role.value = [...ui.role.options].find(option => !option.disabled)?.value || 'coder';
   });
   on('project', () => { ui.modeField.hidden = Boolean(state.projectId); });
+}
+
+async function loadStacks() {
+  try {
+    const registry = await api('/stacks');
+    const previous = ui.stack.value;
+    state.stacks = registry;
+    ui.stack.replaceChildren(...registry.stacks.map(item => el('option', {value: item.name, text: item.title})));
+    ui.stack.value = registry.stacks.some(item => item.name === previous) ? previous : registry.default;
+  } catch { /* старый backend без /stacks: остаётся стек по умолчанию */ }
 }
 
 async function submit(event) {

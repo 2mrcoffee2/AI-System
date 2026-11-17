@@ -14,6 +14,7 @@ from pathlib import Path
 import httpx
 from pydantic import BaseModel, Field
 
+from . import stacks
 from .code_index import RepoIndexer, register_find_code
 from .conversations import History
 from .dependencies import DependencyBroker, register_dependency_tool
@@ -138,9 +139,11 @@ class TaskService:
             executor_factory=None, verify="auto", max_verify_attempts=3, resume=None,
             autonomy="autonomous-in-sandbox", confirm=None, workspace=None, think=None,
             use_memory=True, web_client=None, cancel_event=None, interrupt_event=None,
-            sandbox_image=None, project_id=None, read_only_workspace=False, context_messages=None):
+            sandbox_image=None, project_id=None, read_only_workspace=False, context_messages=None,
+            stack=stacks.DEFAULT):
         if autonomy not in {"ask-always", "ask-risky", "autonomous-in-sandbox"}:
             raise ValueError("Неизвестный уровень автономности")
+        stack_spec = stacks.require(stack)
         task = resume or self.store.create(request, criteria, project_id=project_id)
         if resume:
             saved = self.store.task(task)
@@ -395,7 +398,7 @@ class TaskService:
                                          "В рабочей папке пока нет результата. Создайте файлы инструментами и запустите проверку."})
                         self.store.save_checkpoint(task, step, messages)
                         continue
-                verify_cmd = "python -m pytest -q -p no:cacheprovider" if verify == "auto" else verify
+                verify_cmd = stack_spec.verify if verify == "auto" else verify
                 if cancel_event is not None and cancel_event.is_set():
                     self.store.transition(task, "cancelled")
                     return task
@@ -408,12 +411,11 @@ class TaskService:
                 if cancel_event is not None and cancel_event.is_set():
                     self.store.transition(task, "cancelled")
                     return task
-                tests = list(ws.root.rglob("test_*.py")) + list(ws.root.rglob("*_test.py"))
-                passed_match = re.search(r"(\d+) passed", result.stdout + result.stderr)
-                passed = int(passed_match.group(1)) if passed_match else 0
+                tests = stacks.has_tests(stack_spec, ws.root)
+                passed = stacks.passed_count(stack_spec, result.stdout + result.stderr)
                 verified = result.exit_code == 0 and not result.timed_out
-                if verify == "auto":
-                    verified = verified and bool(tests) and passed > 0
+                if verify == "auto" and stack_spec.tests != "none":
+                    verified = verified and tests and passed > 0
                 if verified:
                     from .critic import review_step
                     from .orchestrator import Spec
@@ -424,7 +426,7 @@ class TaskService:
                     spec = Spec(goal=request or "Проверить задачу",
                                 acceptance_criteria=[criteria] if criteria else [])
                     verdict = review_step(spec, diff, ws.root, executor, self.router,
-                                          require_tests=verify == "auto")
+                                          require_tests=verify == "auto", stack=stack_spec)
                     solved = is_solved(RunChecks(result.exit_code, result.timed_out,
                                                  verdict.passed, verdict.passed))
                     with self.store.connection() as db:

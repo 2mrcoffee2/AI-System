@@ -18,6 +18,7 @@ import yaml
 from .config import Config
 from .paths import ProjectPathError, reject_redirects, to_windows_path, to_wsl_path
 from .project_sync import ProjectSync
+from .stacks import stack_for_template
 from .state import Store
 
 PROJECT_FILE = ".agentos-project.yaml"
@@ -100,8 +101,7 @@ class ProjectRegistry:
             raise ValueError("Неизвестный режим проекта")
         if privacy == "open":
             raise PermissionError("Открытый режим включается отдельно с подтверждением человека")
-        if template not in {"empty", "python", "node"}:
-            raise ValueError("Неизвестный шаблон проекта")
+        stack_for_template(template)
         target = to_wsl_path(windows_path, repo_root=self.cfg.root, data_dir=self.data_dir)
         if not any(root in target.parents for root in self.allowed_roots()):
             raise ProjectPathError("Папка вне разрешённых корней; добавьте корень через agentos project allow")
@@ -136,6 +136,7 @@ class ProjectRegistry:
 
     @staticmethod
     def _create_template(target: Path, template: str, name: str) -> None:
+        """Файлы шаблона; список допустимых шаблонов берётся из реестра стеков."""
         if template == "python":
             (target / "README.md").write_text(f"# {name}\n", encoding="utf-8", newline="\n")
             (target / "pyproject.toml").write_text(
