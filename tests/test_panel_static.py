@@ -113,7 +113,8 @@ def test_system_status_reports_problems_with_commands(client, monkeypatch):
 
 def test_system_status_all_ready_and_no_paths(client, monkeypatch, tmp_path):
     test_client, _ = client
-    images = ("agentos-sandbox:py", "agentos-sandbox:node", "agentos-sandbox:build-tools", "agentos-sandbox:3d")
+    images = ("agentos-sandbox:py", "agentos-sandbox:node", "agentos-sandbox:build-tools", "agentos-sandbox:3d",
+              "agentos-sandbox:dotnet")
     fake_services(monkeypatch, images=images, roles={"coder": True, "vision": True})
     body = test_client.get("/system/status", headers=HEADERS).json()
     states = {item["id"]: item["state"] for item in body["services"]}

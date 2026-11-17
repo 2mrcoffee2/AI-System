@@ -191,7 +191,35 @@ def cmd_sandbox(router: Router, args) -> int:
     else:
         print("ВНИМАНИЕ: из песочницы есть выход в сеть, хотя allow_network: false!", file=sys.stderr)
         return 1
-    return 0
+    return check_stack_images(ws, sb, require_all=args.all)
+
+
+def check_stack_images(ws, sb, *, require_all: bool, image_exists=None) -> int:
+    """Проверить образы стеков реестра: команда стека и закрытая сеть, всё без интернета."""
+    from .panel_system import image_present
+    from .stacks import NETWORK_PROBE, image_checks
+
+    exists = image_exists or image_present
+    status = 0
+    for image, command in image_checks():
+        if not exists(image):
+            print(f"Образ {image} не собран: agentos sandbox build --all")
+            status = status or (1 if require_all else 0)
+            continue
+        ex = DockerExecutor(ws, image, sb.memory, sb.cpus, False, read_only_workspace=True)
+        res = ex.run(command, 600)
+        print(f"[{image}] " + res.format(600))
+        if res.exit_code != 0:
+            print(f"Проверка образа {image} не пройдена.", file=sys.stderr)
+            status = 1
+            continue
+        net = ex.run(NETWORK_PROBE, 30)
+        if net.exit_code == 0:
+            print(f"ВНИМАНИЕ: из образа {image} есть выход в сеть!", file=sys.stderr)
+            status = 1
+        else:
+            print(f"[{image}] сеть закрыта: ок.")
+    return status
 
 
 def cmd_run(router, args):
@@ -733,7 +761,8 @@ def main(argv: list[str] | None = None) -> int:
 
     sbx = sub.add_parser("sandbox", help="песочница: build | check")
     sbx.add_argument("action", choices=["build", "check"])
-    sbx.add_argument("--all", action="store_true", help="собрать все образы реестра стеков")
+    sbx.add_argument("--all", action="store_true",
+                     help="build: все образы реестра стеков; check: отсутствие образа стека считается ошибкой")
     sbx.set_defaults(fn=cmd_sandbox)
 
     args = p.parse_args(argv)

@@ -91,7 +91,7 @@ def test_panel_uses_registry_for_stacks(tmp_path):
     names = [item["name"] for item in body["stacks"]]
     assert names[-1] == "python" and {"python", "node", "build-tools"} <= set(names)
     assert "cpp" not in names and "3d" not in names
-    assert body["planned"][0]["name"] == "cpp"
+    assert "cpp" in [item["name"] for item in body["planned"]]
     for stack in ("python", "node", "build-tools"):
         assert client.post("/tasks", headers=HEADERS, json={"request": "x", "stack": stack}).status_code == 200
     unknown = client.post("/tasks", headers=HEADERS, json={"request": "x", "stack": "go"})

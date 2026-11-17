@@ -11,6 +11,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PYTEST_VERIFY = "python -m pytest -q -p no:cacheprovider"
+DOTNET_IMAGE = "agentos-sandbox:dotnet"
+# Проверка сети без Python: в образе .NET его нет, а bash есть во всех образах.
+NETWORK_PROBE = "timeout 3 bash -c '</dev/tcp/1.1.1.1/53'"
 
 
 class UnknownStack(ValueError):
@@ -37,6 +40,7 @@ class Stack:
     tests: str = "pytest"             # pytest | dotnet | none: как считать тесты
     review: str = "python"            # python | none: проверки Critic поверх verify
     recipe_in_prompt: bool = False    # добавлять рецепт в системный запрос задачи
+    check: str | None = None          # команда `agentos sandbox check` для образа стека
     note: str = ""
 
     def image_or(self, default_image: str) -> str:
@@ -54,6 +58,10 @@ _REGISTRY = (
     Stack("build-tools", "C/C++, Rust (build-tools)", image="agentos-sandbox:build-tools",
           dockerfile="Dockerfile.build-tools", extensions=(".c", ".h", ".rs"),
           keywords=("c++", "c/c++", "cmake", "rust", "build-tools")),
+    Stack("csharp", "C# (.NET)", image=DOTNET_IMAGE, dockerfile="Dockerfile.dotnet",
+          extensions=(".cs", ".csproj", ".sln"), implemented=False,
+          check="dotnet --version && agentos-dotnet selftest",
+          note="Образ готов, стек подключается в T18.3."),
     Stack("cpp", "C++", implemented=False, selectable=False, extensions=(".cpp", ".hpp"),
           note="Каркас: отдельный стек C++ запланирован позже, сейчас C++ идёт через build-tools."),
     Stack("python", "Python", extensions=(".py",), template="python", recipe="pytest-project.md"),
@@ -113,9 +121,19 @@ def build_images(default_image: str, include_all: bool) -> list[tuple[str, str]]
     images = [(default_image, STACKS[DEFAULT].dockerfile)]
     if include_all:
         for stack in _REGISTRY:
-            if stack.image and stack.implemented and stack.image not in {image for image, _ in images}:
+            if stack.image and stack.image not in {image for image, _ in images}:
                 images.append((stack.image, stack.dockerfile))
     return images
+
+
+def image_checks() -> list[tuple[str, str]]:
+    """(образ, команда) для `agentos sandbox check` сверх проверки Python-образа."""
+    seen, result = set(), []
+    for stack in _REGISTRY:
+        if stack.image and stack.check and stack.image not in seen:
+            seen.add(stack.image)
+            result.append((stack.image, stack.check))
+    return result
 
 
 def sandbox_images(default_image: str) -> list[str]:
