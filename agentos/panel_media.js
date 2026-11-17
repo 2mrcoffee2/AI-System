@@ -104,10 +104,10 @@ async function refreshMediaControls() {
     select.value = selectedProvider;
   }
   const available = [...select.options].some(option => option.value && !option.disabled);
-  $('image-controls').hidden = !available;
+  $('image-controls').hidden = configuredProviders.length === 0;
   $('image-readiness').textContent = available ? 'Выберите провайдера и проверьте, куда поступят данные.' :
     configuredProviders.length ? 'Для этого проекта нет доступного провайдера. Проверьте настройку адаптера и режим проекта.' :
-    'Провайдер 2D не настроен. Администратор может подключить локальный адаптер при запуске панели. См. docs/PANEL.md.';
+    'Включите локальный ComfyUI в config.local.yaml. Инструкция в docs/COMFYUI.md.';
   updateImageProvider();
 }
 
@@ -118,6 +118,16 @@ function updateImageProvider() {
     (provider.external ? 'Передача внешнему провайдеру: ' : 'Локальная обработка: ') + provider.destination : '';
   $('image-reference-field').hidden = !provider?.accepts_reference;
   if (!provider?.accepts_reference) clearReference('image');
+  $('comfy-options').hidden = provider?.id !== 'comfyui';
+  if (provider?.id === 'comfyui') {
+    for (const [id, values] of [['image-checkpoint', provider.capabilities?.checkpoints || []],
+                              ['image-sampler', provider.capabilities?.samplers || []]]) {
+      const field = $(id), previous = field.value;
+      field.replaceChildren();
+      for (const value of values) field.add(new Option(value, value));
+      if (values.includes(previous)) field.value = previous;
+    }
+  }
 }
 
 $('image-provider').onchange = updateImageProvider;
@@ -181,7 +191,20 @@ $('image-create').onclick = () => {
     'Передать в ' + provider.destination + '\n\nЗапрос: ' + prompt +
     (reference ? '\nРеференс: ' + reference.name : ''));
   if (provider.external && !confirmed) return;
-  return submitMedia('image', '/images/tasks', {provider: provider.id, confirmed, prompt});
+  const options = {};
+  if (provider.id === 'comfyui') {
+    Object.assign(options, {checkpoint: $('image-checkpoint').value,
+      negative_prompt: $('image-negative').value, width: Number($('image-width').value),
+      height: Number($('image-height').value), steps: Number($('image-steps').value),
+      sampler: $('image-sampler').value});
+    if ($('image-seed').value) options.seed = Number($('image-seed').value);
+    if (!$('image-adult-fictional').checked) {
+      showError('Подтвердите допустимый сценарий вымышленных совершеннолетних персонажей.');
+      return;
+    }
+  }
+  return submitMedia('image', '/images/tasks', {provider: provider.id, confirmed, prompt, options,
+    adult_fictional: $('image-adult-fictional').checked});
 };
 
 function clearMediaResult() {
@@ -215,6 +238,15 @@ function renderMediaResult(task) {
   $('media-meta').textContent = [description[result.status] || statusLabel(task.status), task.created,
     result.provider || result.backend, result.attempts ? 'Попыток: ' + result.attempts : '',
     result.dimensions ? result.dimensions.join(' × ') + ' · ' + result.format : ''].filter(Boolean).join(' · ');
+  if (result.parameters && Object.keys(result.parameters).length) {
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'Параметры генерации';
+    const parameters = document.createElement('pre');
+    parameters.textContent = JSON.stringify(result.parameters, null, 2);
+    details.append(summary, parameters);
+    files.append(details);
+  }
   if (!['done', 'failed'].includes(task.status)) return;
   for (const name of result.files) {
     const download = new ButtonAction('Скачать ' + name, async () => {

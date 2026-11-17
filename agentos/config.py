@@ -64,6 +64,12 @@ class DependenciesCfg(BaseModel):
                                                       "requests", "typer", "pytest"])
     npm: list[str] = Field(default_factory=lambda: ["typescript", "express", "zod", "vitest"])
 
+class ComfyUICfg(BaseModel):
+    enabled: bool = False
+    endpoint: str = "http://127.0.0.1:8188"
+    timeout_s: int = Field(default=300, ge=10, le=1800)
+    workflow: Literal["basic-v1"] = "basic-v1"
+
 
 class Config(BaseModel):
     ollama: OllamaCfg = Field(default_factory=OllamaCfg)
@@ -72,6 +78,7 @@ class Config(BaseModel):
     projects: ProjectsCfg = Field(default_factory=ProjectsCfg)
     sandbox: SandboxCfg = Field(default_factory=SandboxCfg)
     dependencies: DependenciesCfg = Field(default_factory=DependenciesCfg)
+    comfyui: ComfyUICfg = Field(default_factory=ComfyUICfg)
     workspace_root: str = "workspace"
     audit_log: str = "logs/cloud_audit.jsonl"
     # Корень проекта (папка с config.yaml). Не читается из файла.

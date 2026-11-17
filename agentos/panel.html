@@ -33,6 +33,7 @@
   .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
   .actions button.secondary { margin-left: 0 }
   button:disabled { opacity: .55; cursor: not-allowed }
+  input[type="checkbox"] { width: auto; margin-right: .5rem }
   summary { cursor: pointer; margin-block: 8px }
 </style>
 <header class="panel masthead"><div><h1>Agent-OS</h1><p id="connection" class="muted compact" role="status">Нет подключения</p></div><details id="access"><summary>Доступ к панели</summary><label for="token">Токен панели из .env</label><input id="token" type="password" autocomplete="off"><button id="connect">Подключиться</button></details></header>
@@ -89,6 +90,16 @@
       <div id="image-controls" hidden>
         <label for="image-provider">Провайдер</label><select id="image-provider"></select><p id="image-destination"></p>
         <label for="image-prompt">Описание изображения</label><textarea id="image-prompt" maxlength="4000"></textarea>
+        <fieldset id="comfy-options" hidden><legend>ComfyUI · basic-v1</legend>
+          <label for="image-checkpoint">Checkpoint</label><select id="image-checkpoint"></select>
+          <label for="image-negative">Negative prompt</label><textarea id="image-negative" maxlength="4000"></textarea>
+          <div class="row"><label>Ширина<input id="image-width" type="number" min="64" max="2048" step="8" value="512"></label>
+          <label>Высота<input id="image-height" type="number" min="64" max="2048" step="8" value="512"></label></div>
+          <div class="row"><label>Steps<input id="image-steps" type="number" min="1" max="80" value="20"></label>
+          <label>Sampler<select id="image-sampler"></select></label></div>
+          <label for="image-seed">Seed (пусто — случайный)</label><input id="image-seed" type="number" min="0" max="9007199254740991">
+          <label><input id="image-adult-fictional" type="checkbox">Персонажи вымышленные совершеннолетние. Интимные изображения реальных людей без согласия и сексуализация несовершеннолетних исключены.</label>
+        </fieldset>
         <div id="image-reference-field" hidden><label for="image-reference">Референс PNG/JPEG до 2 МБ</label><input id="image-reference" type="file" accept="image/png,image/jpeg">
         <img id="image-preview" class="preview" alt="Выбранный референс" hidden><button id="image-remove" class="secondary" hidden>Убрать референс</button></div>
         <button id="image-create">Создать изображение</button>
@@ -354,7 +365,10 @@ async function refreshTask(active = stream) {
     polling: 'Задача сохранена и ожидает своей очереди.'
   };
   $('open-blocker').hidden = !blocker || blocker.kind !== domain;
-  const guidance = task.status === 'queued' ? (queueMessages[queue?.reason] || 'Задача ещё не запущена.') :
+  const backendCancellation = task.backend_cancellation?.mode;
+  const guidance = task.status === 'cancelled' && ['pending_only', 'unknown'].includes(backendCancellation) ?
+    'Задача Agent-OS отменена. Остановка рендера backend не подтверждена. Проверьте очередь в ComfyUI.' :
+    task.status === 'queued' ? (queueMessages[queue?.reason] || 'Задача ещё не запущена.') :
     task.status === 'cancel_requested' ? 'Отмена ожидает безопасной границы.' :
     task.status === 'interrupted' ? 'Проверьте журнал и файлы перед возобновлением.' :
     task.status === 'verify_failed' ? 'Проверка результата не прошла. Откройте журнал и diff.' :

@@ -16,6 +16,7 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 from .bitmaps import MAX_UPLOAD, decode_bitmap
+from .comfyui import validate_art_request
 from .image_providers import provider_ready, require_provider
 from .photo_scene import describe_photo
 from .privacy import scan
@@ -47,6 +48,8 @@ class SceneInput(MediaInput):
 class ImageInput(MediaInput):
     provider: str = Field(min_length=1, max_length=80)
     confirmed: bool = False
+    options: dict = Field(default_factory=dict)
+    adult_fictional: bool = False
 
 
 class SaveImage(BaseModel):
@@ -141,13 +144,21 @@ class PanelMedia:
             if adapter.external and adapter.destination != job.get("destination"):
                 raise PermissionError("Адрес провайдера изменился. Нужно новое согласие.")
             stage("generate")
+            action = self.worker.store.begin_action(task_id, {"stage": "image_generate", "provider": job["provider"]})
             if adapter.external:
                 self.event(task_id, "image_transfer", {
                     "provider": job["provider"], "prompt_sha256": hashlib.sha256(task["request"].encode()).hexdigest(),
                     "has_reference": reference is not None,
                 })
-            generated, mime = adapter.generate(task["request"], reference,
-                                               os.getenv(adapter.key_env) if adapter.key_env else None)
+            if hasattr(adapter, "generate_job"):
+                validate_art_request(task["request"], job.get("adult_fictional", False))
+                generated, mime = adapter.generate_job(
+                    task["request"], reference, job.get("options", {}), cancel, self.worker.stop_event,
+                    lambda component, payload: self.event(task_id, component, payload))
+            else:
+                generated, mime = adapter.generate(task["request"], reference,
+                                                   os.getenv(adapter.key_env) if adapter.key_env else None)
+            self.worker.store.finish_action(action, {"ok": True})
             stage("prepare_result")
             png = decode_bitmap(generated, mime)
             with Image.open(BytesIO(png), formats=["PNG"]) as image:
@@ -155,7 +166,7 @@ class PanelMedia:
             with artifacts.open_file("image.png", "wb") as stream:
                 stream.write(png)
             result = {"status": "done", "files": ["image.png"], "provider": job["provider"],
-                      "dimensions": dimensions, "format": "PNG"}
+                      "dimensions": dimensions, "format": "PNG", "parameters": job.get("options", {})}
         else:
             result = self.scene(task, job, reference, artifacts, stage, cancel)
         self.event(task_id, "media_result", result)
@@ -241,11 +252,17 @@ def media_routes(worker, authorize):
 
     @routes.get("/images/providers")
     def image_providers():
-        return {"providers": [
-            {"id": key, "name": adapter.name, "destination": adapter.destination,
-             "external": adapter.external, "accepts_reference": adapter.accepts_reference,
-             "available": provider_ready(adapter, worker.router.cfg.cloud.enabled)}
-            for key, adapter in media.providers.items()]}
+        providers = []
+        for key, adapter in media.providers.items():
+            capabilities = adapter.capabilities() if hasattr(adapter, "capabilities") else None
+            available = (capabilities.get("online", False) and bool(capabilities.get("checkpoints"))
+                         if capabilities is not None and not adapter.external
+                         else provider_ready(adapter, worker.router.cfg.cloud.enabled))
+            providers.append({"id": key, "name": adapter.name, "destination": adapter.destination,
+                              "external": adapter.external, "accepts_reference": adapter.accepts_reference,
+                              "available": available,
+                              **({"capabilities": capabilities} if capabilities is not None else {})})
+        return {"providers": providers}
 
     def project(identifier):
         try:
@@ -280,10 +297,17 @@ def media_routes(worker, authorize):
 
     @routes.post("/images/tasks", status_code=201)
     async def enqueue_image(request: Request):
+        from starlette.concurrency import run_in_threadpool
+
         value, reference = await media_input(request, ImageInput)
         selected_project = project(value.project_id)
         try:
-            adapter = media.image_provider(value.model_dump(), selected_project, reference)
+            adapter = await run_in_threadpool(media.image_provider, value.model_dump(), selected_project, reference)
+            if hasattr(adapter, "generate_job"):
+                validate_art_request(value.prompt, value.adult_fictional)
+                value.options = await run_in_threadpool(adapter.validate, value.options)
+            elif value.options:
+                raise ValueError("Адаптер не поддерживает параметры workflow")
         except LookupError as error:
             raise HTTPException(503, str(error)) from error
         except PermissionError as error:

@@ -95,6 +95,9 @@ class PanelWorker:
         self.wake = threading.Event()
         self.stop_event = threading.Event()
         self.thread: threading.Thread | None = None
+        if image_providers is None and router.cfg.comfyui.enabled:
+            from .comfyui import ComfyUIProvider
+            image_providers = {"comfyui": ComfyUIProvider(router.cfg.comfyui)}
         self.last_poll_at: str | None = None
         self.claim_error = False
         self.active_task_id: str | None = None
@@ -330,6 +333,7 @@ class PanelWorker:
     def _settle(self, task_id, cancel, unexpected):
         active = {"running", "awaiting_approval", "cancel_requested"}
         if cancel.is_set() and not self.stop_event.is_set():
+            self.store.mark_unknown(task_id)
             self.store.transition(task_id, "cancelled", expected=active)
         elif self.stop_event.is_set():
             self.store.interrupt(task_id, expected=active | {"interrupted"})
@@ -556,8 +560,11 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             detail = worker.media.latest(task_id, "error")
             task["error_type"] = detail.get("type") if detail else None
         if task["kind"] != "code":
-            return {**task, "approvals": [], "current_action": worker.media.latest(task_id, "stage"), "report": None,
-                    "media_result": worker.media.result(task_id)}
+            media_stage = worker.media.latest(task_id, "stage") if task["status"] in {
+                "running", "cancel_requested", "awaiting_approval"} else None
+            return {**task, "approvals": [], "current_action": media_stage, "report": None,
+                    "media_result": worker.media.result(task_id),
+                    "backend_cancellation": worker.media.latest(task_id, "comfy_cancel")}
         root = worker.data_dir / "projects" / task_id
         report = None
         if root.is_dir():

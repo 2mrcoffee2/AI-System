@@ -12,7 +12,7 @@ class ImageProvider(Protocol):
     accepts_reference: bool
 
     def available(self) -> bool:
-        """Проверить локальную настройку без сетевых вызовов."""
+        """Проверить настройку. Локальный адаптер может проверить свой loopback API."""
         ...
 
     def generate(self, prompt: str, reference: bytes | None,
