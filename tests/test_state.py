@@ -78,6 +78,72 @@ def test_newer_schema_is_not_silently_downgraded(tmp_path):
         assert db.execute("SELECT request FROM tasks WHERE id=?", (task,)).fetchone()[0] == "future data"
 
 
+def test_migration_failure_is_atomic(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import contextmanager
+
+    path = tmp_path / "old.sqlite"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE tasks(id TEXT PRIMARY KEY, request TEXT NOT NULL, "
+                   "criteria TEXT NOT NULL, status TEXT NOT NULL, created TEXT NOT NULL)")
+        db.execute("INSERT INTO tasks VALUES('old', 'сохранить задачу', '', 'queued', 'now')")
+    connection = Store.connection
+
+    class FailingMigration:
+        def __init__(self, db):
+            self.db = db
+
+        def __getattr__(self, name):
+            return getattr(self.db, name)
+
+        def execute(self, statement, *args):
+            if statement == "ALTER TABLE tasks ADD COLUMN owner_start TEXT":
+                raise sqlite3.OperationalError("synthetic migration failure")
+            return self.db.execute(statement, *args)
+
+    @contextmanager
+    def fail_after_first_alter(store):
+        with connection(store) as db:
+            yield FailingMigration(db)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Store, "connection", fail_after_first_alter)
+        with pytest.raises(sqlite3.OperationalError, match="synthetic"):
+            Store(path)
+    with sqlite3.connect(path) as db:
+        assert [row[1] for row in db.execute("PRAGMA table_info(tasks)")] == [
+            "id", "request", "criteria", "status", "created"]
+        assert db.execute("SELECT name FROM sqlite_master WHERE name='events'").fetchone() is None
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 0
+        assert db.execute("SELECT request FROM tasks WHERE id='old'").fetchone()[0] == "сохранить задачу"
+    assert Store(path).task("old")["status"] == "queued"
+
+
+def test_parallel_migrations_preserve_old_task(tmp_path):
+    import sqlite3
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from agentos.state import SCHEMA_VERSION
+
+    path = tmp_path / "old.sqlite"
+    with sqlite3.connect(path) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("CREATE TABLE tasks(id TEXT PRIMARY KEY, request TEXT NOT NULL, "
+                   "criteria TEXT NOT NULL, status TEXT NOT NULL, created TEXT NOT NULL)")
+        db.execute("INSERT INTO tasks VALUES('old', 'сохранить задачу', '', 'queued', 'now')")
+    ready = Barrier(6)
+
+    def open_store(_index):
+        ready.wait(timeout=5)
+        return Store(path).task("old")["request"]
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        assert list(pool.map(open_store, range(6))) == ["сохранить задачу"] * 6
+    with sqlite3.connect(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+
+
 def test_running_owner_cannot_be_stolen(tmp_path, monkeypatch):
     import os
 

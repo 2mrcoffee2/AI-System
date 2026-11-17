@@ -42,47 +42,49 @@ class Store:
     def __init__(self, path):
         self.path = Path(path).expanduser().resolve()
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(self.path) as existing:
-            if existing.execute("PRAGMA user_version").fetchone()[0] > SCHEMA_VERSION:
-                raise ValueError("База создана более новой версией Agent-OS. Обновите backend.")
         with self.connection() as db:
-            db.executescript("""
-            CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, request TEXT NOT NULL,
+            # executescript не используется: он мог бы неявно завершить транзакцию.
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("PRAGMA user_version").fetchone()[0] > SCHEMA_VERSION:
+                raise ValueError("База создана более новой версией Agent-OS. Обновите backend.")
+            for statement in (
+                """CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, request TEXT NOT NULL,
               criteria TEXT NOT NULL, status TEXT NOT NULL, created TEXT NOT NULL,
-              owner_pid INTEGER, owner_start TEXT);
-            CREATE TABLE IF NOT EXISTS events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+              owner_pid INTEGER, owner_start TEXT)""",
+                """CREATE TABLE IF NOT EXISTS events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,
               task_id TEXT NOT NULL REFERENCES tasks(id), timestamp TEXT NOT NULL,
-              component TEXT NOT NULL, payload TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS actions(id TEXT PRIMARY KEY,
+              component TEXT NOT NULL, payload TEXT NOT NULL)""",
+                """CREATE TABLE IF NOT EXISTS actions(id TEXT PRIMARY KEY,
               task_id TEXT NOT NULL REFERENCES tasks(id), payload TEXT NOT NULL,
-              status TEXT NOT NULL, result TEXT);
-            CREATE TABLE IF NOT EXISTS checkpoints(task_id TEXT PRIMARY KEY REFERENCES tasks(id),
-              step INTEGER NOT NULL, messages TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS steps(task_id TEXT NOT NULL REFERENCES tasks(id),
+              status TEXT NOT NULL, result TEXT)""",
+                """CREATE TABLE IF NOT EXISTS checkpoints(task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+              step INTEGER NOT NULL, messages TEXT NOT NULL)""",
+                """CREATE TABLE IF NOT EXISTS steps(task_id TEXT NOT NULL REFERENCES tasks(id),
               step_id TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL,
-              PRIMARY KEY(task_id, step_id));
-            CREATE TABLE IF NOT EXISTS summaries(task_id TEXT PRIMARY KEY REFERENCES tasks(id),
-              text TEXT NOT NULL, created TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS recipes(name TEXT PRIMARY KEY, text TEXT NOT NULL,
-              updated TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS generated_usage(name TEXT PRIMARY KEY,
-              successes INTEGER NOT NULL DEFAULT 0);
-            CREATE TABLE IF NOT EXISTS projects(
+              PRIMARY KEY(task_id, step_id))""",
+                """CREATE TABLE IF NOT EXISTS summaries(task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+              text TEXT NOT NULL, created TEXT NOT NULL)""",
+                """CREATE TABLE IF NOT EXISTS recipes(name TEXT PRIMARY KEY, text TEXT NOT NULL,
+              updated TEXT NOT NULL)""",
+                """CREATE TABLE IF NOT EXISTS generated_usage(name TEXT PRIMARY KEY,
+              successes INTEGER NOT NULL DEFAULT 0)""",
+                """CREATE TABLE IF NOT EXISTS projects(
               id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
               windows_path TEXT NOT NULL, wsl_path TEXT NOT NULL,
               mode_sync TEXT NOT NULL, privacy TEXT NOT NULL,
-              created TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
-            CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS allowed_roots(
-              path TEXT PRIMARY KEY, added TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS project_audit(
+              created TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0)""",
+                "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+                """CREATE TABLE IF NOT EXISTS allowed_roots(
+              path TEXT PRIMARY KEY, added TEXT NOT NULL)""",
+                """CREATE TABLE IF NOT EXISTS project_audit(
               id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL,
-              timestamp TEXT NOT NULL, action TEXT NOT NULL, details TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS panel_jobs(
+              timestamp TEXT NOT NULL, action TEXT NOT NULL, details TEXT NOT NULL)""",
+                """CREATE TABLE IF NOT EXISTS panel_jobs(
               task_id TEXT PRIMARY KEY REFERENCES tasks(id),
-              role TEXT NOT NULL, verify TEXT NOT NULL, options TEXT NOT NULL DEFAULT '{}');
-            CREATE UNIQUE INDEX IF NOT EXISTS projects_windows_path_unique ON projects(windows_path);
-            """)
+              role TEXT NOT NULL, verify TEXT NOT NULL, options TEXT NOT NULL DEFAULT '{}')""",
+                "CREATE UNIQUE INDEX IF NOT EXISTS projects_windows_path_unique ON projects(windows_path)",
+            ):
+                db.execute(statement)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(tasks)")}
             if "owner_pid" not in columns:
                 db.execute("ALTER TABLE tasks ADD COLUMN owner_pid INTEGER")
