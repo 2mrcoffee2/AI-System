@@ -372,6 +372,26 @@ def cmd_panel(router, args) -> int:
     return 0
 
 
+def cmd_bot(router, args) -> int:
+    """Явное чтение Telegram; ответы остаются черновиками подтверждаемого Outbox."""
+    from .panel import PanelWorker
+    from .telegram_bot import TelegramBot
+
+    root = Path(os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser().resolve()
+    bot = TelegramBot(PanelWorker(router, root))
+    if args.bot_action == "poll-once":
+        if not sys.stdin.isatty() or input("Прочитать updates Telegram? Введите POLL: ").strip() != "POLL":
+            raise PermissionError("Чтение Telegram не подтверждено")
+        print("Принято разрешённых обновлений:", bot.poll_once())
+    elif args.bot_action == "collect":
+        print("Создано черновиков результатов:", bot.collect_ready())
+    else:
+        with bot.comm.connection() as db:
+            for row in db.execute("SELECT id,status FROM drafts ORDER BY created_at DESC LIMIT 100"):
+                print(row["id"], row["status"])
+    return 0
+
+
 def cmd_project_allow(router, args) -> int:
     """Добавить корень только из интерактивного терминала человека."""
     from .engine import TaskService
@@ -674,6 +694,9 @@ def main(argv: list[str] | None = None) -> int:
     msg_sub.add_parser("sync-imap").set_defaults(fn=cmd_message)
 
     sub.add_parser("ping", help="проверить связь с Ollama").set_defaults(fn=cmd_ping)
+    bot = sub.add_parser("bot", help="Telegram: явное чтение, сбор результатов, черновики Outbox")
+    bot.add_argument("bot_action", choices=["poll-once", "collect", "drafts"])
+    bot.set_defaults(fn=cmd_bot)
     sub.add_parser("roles", help="роли и установлены ли их модели").set_defaults(fn=cmd_roles)
 
     c = sub.add_parser("chat", help="один запрос к роли")

@@ -6,6 +6,7 @@ import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
 
+from .bitmaps import decode_bitmap
 from .communications import CommStore, _now
 from .connectors import _PERMIT, EmailTransport, TelegramTransport
 
@@ -28,7 +29,30 @@ class Outbox:
     def preview(self, draft_id: str) -> str:
         draft = self.store.get_draft(draft_id)
         contact = self.store.contact(draft["contact_id"])
-        return self._format_preview(draft, contact)
+        return self._preview(draft, contact, self._media(draft_id))
+
+    @classmethod
+    def _preview(cls, draft, contact, media):
+        text = cls._format_preview(draft, contact)
+        if media is not None:
+            text += "\n\nВложение image.png: " + str(len(media)) + " байт; SHA256 " + hashlib.sha256(media).hexdigest()
+        return text
+
+    def _media(self, draft_id, db=None):
+        if db is None:
+            with self.store.connection() as connection:
+                return self._media(draft_id, connection)
+        row = db.execute("SELECT png FROM draft_media WHERE draft_id=?", (draft_id,)).fetchone()
+        return bytes(row[0]) if row else None
+
+    def draft_image(self, contact_id, caption, data):
+        if self.store.contact(contact_id)["channel"] != "telegram" or len(caption) > 1000:
+            raise ValueError("PNG поддерживается для Telegram с короткой подписью")
+        clean = decode_bitmap(data, "image/png", max_bytes=5_000_000)
+        draft_id = self.store.draft(contact_id, caption)
+        with self.store.connection() as db:
+            db.execute("INSERT INTO draft_media VALUES(?,?)", (draft_id, clean))
+        return draft_id
 
     def _check_limits(self, db, contact_id: str) -> None:
         hour = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
@@ -47,7 +71,8 @@ class Outbox:
         contact = self.store.contact(draft["contact_id"])
         if draft["status"] != "draft" or contact["unsubscribed_at"]:
             raise ValueError("Черновик уже обработан или получатель отписался")
-        text = self._format_preview(draft, contact)
+        media = self._media(draft_id)
+        text = self._preview(draft, contact, media)
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         if dry_run:
             self._record(draft_id, contact["id"], digest, "dry_run")
@@ -66,7 +91,8 @@ class Outbox:
             if (current is None or latest is None or current["status"] != "draft" or latest["unsubscribed_at"]
                     or current["contact_id"] != contact["id"]):
                 raise ValueError("Черновик изменился или получатель отписался")
-            current_text = self._format_preview(dict(current), dict(latest))
+            current_media = self._media(draft_id, db)
+            current_text = self._preview(dict(current), dict(latest), current_media)
             if hashlib.sha256(current_text.encode("utf-8")).hexdigest() != digest:
                 raise ValueError("Текст или получатель изменился после подтверждения")
             self._check_limits(db, contact["id"])
@@ -75,7 +101,10 @@ class Outbox:
                        (delivery_id, draft_id, contact["id"], _now(), "sending", digest))
         try:
             transport = self.telegram if contact["channel"] == "telegram" else self.email
-            transport._send(contact["address"], draft["body"], _PERMIT)
+            if media is not None:
+                transport._send_photo(contact["address"], media, draft["body"], _PERMIT)
+            else:
+                transport._send(contact["address"], draft["body"], _PERMIT)
         except Exception as error:
             with self.store.connection() as db:
                 db.execute("UPDATE drafts SET status='failed' WHERE id=?", (draft_id,))

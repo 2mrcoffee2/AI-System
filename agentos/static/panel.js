@@ -1,0 +1,644 @@
+// Ядро панели Agent-OS 2.0: API-клиент, состояние, проекты, очередь и история.
+// Данные пользователя и модели выводятся только через textContent.
+import * as code from './code.js';
+import * as scene from './scene.js';
+import * as image from './image.js';
+import * as system from './system.js';
+
+export const state = {
+  token: '', connected: false, offline: false, projects: [], projectId: null,
+  section: 'code', view: 'section', preferences: null, roles: {}, worker: null,
+};
+const sections = {code, scene, image};
+const bus = new EventTarget();
+const START_COMMAND = 'cd ~/agent-os && source .venv/bin/activate && agentos panel';
+
+export function emit(name, detail) { bus.dispatchEvent(new CustomEvent(name, {detail})); }
+export function on(name, handler) { bus.addEventListener(name, event => handler(event.detail)); }
+
+export const statusNames = {
+  queued: 'В очереди', running: 'Выполняется', awaiting_approval: 'Ждёт вашего решения',
+  cancel_requested: 'Отмена запрошена', done: 'Готово', completed: 'Готово', error: 'Ошибка',
+  failed: 'Ошибка', verify_failed: 'Проверка не пройдена', interrupted: 'Прервано',
+  cancelled: 'Отменено', budget_steps: 'Лимит шагов', budget_time: 'Лимит времени',
+  context_exhausted: 'Контекст исчерпан', paused: 'Пауза', pause_requested: 'Пауза запрошена',
+  stuck: 'Задача зациклилась', gave_up: 'Агент остановился',
+};
+export const ACTIVE = ['queued', 'running', 'awaiting_approval', 'cancel_requested', 'pause_requested'];
+export const FAILED = ['error', 'failed', 'verify_failed', 'interrupted', 'budget_steps', 'budget_time',
+  'context_exhausted', 'stuck', 'gave_up'];
+export function statusLabel(value) { return statusNames[value] || value || '—'; }
+
+export const queueReasons = {
+  approval: 'другая задача ждёт подтверждения', active_task: 'выполняется другая задача проекта',
+  busy: 'worker занят предыдущей задачей', sqlite_retry: 'SQLite занят, повтор',
+  cli_queue: 'задача из очереди CLI', stopping: 'worker останавливается',
+  stopped: 'worker остановлен, перезапустите панель', polling: 'ждёт своей очереди',
+};
+
+export class ApiError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+/** Запрос к локальному API с токеном из sessionStorage. */
+export async function api(path, options = {}) {
+  const {raw, ...init} = options;
+  const headers = {Authorization: 'Bearer ' + state.token, ...(init.headers || {})};
+  if (typeof init.body === 'string') headers['Content-Type'] = 'application/json';
+  let response;
+  try {
+    response = await fetch(path, {cache: 'no-store', ...init, headers});
+  } catch (error) {
+    if (error.name === 'AbortError') throw error;
+    goOffline();
+    throw new ApiError(0, 'Нет связи с панелью');
+  }
+  if (response.status === 401) {
+    askToken('Токен не подошёл или устарел. Введите значение AGENTOS_PANEL_TOKEN из .env.');
+    throw new ApiError(401, 'Нужен токен панели');
+  }
+  if (!response.ok) {
+    const problem = await response.json().catch(() => ({}));
+    const detail = typeof problem.detail === 'string' ? problem.detail : 'Запрос не выполнен';
+    throw new ApiError(response.status, detail + ' (HTTP ' + response.status + ')');
+  }
+  if (raw) return response;
+  const type = response.headers.get('content-type') || '';
+  return type.includes('json') ? response.json() : response.text();
+}
+
+export function postJson(path, body) { return api(path, {method: 'POST', body: JSON.stringify(body)}); }
+export async function apiBlob(path) { return (await api(path, {raw: true})).blob(); }
+
+/** Создать элемент: свойства и дети, текст только через textContent. */
+export function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  node.append(...children.flat(Infinity).filter(child => child !== null && child !== undefined && child !== false));
+  for (const [key, value] of Object.entries(props || {})) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key === 'class') node.className = value;
+    else if (key === 'text') node.textContent = String(value);
+    else if (key === 'dataset') Object.assign(node.dataset, value);
+    else if (key.startsWith('on') && typeof value === 'function') node.addEventListener(key.slice(2), value);
+    else if (['value', 'checked', 'disabled', 'hidden', 'selected', 'open'].includes(key)) node[key] = value;
+    else node.setAttribute(key, value === true ? '' : String(value));
+  }
+  return node;
+}
+
+const ICONS = {
+  copy: 'M5 5V3h8v8h-2M3 5h8v8H3z',
+  cube: 'M8 1.5l5.5 3v7L8 14.5l-5.5-3v-7zM8 8l5.5-3.5M8 8L2.5 4.5M8 8v6.5',
+  close: 'M3 3l10 10M13 3L3 13',
+};
+export function icon(name, size = 16) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16'); svg.setAttribute('width', size); svg.setAttribute('height', size);
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', ICONS[name]); path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', 'currentColor'); path.setAttribute('stroke-width', '1.4');
+  path.setAttribute('stroke-linejoin', 'round'); path.setAttribute('stroke-linecap', 'round');
+  svg.append(path);
+  return svg;
+}
+
+export function fmtTime(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit', second: '2-digit'});
+}
+export function fmtDateTime(iso) {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('ru-RU', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
+}
+export function fmtDuration(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '';
+  if (seconds < 60) return Math.round(seconds) + ' с';
+  const minutes = Math.round(seconds / 60);
+  return minutes < 60 ? minutes + ' мин' : Math.floor(minutes / 60) + ' ч ' + (minutes % 60) + ' мин';
+}
+
+export async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* ниже запасной путь */ }
+  const area = el('textarea', {value: text, 'aria-hidden': 'true', class: 'mono'});
+  area.style.position = 'fixed'; area.style.opacity = '0';
+  document.body.append(area); area.select();
+  let done = false;
+  try { done = document.execCommand('copy'); } catch { done = false; }
+  area.remove();
+  return done;
+}
+export function copyButton(text, label = 'Копировать') {
+  const button = el('button', {type: 'button', class: 'btn btn-outline btn-small', 'aria-label': label + ': ' + text},
+    icon('copy', 14), ' ' + label);
+  button.addEventListener('click', async () => {
+    const done = await copyText(text);
+    button.lastChild.textContent = done ? ' Скопировано' : ' Выделите и скопируйте';
+    setTimeout(() => { button.lastChild.textContent = ' ' + label; }, 1600);
+  });
+  return button;
+}
+export function commandLine(command) {
+  return el('div', {class: 'copy-line'}, el('code', {text: command}), copyButton(command));
+}
+
+/** Кнопка опасного действия: без автофокуса, Enter не срабатывает, первые 600 мс клик игнорируется. */
+export function guardedButton(label, className, handler) {
+  const armedAt = performance.now() + 600;
+  const button = el('button', {type: 'button', class: className, text: label});
+  button.addEventListener('keydown', event => { if (event.key === 'Enter') event.preventDefault(); });
+  button.addEventListener('click', event => {
+    if (performance.now() < armedAt) { event.preventDefault(); return; }
+    handler(event);
+  });
+  return button;
+}
+
+let toastTimer = null;
+export function toast(message, kind = '') {
+  document.querySelector('.toast')?.remove();
+  const node = el('div', {class: 'toast ' + kind, role: kind === 'error' ? 'alert' : 'status', text: message});
+  document.body.append(node);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => node.remove(), kind === 'error' ? 8000 : 3500);
+}
+export function showError(error) {
+  if (error?.name === 'AbortError' || error?.status === 401 || error?.status === 0) return;
+  toast(String(error?.message || error), 'error');
+}
+
+export function currentProject() {
+  return state.projects.find(project => project.id === state.projectId) || null;
+}
+export function projectQuery(params = new URLSearchParams()) {
+  if (state.projectId) params.set('project_id', state.projectId); else params.set('unassigned', 'true');
+  return params;
+}
+
+/** Поток SSE задачи через fetch, чтобы токен шёл заголовком. Переподключается сам. */
+export async function watchEvents(taskId, signal, onBatch, after = 0) {
+  let cursor = after;
+  while (!signal.aborted) {
+    try {
+      const response = await fetch('/tasks/' + encodeURIComponent(taskId) + '/events?after=' + cursor,
+        {headers: {Authorization: 'Bearer ' + state.token}, signal, cache: 'no-store'});
+      if (!response.ok) throw new ApiError(response.status, 'Поток событий: HTTP ' + response.status);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for (;;) {
+        const {value, done} = await reader.read();
+        if (done || signal.aborted) break;
+        buffer += decoder.decode(value, {stream: true});
+        const batch = [];
+        let end;
+        while ((end = buffer.indexOf('\n\n')) >= 0) {
+          const frame = buffer.slice(0, end); buffer = buffer.slice(end + 2);
+          const line = frame.split('\n').find(part => part.startsWith('data: '));
+          if (!line) continue;
+          const event = JSON.parse(line.slice(6));
+          if (event.task_id !== taskId || event.sequence <= cursor) continue;
+          cursor = event.sequence;
+          batch.push(event);
+        }
+        if (batch.length) onBatch(batch);
+      }
+    } catch (error) {
+      if (signal.aborted || error.name === 'AbortError') return;
+      if (error.status === 401 || error.status === 404) return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 1200));
+  }
+}
+
+/* ---------- Подключение ---------- */
+
+const banners = () => document.getElementById('banners');
+let retryTimer = null;
+
+function setBanner(node) { banners().replaceChildren(...(node ? [node] : [])); }
+
+function goOffline() {
+  if (state.offline) return;
+  state.offline = true; state.connected = false;
+  setBanner(el('div', {class: 'banner error', role: 'alert'},
+    el('div', {class: 'banner-text'},
+      el('strong', {text: 'Нет связи с панелью. '}),
+      'Запустите в WSL:',
+      commandLine(START_COMMAND)),
+    el('button', {type: 'button', class: 'btn btn-outline', text: 'Повторить', onclick: () => connect()})));
+  clearInterval(retryTimer);
+  retryTimer = setInterval(() => connect(true), 5000);
+}
+
+function askToken(message) {
+  state.connected = false;
+  clearInterval(retryTimer);
+  const input = el('input', {type: 'password', id: 'token-input', autocomplete: 'off', spellcheck: 'false'});
+  const form = el('form', {onsubmit: event => {
+    event.preventDefault();
+    state.token = input.value.trim();
+    connect();
+  }},
+  el('label', {class: 'field', for: 'token-input'}, el('span', {text: 'Токен панели (AGENTOS_PANEL_TOKEN)'}), input),
+  el('button', {type: 'submit', class: 'btn btn-primary', text: 'Подключиться'}));
+  setBanner(el('div', {class: 'banner'},
+    el('div', {class: 'banner-text'}, el('strong', {text: 'Нужен токен панели. '}), message), form));
+  input.focus();
+}
+
+export async function connect(silent = false) {
+  if (!state.token) { askToken('Значение хранится только в этой вкладке до её закрытия.'); return; }
+  try {
+    await api('/status');
+  } catch (error) {
+    if (error.status === 0 && !silent) goOffline();
+    return;
+  }
+  state.offline = false; state.connected = true;
+  clearInterval(retryTimer);
+  sessionStorage.setItem('agentos-token', state.token);
+  setBanner(null);
+  try {
+    await loadProjects();
+    state.preferences = await api('/preferences').catch(() => null);
+    state.roles = await api('/status/roles').catch(() => ({}));
+  } catch (error) { showError(error); }
+  renderTopbar();
+  emit('connected');
+  emit('project');
+  refreshQueue();
+  system.refreshSystem();
+}
+
+/* ---------- Проекты ---------- */
+
+async function loadProjects() {
+  state.projects = await api('/projects');
+  const stored = sessionStorage.getItem('agentos-project');
+  const known = id => state.projects.some(project => project.id === id);
+  if (state.projectId && !known(state.projectId)) state.projectId = null;
+  if (!state.projectId && stored !== 'none') {
+    state.projectId = known(stored) ? stored : state.projects[0]?.id || null;
+  }
+  renderProjects();
+}
+
+function renderProjects() {
+  const list = document.getElementById('project-list');
+  const cards = state.projects.map(project => {
+    const active = project.active_tasks > 0;
+    const meta = [project.mode_sync === 'direct' ? 'Direct' : 'Mirror',
+      active ? project.active_tasks + ' ' + plural(project.active_tasks, 'активная задача', 'активные задачи', 'активных задач') : 'нет активных задач',
+      project.available ? null : 'папка недоступна'].filter(Boolean).join(' · ');
+    return projectCard(project.id, project.name, project.windows_path, meta, active);
+  });
+  if (!state.projects.length) cards.push(el('p', {class: 'hint', text: 'Проектов пока нет. Подключите папку Windows.'}));
+  cards.push(projectCard(null, 'Без проекта', 'временная папка задачи', 'код без привязки к папке', false));
+  list.replaceChildren(...cards);
+  renderInvite();
+}
+
+function projectCard(id, name, path, meta, active) {
+  return el('button', {type: 'button', class: 'project-card', 'aria-current': String(id === state.projectId),
+    onclick: () => selectProject(id).catch(showError)},
+  el('span', {class: 'project-name'}, el('span', {class: 'dot ' + (active ? 'active' : 'muted')}), el('span', {text: name})),
+  el('span', {class: 'project-path', text: path}),
+  el('span', {class: 'project-meta', text: meta}));
+}
+
+function plural(count, one, few, many) {
+  const n = Math.abs(count) % 100, m = n % 10;
+  if (n > 10 && n < 20) return many;
+  if (m === 1) return one;
+  return m > 1 && m < 5 ? few : many;
+}
+
+export async function selectProject(id) {
+  if (id) await api('/projects/' + encodeURIComponent(id) + '/use', {method: 'POST'});
+  state.projectId = id;
+  sessionStorage.setItem('agentos-project', id || 'none');
+  renderProjects();
+  renderTopbar();
+  closeRail();
+  emit('project');
+}
+
+function renderInvite() {
+  let invite = document.getElementById('invite');
+  if (state.projects.length || !state.connected) { invite?.remove(); return; }
+  if (invite) return;
+  invite = el('section', {class: 'card', id: 'invite'},
+    el('div', {class: 'card-title', text: 'Создайте первый проект'}),
+    el('p', {class: 'muted', text: 'Проект связывает задачи с папкой Windows. Mirror работает с копией в WSL и переносит изменения только после вашего подтверждения.'}),
+    el('div', {class: 'actions'}, el('button', {type: 'button', class: 'btn btn-primary', text: '+ Новый проект',
+      onclick: openProjectDialog})));
+  invite.style.marginBottom = '0';
+  document.getElementById('work-col').prepend(invite);
+}
+
+function renderTopbar() {
+  const project = currentProject();
+  document.getElementById('project-title').textContent = project ? project.name : state.projectId === null ? 'Без проекта' : 'Проект не выбран';
+  document.getElementById('project-path').textContent = project
+    ? project.windows_path + ' · ' + (project.mode_sync === 'direct' ? 'Direct' : 'Mirror')
+    : 'временная папка задачи в WSL';
+  const open = project?.privacy === 'open';
+  const cloud = state.preferences?.cloud_enabled ? 'облако включено' : 'облако выключено';
+  document.getElementById('privacy-pill').textContent = open ? 'Открытый проект · ' + cloud : 'Закрытый проект · облако выключено';
+}
+
+/* ---------- Новый проект ---------- */
+
+function openProjectDialog() {
+  const dialog = document.getElementById('project-dialog');
+  let ready = false;
+  const path = el('input', {id: 'np-path', placeholder: 'D:\\Projects\\shop', autocomplete: 'off', spellcheck: 'false'});
+  const name = el('input', {id: 'np-name', maxlength: '100'});
+  const result = el('div', {class: 'notice', role: 'status', text: 'Введите путь вида D:\\test_agent\\1 и проверьте доступ.'});
+  const template = el('select', {id: 'np-template'},
+    el('option', {value: 'empty', text: 'Пустой'}), el('option', {value: 'python', text: 'Python'}), el('option', {value: 'node', text: 'Node'}));
+  const mirror = el('input', {type: 'radio', name: 'np-mode', value: 'mirror', checked: true});
+  const direct = el('input', {type: 'radio', name: 'np-mode', value: 'direct'});
+  const create = el('button', {type: 'button', class: 'btn btn-primary', text: 'Создать проект', disabled: true});
+
+  const check = async () => {
+    const value = path.value;
+    ready = false; create.disabled = true;
+    result.className = 'notice'; result.textContent = 'Проверка…';
+    try {
+      const info = await api('/fs/check?path=' + encodeURIComponent(value));
+      if (path.value !== value) return;
+      if (!info.exists) {
+        result.className = 'notice warn';
+        result.textContent = 'Папка недоступна в WSL: ' + info.wsl_path + '. Проверьте подключение диска и создайте папку вручную.';
+        return;
+      }
+      if (!info.allowed) {
+        result.className = 'notice warn';
+        result.replaceChildren('Папка доступна: ' + info.wsl_path + ', но она вне разрешённых корней. ');
+        if (info.allow_command) {
+          result.append('Выполните в WSL и введите ALLOW, затем проверьте снова:',
+            commandLine('cd ~/agent-os && source .venv/bin/activate && ' + info.allow_command));
+        } else result.append('Выберите папку на уровень глубже: корень диска не разрешается.');
+        return;
+      }
+      result.className = 'notice ok';
+      result.textContent = 'Папка доступна и находится в разрешённом корне (' + info.wsl_path + ').';
+      if (!name.value) name.value = info.path.split('\\').filter(Boolean).pop() || '';
+      ready = true; create.disabled = false;
+    } catch (error) {
+      result.className = 'notice warn';
+      result.textContent = 'Проверка не пройдена: ' + error.message;
+    }
+  };
+  path.addEventListener('input', () => { ready = false; create.disabled = true; result.className = 'notice'; result.textContent = 'Путь изменён. Проверьте доступ снова.'; });
+  const browse = el('button', {type: 'button', class: 'btn btn-outline', text: 'Попробовать диалог Windows', onclick: async () => {
+    try {
+      const selected = await api('/fs/select-windows', {method: 'POST'});
+      path.value = selected.path;
+      await check();
+    } catch (error) {
+      result.className = 'notice warn';
+      result.textContent = error.status === 503
+        ? 'Диалог Windows недоступен из WSL. Введите путь вручную и нажмите «Проверить доступ».'
+        : error.message;
+      path.focus();
+    }
+  }});
+  create.addEventListener('click', async () => {
+    if (!ready) return;
+    create.disabled = true;
+    try {
+      const project = await postJson('/projects', {path: path.value, name: name.value.trim(),
+        mode: direct.checked ? 'direct' : 'mirror', template: template.value});
+      dialog.close();
+      await loadProjects();
+      await selectProject(project.id);
+      toast('Проект создан');
+    } catch (error) {
+      result.className = 'notice warn'; result.textContent = error.message;
+      create.disabled = false;
+    }
+  });
+  dialog.replaceChildren(el('div', {class: 'dialog-body'},
+    el('div', {class: 'dialog-head'},
+      el('h2', {class: 'card-title', id: 'project-dialog-title', text: 'Новый проект'}),
+      el('button', {type: 'button', class: 'icon-btn', 'aria-label': 'Закрыть', onclick: () => dialog.close()}, icon('close'))),
+    el('label', {class: 'field', for: 'np-path'}, el('span', {text: 'Папка Windows'}), path),
+    el('div', {class: 'actions'}, el('button', {type: 'button', class: 'btn btn-outline', text: 'Проверить доступ', onclick: check}), browse),
+    result,
+    el('label', {class: 'field', for: 'np-name'}, el('span', {text: 'Название'}), name),
+    el('fieldset', {class: 'field'}, el('legend', {class: 'field-label', text: 'Режим'}),
+      el('div', {class: 'radio-row'},
+        el('label', {}, mirror, 'Mirror: копия в WSL, перенос после подтверждения'),
+        el('label', {}, direct, 'Direct: правка папки Windows через WSL'))),
+    el('label', {class: 'field', for: 'np-template'}, el('span', {text: 'Шаблон'}), template),
+    el('div', {class: 'actions'}, create, el('button', {type: 'button', class: 'btn btn-outline', text: 'Отмена', onclick: () => dialog.close()}))));
+  dialog.querySelector('fieldset').style.border = '0';
+  dialog.querySelector('fieldset').style.padding = '0';
+  dialog.querySelector('fieldset').style.margin = '0';
+  dialog.showModal();
+  path.focus();
+}
+
+/* ---------- Очередь и история ---------- */
+
+export async function refreshQueue() {
+  if (!state.connected) return;
+  const text = document.getElementById('queue-text');
+  try {
+    const worker = await api('/worker');
+    state.worker = worker;
+    const counts = worker.counts || {};
+    const running = (counts.running || 0) + (counts.cancel_requested || 0);
+    const parts = [running + ' выполняется', (counts.queued || 0) + ' ждут'];
+    if (counts.awaiting_approval) parts.push(counts.awaiting_approval + ' ждёт решения');
+    parts.push(worker.alive ? 'один проект — одна задача записи' : 'worker остановлен, перезапустите панель');
+    text.textContent = parts.join(' · ');
+  } catch (error) {
+    text.textContent = error.status === 404 ? 'Сведения об очереди недоступны' : 'Очередь недоступна';
+  }
+}
+
+function openHistory() {
+  const dialog = document.getElementById('history-dialog');
+  let offset = 0;
+  const scope = el('select', {id: 'h-scope'},
+    el('option', {value: 'current', text: 'Текущий проект'}), el('option', {value: 'all', text: 'Все проекты'}),
+    el('option', {value: 'none', text: 'Без проекта'}));
+  const kind = el('select', {id: 'h-kind'},
+    el('option', {value: 'code', text: 'Код'}), el('option', {value: 'scene', text: '3D'}),
+    el('option', {value: 'image', text: 'Изображения'}), el('option', {value: 'chat', text: 'Диалоги'}));
+  kind.value = state.section;
+  const status = el('select', {id: 'h-status'}, el('option', {value: '', text: 'Все'}),
+    Object.entries(statusNames).filter(([key]) => key !== 'completed').map(([value, label]) => el('option', {value, text: label})));
+  const archived = el('input', {type: 'checkbox', id: 'h-archived'});
+  const list = el('div', {class: 'history-list', 'aria-live': 'polite'});
+  const more = el('button', {type: 'button', class: 'btn btn-outline', text: 'Показать ещё', hidden: true});
+  const names = new Map(state.projects.map(project => [project.id, project.name]));
+
+  const load = async (append = false) => {
+    if (!append) { offset = 0; list.replaceChildren(el('p', {class: 'empty', text: 'Загрузка…'})); }
+    const params = new URLSearchParams({kind: kind.value, limit: '30', offset: String(offset), archived: String(archived.checked)});
+    if (scope.value === 'current') projectQuery(params);
+    if (scope.value === 'none') params.set('unassigned', 'true');
+    if (status.value) params.set('status', status.value);
+    try {
+      const tasks = await api('/tasks?' + params);
+      if (!append) list.replaceChildren();
+      if (!tasks.length && !append) list.append(el('p', {class: 'empty', text: 'Подходящих задач нет.'}));
+      for (const task of tasks) list.append(historyRow(task, names, dialog, () => load()));
+      offset += tasks.length;
+      more.hidden = tasks.length < 30;
+    } catch (error) { list.replaceChildren(el('p', {class: 'empty', text: error.message})); }
+  };
+  for (const control of [scope, kind, status, archived]) control.addEventListener('change', () => load());
+  more.addEventListener('click', () => load(true));
+  dialog.replaceChildren(el('div', {class: 'dialog-body'},
+    el('div', {class: 'dialog-head'},
+      el('h2', {class: 'card-title', id: 'history-dialog-title', text: 'История задач'}),
+      el('button', {type: 'button', class: 'icon-btn', 'aria-label': 'Закрыть', onclick: () => dialog.close()}, icon('close'))),
+    el('div', {class: 'filters'},
+      el('label', {class: 'field', for: 'h-scope'}, el('span', {text: 'Проект'}), scope),
+      el('label', {class: 'field', for: 'h-kind'}, el('span', {text: 'Раздел'}), kind),
+      el('label', {class: 'field', for: 'h-status'}, el('span', {text: 'Состояние'}), status),
+      el('label', {class: 'check', for: 'h-archived'}, archived, 'Архив')),
+    list, more));
+  dialog.showModal();
+  load();
+}
+
+function historyRow(task, names, dialog, reload) {
+  const where = task.project_id ? names.get(task.project_id) || 'проект' : 'без проекта';
+  const open = el('button', {type: 'button', class: 'open', onclick: async () => {
+    dialog.close();
+    try { await openTask(task); } catch (error) { showError(error); }
+  }},
+  el('span', {text: task.request.slice(0, 140)}),
+  el('span', {text: statusLabel(task.status) + ' · ' + fmtDateTime(task.created) + ' · ' + where}));
+  const row = el('div', {class: 'history-row'}, el('span', {class: 'dot ' + dotFor(task.status)}), open);
+  if (task.archived) return row;
+  if (task.status === 'queued') {
+    row.append(el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Убрать из очереди', onclick: async () => {
+      if (!confirm('Убрать задачу из очереди? История и файлы сохранятся.')) return;
+      try { await api('/tasks/' + task.id + '/queue', {method: 'DELETE'}); reload(); refreshQueue(); } catch (error) { showError(error); }
+    }}));
+  } else if (!ACTIVE.includes(task.status)) {
+    row.append(el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'В архив', onclick: async () => {
+      if (!confirm('Скрыть запись задачи в архив? База, сообщения и артефакты сохранятся.')) return;
+      try { await api('/tasks/' + task.id + '/history', {method: 'DELETE'}); reload(); } catch (error) { showError(error); }
+    }}));
+  }
+  return row;
+}
+
+export function dotFor(status) {
+  if (status === 'awaiting_approval') return 'waiting';
+  if (['running', 'cancel_requested', 'done', 'completed'].includes(status)) return 'done';
+  if (FAILED.includes(status)) return 'failed';
+  return 'idle';
+}
+
+export async function openTask(task) {
+  if ((task.project_id || null) !== state.projectId) await selectProject(task.project_id || null);
+  const target = task.kind === 'chat' ? 'code' : task.kind;
+  setSection(target);
+  emit('open-task', {id: task.id, kind: task.kind, chatId: task.chat_id});
+}
+
+/* ---------- Разделы и узкий экран ---------- */
+
+const roots = {};
+
+export function setSection(name) {
+  if (!sections[name]) return;
+  state.section = name;
+  state.view = 'section';
+  sessionStorage.setItem('agentos-section', name);
+  for (const button of document.querySelectorAll('#section-switch button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.section === name));
+  }
+  for (const [key, root] of Object.entries(roots)) {
+    root.form.hidden = key !== name;
+    root.work.hidden = key !== name;
+  }
+  system.hideView();
+  emit('section', name);
+}
+
+export function showSystemView() {
+  state.view = 'system';
+  for (const root of Object.values(roots)) root.work.hidden = true;
+  closeRail();
+}
+export function closeSystemView() { setSection(state.section); }
+
+function openRail() {
+  document.body.classList.add('rail-open');
+  document.getElementById('backdrop').hidden = false;
+  document.getElementById('rail-open').setAttribute('aria-expanded', 'true');
+  document.querySelector('#project-list button')?.focus();
+}
+function closeRail() {
+  if (!document.body.classList.contains('rail-open')) return;
+  document.body.classList.remove('rail-open');
+  document.getElementById('backdrop').hidden = true;
+  const opener = document.getElementById('rail-open');
+  opener.setAttribute('aria-expanded', 'false');
+  opener.focus();
+}
+
+function boot() {
+  state.token = sessionStorage.getItem('agentos-token') || '';
+  const storedProject = sessionStorage.getItem('agentos-project');
+  state.projectId = storedProject && storedProject !== 'none' ? storedProject : null;
+  const form = document.getElementById('form-col');
+  const work = document.getElementById('work-col');
+  for (const [name, module] of Object.entries(sections)) {
+    const formRoot = el('div', {class: 'form-col-inner', dataset: {section: name}});
+    const workRoot = el('div', {class: 'work-col', dataset: {section: name}});
+    workRoot.style.flex = 'none';
+    form.append(formRoot); work.append(workRoot);
+    roots[name] = {form: formRoot, work: workRoot};
+    module.mount(formRoot, workRoot);
+  }
+  const systemRoot = el('div', {class: 'work-col', hidden: true});
+  systemRoot.style.flex = 'none';
+  work.prepend(systemRoot);
+  system.mount(systemRoot, document.getElementById('system-list'));
+
+  const switcher = document.getElementById('section-switch');
+  switcher.addEventListener('click', event => {
+    const button = event.target.closest('button[data-section]');
+    if (button) setSection(button.dataset.section);
+  });
+  switcher.addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    const order = ['code', 'scene', 'image'];
+    const next = order[(order.indexOf(state.section) + (event.key === 'ArrowRight' ? 1 : 2)) % 3];
+    setSection(next);
+    switcher.querySelector('[data-section="' + next + '"]').focus();
+    event.preventDefault();
+  });
+  document.getElementById('new-project').addEventListener('click', openProjectDialog);
+  document.getElementById('open-history').addEventListener('click', openHistory);
+  document.getElementById('rail-open').addEventListener('click', openRail);
+  document.getElementById('rail-close').addEventListener('click', closeRail);
+  document.getElementById('backdrop').addEventListener('click', closeRail);
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') closeRail(); });
+
+  const section = sessionStorage.getItem('agentos-section');
+  setSection(sections[section] ? section : 'code');
+  setInterval(() => { if (state.connected) refreshQueue(); }, 4000);
+  setInterval(async () => {
+    if (!state.connected) return;
+    try { await loadProjects(); renderTopbar(); } catch { /* сообщит api() */ }
+  }, 15000);
+  connect();
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+else boot();

@@ -41,3 +41,27 @@ Pillow нужен для полной проверки PNG/JPEG. Сигнату�
 Панель ограничивает байты и пиксели, принимает только один кадр и создаёт
 новый PNG без исходных метаданных. Та же проверка защищает вывод адаптера.
 Pillow не генерирует изображения по запросу и не является 2D-провайдером.
+
+## D10. Панель 2.0: статика без сборщика
+
+`panel.html` стал каркасом; логика разделена на ES-модули в `agentos/static/`
+(`panel.js`, `code.js`, `scene.js`, `image.js`, `system.js`) и `panel.css`.
+Сборщика и фреймворка нет: модули грузятся браузером напрямую с
+`/static/...`, имена проходят белый список, символические ссылки и выход из
+каталога отклоняются. Страница отдаётся с Content-Security-Policy
+`default-src self` без `unsafe-inline`: встроенных скриптов и стилей нет,
+DOM строится через `createElement`/`textContent`. Токен хранится только в
+`sessionStorage`. Старые `panel_media.js` и `panel_history.js` больше не
+раздаются: их вызовы API перенесены в модули разделов.
+
+## D11. Three.js и Playwright
+
+Просмотр STL использует `three.module.min.js` r160 (MIT, лицензия рядом в
+`static/vendor/three.license.txt`), скачанный один раз через `npm pack` и
+закоммиченный. Файл подгружается лениво только в разделе 3D; разбор STL и
+вращение написаны в `scene.js`, поэтому `STLLoader`/`OrbitControls` и
+import map не нужны. Смоук `tests/e2e/panel_smoke.cjs` использует
+`playwright-core` только как dev-зависимость Node (`tests/e2e/package.json`,
+в Python-пакет не входит) и установленный Edge/Chrome, без загрузки
+браузеров Playwright. API в смоуке подставной (`page.route`), backend,
+Docker и Ollama не нужны.

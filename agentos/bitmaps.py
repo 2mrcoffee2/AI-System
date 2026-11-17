@@ -9,12 +9,12 @@ MAX_PIXELS = 8_000_000
 BITMAP_TYPES = {"PNG": "image/png", "JPEG": "image/jpeg"}
 
 
-def decode_bitmap(data: bytes, mime: str) -> bytes:
+def decode_bitmap(data: bytes, mime: str, *, max_bytes: int = MAX_UPLOAD) -> bytes:
     """Проверить формат и вернуть новый PNG без метаданных исходника."""
     if mime not in BITMAP_TYPES.values():
         raise ValueError("Выберите PNG или JPEG")
-    if len(data) > MAX_UPLOAD:
-        raise ValueError("Изображение превышает 2 МБ")
+    if len(data) > max_bytes:
+        raise ValueError("Изображение превышает установленный лимит байтов")
     with Image.open(BytesIO(data), formats=list(BITMAP_TYPES)) as image:
         if BITMAP_TYPES.get(image.format) != mime:
             raise ValueError("Тип файла не совпадает с содержимым PNG/JPEG")
@@ -25,6 +25,6 @@ def decode_bitmap(data: bytes, mime: str) -> bytes:
         clean.info.clear()
         output = BytesIO()
         clean.save(output, format="PNG")
-        if output.tell() > MAX_UPLOAD:
-            raise ValueError("Изображение после декодирования превышает 2 МБ")
+        if output.tell() > max_bytes:
+            raise ValueError("Изображение после декодирования превышает лимит байтов")
         return output.getvalue()

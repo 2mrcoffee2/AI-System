@@ -48,6 +48,7 @@ for (const button of document.querySelectorAll('[data-domain]')) {
   button.onclick = async () => {
     if (domain === button.dataset.domain) return;
     domain = button.dataset.domain;
+    if (typeof resetChat === 'function') resetChat();
     clearTask();
     clearMediaResult();
     for (const tab of document.querySelectorAll('[data-domain]')) {
@@ -63,7 +64,7 @@ for (const button of document.querySelectorAll('[data-domain]')) {
     $('tasks').textContent = connected ? 'Загрузка…' : 'Подключитесь, чтобы увидеть задачи.';
     $('more-tasks').hidden = true;
     showError('');
-    try { await Promise.all([refreshTasks(), refreshMediaControls()]); } catch (error) { showError(error); }
+    try { await Promise.all([refreshTasks(), refreshMediaControls(), refreshChats()]); } catch (error) { showError(error); }
   };
 }
 
@@ -106,7 +107,8 @@ async function refreshMediaControls() {
   const available = [...select.options].some(option => option.value && !option.disabled);
   $('image-controls').hidden = configuredProviders.length === 0;
   $('image-readiness').textContent = available ? 'Выберите провайдера и проверьте, куда поступят данные.' :
-    configuredProviders.length ? 'Для этого проекта нет доступного провайдера. Проверьте настройку адаптера и режим проекта.' :
+    configuredProviders.length ? (configuredProviders.find(p => p.capabilities?.message)?.capabilities.message ||
+      'Для этого проекта нет доступного провайдера. Проверьте настройку адаптера и режим проекта.') :
     'Включите локальный ComfyUI в config.local.yaml. Инструкция в docs/COMFYUI.md.';
   updateImageProvider();
 }
@@ -120,6 +122,12 @@ function updateImageProvider() {
   if (!provider?.accepts_reference) clearReference('image');
   $('comfy-options').hidden = provider?.id !== 'comfyui';
   if (provider?.id === 'comfyui') {
+    const workflow = $('image-workflow'), previousWorkflow = workflow.value;
+    workflow.replaceChildren();
+    for (const value of provider.capabilities?.workflows || ['basic-v1']) workflow.add(new Option(value, value));
+    if ([...workflow.options].some(option => option.value === previousWorkflow)) workflow.value = previousWorkflow;
+    $('image-license').textContent = provider.capabilities?.license_notice ||
+      'Установите checkpoint вручную и проверьте model card/лицензию. Agent-OS ничего не скачивает.';
     for (const [id, values] of [['image-checkpoint', provider.capabilities?.checkpoints || []],
                               ['image-sampler', provider.capabilities?.samplers || []]]) {
       const field = $(id), previous = field.value;
@@ -131,6 +139,7 @@ function updateImageProvider() {
 }
 
 $('image-provider').onchange = updateImageProvider;
+$('image-refresh').onclick = () => refreshMediaControls().catch(showError);
 
 async function encodeReference(kind) {
   const file = $(kind + '-reference').files[0];
@@ -156,7 +165,7 @@ async function submitMedia(kind, path, fields) {
     const reference = await encodeReference(kind);
     if (domain !== kind || project !== currentProject) return;
     const task = await api(path, {method: 'POST', body: JSON.stringify({
-      ...fields, ...reference, project_id: project, prompt
+      ...fields, ...reference, project_id: project, prompt, chat_id: currentChat
     })});
     if (domain !== kind || project !== currentProject) return;
     clearReference(kind);
@@ -193,7 +202,7 @@ $('image-create').onclick = () => {
   if (provider.external && !confirmed) return;
   const options = {};
   if (provider.id === 'comfyui') {
-    Object.assign(options, {checkpoint: $('image-checkpoint').value,
+    Object.assign(options, {checkpoint: $('image-checkpoint').value, workflow: $('image-workflow').value,
       negative_prompt: $('image-negative').value, width: Number($('image-width').value),
       height: Number($('image-height').value), steps: Number($('image-steps').value),
       sampler: $('image-sampler').value});
@@ -205,6 +214,13 @@ $('image-create').onclick = () => {
   }
   return submitMedia('image', '/images/tasks', {provider: provider.id, confirmed, prompt, options,
     adult_fictional: $('image-adult-fictional').checked});
+};
+
+$('image-workflow').onchange = () => {
+  if ($('image-workflow').value !== 'pony-v6-xl') return;
+  $('image-width').value = 1024; $('image-height').value = 1024; $('image-steps').value = 25;
+  $('image-sampler').value = 'euler_ancestral';
+  $('image-license').textContent += ' Pony: CLIP skip 2, CFG 7. Проверьте LICENSE своего файла; реальная совместимость требует отдельной проверки.';
 };
 
 function clearMediaResult() {

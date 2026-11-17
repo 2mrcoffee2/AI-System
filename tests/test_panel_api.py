@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agentos.config import Config
+from agentos.engine import ApprovalPending
 from agentos.panel import ApprovalDecision, NewTask, PanelWorker, create_app
 from agentos.paths import ProjectPathError, to_wsl_path
 from agentos.router import ChatResult, OllamaTimeout, OllamaUnavailable
@@ -57,32 +58,22 @@ def test_approval_is_bound_to_one_action_and_rejection(tmp_path):
     task_id = worker.store.create("задача")
     worker.store.transition(task_id, "running")
     worker.cancel_events[task_id] = threading.Event()
-    results = []
-
-    def request(arguments):
-        results.append(worker._confirm(task_id, "run_command", arguments))
-
-    first = threading.Thread(target=request, args=({"cmd": "false"},))
-    first.start()
-    while not worker.approvals(task_id):
-        time.sleep(0.01)
+    with pytest.raises(ApprovalPending):
+        worker._confirm(task_id, "run_command", {"cmd": "false"})
     approval = worker.approvals(task_id)[0]
     assert approval["arguments"] == {"cmd": "false"}
     assert not worker.decide(task_id, ApprovalDecision(approval_id="wrong", approved=True))
     assert worker.decide(task_id, ApprovalDecision(approval_id=approval["approval_id"], approved=False))
-    first.join(timeout=2)
-    assert results == [False]
-
-    second = threading.Thread(target=request, args=({"cmd": "true"},))
-    second.start()
-    while not worker.approvals(task_id):
-        time.sleep(0.01)
+    worker.store.transition(task_id, "running")
+    assert worker._confirm(task_id, "run_command", {"cmd": "false"}) is False
+    with pytest.raises(ApprovalPending):
+        worker._confirm(task_id, "run_command", {"cmd": "true"})
     replacement = worker.approvals(task_id)[0]
     assert replacement["arguments"] == {"cmd": "true"}
     assert not worker.decide(task_id, ApprovalDecision(approval_id=approval["approval_id"], approved=True))
     assert worker.decide(task_id, ApprovalDecision(approval_id=replacement["approval_id"], approved=True))
-    second.join(timeout=2)
-    assert results == [False, True]
+    worker.store.transition(task_id, "running")
+    assert worker._confirm(task_id, "run_command", {"cmd": "true"}) is True
 
 
 @pytest.mark.security
@@ -295,14 +286,18 @@ def test_queue_reports_other_project_approval_then_continues(tmp_path, monkeypat
     second = worker.add(NewTask(request="следующее задание"))
     assert client.get("/worker", headers={"Host": "localhost"}).status_code == 401
     assert client.get(f"/tasks/{second}", headers=headers).json()["queue"]["reason"] == "stopped"
-    monkeypatch.setattr(worker, "approval_timeout_s", 0.8)
     executed = []
 
     def run(self, **options):
         task = options["resume"]
         if task == first:
-            worker.store.begin_action(task, {"stage": "tool", "tool": "write_file"})
-            if options["confirm"]("write_file", {"path": "out.py", "content": "x=1"}):
+            action = worker.store.begin_action(task, {"stage": "tool", "tool": "write_file"})
+            try:
+                approved = options["confirm"]("write_file", {"path": "out.py", "content": "x=1"})
+            except ApprovalPending:
+                return
+            worker.store.finish_action(action, {"ok": approved})
+            if approved:
                 executed.append(task)
         worker.store.transition(task, "done")
 
@@ -314,19 +309,24 @@ def test_queue_reports_other_project_approval_then_continues(tmp_path, monkeypat
                 break
             time.sleep(.01)
         approval = worker.approvals(first)[0]
-        queue = client.get(f"/tasks/{second}", headers=headers).json()["queue"]
-        assert queue["reason"] == "approval"
-        assert queue["blocker"]["id"] == first
-        assert queue["last_poll_at"]
-        worker.thread.join(timeout=1.5)
-        failed = client.get(f"/tasks/{first}", headers=headers).json()
-        assert failed["status"] == "error"
-        assert failed["error_type"] == "ApprovalExpired"
-        assert failed["current_action"] is None
-        assert any(event["component"] == "approval_expired" for event in worker.store.events(first))
-        assert not worker.decide(first, ApprovalDecision(approval_id=approval["approval_id"], approved=True))
+        with worker.store.connection() as db:
+            db.execute("UPDATE approvals SET created='2000-01-01' WHERE task_id=?", (first,))
+        for _ in range(200):
+            if worker.store.task(second)["status"] == "done":
+                break
+            time.sleep(.01)
+        waiting = client.get(f"/tasks/{first}", headers=headers).json()
+        assert waiting["status"] == "awaiting_approval"
+        assert waiting["approvals"][0]["approval_id"] == approval["approval_id"]
         assert worker.store.task(second)["status"] == "done"
         assert not executed
+        assert worker.decide(first, ApprovalDecision(approval_id=approval["approval_id"], approved=True))
+        for _ in range(200):
+            if worker.store.task(first)["status"] == "done":
+                break
+            time.sleep(.01)
+        assert executed == [first]
+        assert worker.store.task(first)["status"] == "done"
     finally:
         worker.stop()
 
@@ -456,10 +456,13 @@ def test_direct_task_writes_safe_template_visible_through_api(tmp_path, monkeypa
 
 def test_panel_uses_text_insertion_for_untrusted_content():
     from pathlib import Path
+    static = Path(__file__).parents[1] / "agentos" / "static"
     markup = (Path(__file__).parents[1] / "agentos" / "panel.html").read_text(encoding="utf-8")
+    scripts = {path.name: path.read_text(encoding="utf-8") for path in static.glob("*.js")}
     assert "innerHTML" not in markup
-    assert "event.task_id !== id" in markup
-    assert "row.textContent" in markup
+    assert not [name for name, text in scripts.items() if "innerHTML" in text]
+    assert "event.task_id !== taskId" in scripts["panel.js"]
+    assert "node.textContent = String(value)" in scripts["panel.js"]
 
 
 @pytest.mark.parametrize("final", ["running", "done", "error", "interrupted", "cancelled"])
@@ -506,24 +509,12 @@ def test_cancel_while_waiting_for_approval(tmp_path):
     task = worker.add(NewTask(request="отмена подтверждения"))
     worker.store.transition(task, "running")
     worker.cancel_events[task] = threading.Event()
-    reached = threading.Event()
-    answers = []
-
-    def request_confirmation():
-        answers.append(worker._confirm(task, "run_command", {"cmd": "false"}))
-        reached.set()
-
-    thread = threading.Thread(target=request_confirmation, daemon=True)
-    thread.start()
-    for _ in range(100):
-        if worker.approvals(task):
-            break
-        time.sleep(.01)
+    with pytest.raises(ApprovalPending):
+        worker._confirm(task, "run_command", {"cmd": "false"})
     assert worker.approvals(task)
     worker.cancel(task)
-    assert reached.wait(2)
     worker._settle(task, worker.cancel_events[task], None)
-    assert answers == [False]
+    assert worker.approvals(task) == []
     assert worker.store.task(task)["status"] == "cancelled"
 
 

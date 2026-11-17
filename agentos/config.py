@@ -71,6 +71,16 @@ class ComfyUICfg(BaseModel):
     workflow: Literal["basic-v1"] = "basic-v1"
 
 
+class TelegramCfg(BaseModel):
+    enabled: bool = False
+    allowed_users: list[int] = Field(default_factory=list)
+    allowed_chats: list[int] = Field(default_factory=list)
+    project_id: str | None = None
+    role: str = "fast"
+    checkpoint: str = ""
+    image_workflow: Literal["basic-v1", "pony-v6-xl"] = "basic-v1"
+
+
 class Config(BaseModel):
     ollama: OllamaCfg = Field(default_factory=OllamaCfg)
     roles: dict[str, RoleCfg]
@@ -79,6 +89,7 @@ class Config(BaseModel):
     sandbox: SandboxCfg = Field(default_factory=SandboxCfg)
     dependencies: DependenciesCfg = Field(default_factory=DependenciesCfg)
     comfyui: ComfyUICfg = Field(default_factory=ComfyUICfg)
+    telegram: TelegramCfg = Field(default_factory=TelegramCfg)
     workspace_root: str = "workspace"
     audit_log: str = "logs/cloud_audit.jsonl"
     # Корень проекта (папка с config.yaml). Не читается из файла.

@@ -37,6 +37,9 @@ class CommStore:
                     body_sha256 TEXT NOT NULL, error TEXT);
                 CREATE INDEX IF NOT EXISTS history_contact_time
                     ON history(contact_id,timestamp);
+                CREATE TABLE IF NOT EXISTS draft_media(
+                    draft_id TEXT PRIMARY KEY REFERENCES drafts(id) ON DELETE CASCADE,
+                    png BLOB NOT NULL);
             """)
 
     @contextmanager

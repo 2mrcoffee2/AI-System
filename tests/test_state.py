@@ -1,6 +1,6 @@
 import pytest
 
-from agentos.state import Store
+from agentos.state import SCHEMA_VERSION, Store
 
 
 def test_recovery_preserves_unknown_action(tmp_path):
@@ -59,7 +59,7 @@ def test_migration_preserves_old_task(tmp_path, old_version):
     migrated.save_summary(task_id, "сводка")
     migrated.save_recipe("python-cli", "рецепт")
     with migrated.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 10
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert migrated.task(task_id)["kind"] == "code"
     assert migrated.recipes()[0]["name"] == "python-cli"
 

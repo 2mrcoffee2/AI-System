@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import imaplib
+import logging
 import os
+import re
 import smtplib
 from email.message import EmailMessage
 from email.parser import BytesParser
@@ -17,6 +19,18 @@ from .communications import CommStore
 _PERMIT = object()
 
 
+class TelegramLogFilter(logging.Filter):
+    """Telegram включает токен в URL: его нельзя оставлять даже в HTTP-логах."""
+
+    def filter(self, record):
+        record.msg = re.sub(r"(https://api\.telegram\.org/bot)[^/\s]+", r"\1[скрыто]", record.getMessage())
+        record.args = ()
+        return True
+
+
+logging.getLogger("httpx").addFilter(TelegramLogFilter())
+
+
 class TelegramTransport:
     def __init__(self, client: httpx.Client | None = None):
         self.client = client
@@ -27,7 +41,7 @@ class TelegramTransport:
         token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
         if not token:
             raise ValueError("Не задан TELEGRAM_BOT_TOKEN в .env")
-        client = self.client or httpx.Client()
+        client = self.client or httpx.Client(trust_env=False, follow_redirects=False)
         try:
             response = client.post(
                 f"https://api.telegram.org/bot{token}/sendMessage",
@@ -35,7 +49,26 @@ class TelegramTransport:
             if response.status_code >= 400 or not response.json().get("ok"):
                 raise RuntimeError(f"Telegram вернул HTTP {response.status_code}")
         except httpx.HTTPError as error:
-            raise RuntimeError(f"Сбой Telegram: {type(error).__name__}") from error
+            raise RuntimeError(f"Сбой Telegram: {type(error).__name__}") from None
+        finally:
+            if self.client is None:
+                client.close()
+
+    def _send_photo(self, address, image, caption, permit):
+        if permit is not _PERMIT:
+            raise PermissionError("Отправка возможна только через Outbox")
+        token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+        if not token:
+            raise ValueError("Не задан TELEGRAM_BOT_TOKEN в .env")
+        client = self.client or httpx.Client(trust_env=False, follow_redirects=False)
+        try:
+            response = client.post(f"https://api.telegram.org/bot{token}/sendPhoto",
+                                   data={"chat_id": address, "caption": caption},
+                                   files={"photo": ("image.png", image, "image/png")}, timeout=30)
+            if response.status_code >= 400 or not response.json().get("ok"):
+                raise RuntimeError(f"Telegram вернул HTTP {response.status_code}")
+        except httpx.HTTPError as error:
+            raise RuntimeError(f"Сбой Telegram: {type(error).__name__}") from None
         finally:
             if self.client is None:
                 client.close()

@@ -8,11 +8,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 STATES = frozenset(["queued", "running", "awaiting_approval", "pause_requested", "cancel_requested", "paused", "interrupted", "completed", "failed", "cancelled", "done", "gave_up", "verify_failed", "stuck", "budget_steps", "budget_time", "context_exhausted", "error"])
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 TRANSITIONS = {
     "queued": {"running", "cancelled"},
     "running": STATES - {"queued"},
-    "awaiting_approval": {"running", "cancel_requested", "cancelled", "interrupted", "error"},
+    "awaiting_approval": {"queued", "running", "cancel_requested", "cancelled", "interrupted", "error"},
     "pause_requested": {"paused", "interrupted", "cancelled"},
     "cancel_requested": {"cancelled", "interrupted"},
     "paused": {"queued", "running", "cancelled"},
@@ -98,6 +98,8 @@ class Store:
             if "options" not in panel_columns:
                 db.execute("ALTER TABLE panel_jobs ADD COLUMN options TEXT NOT NULL DEFAULT '{}'")
             db.execute("CREATE INDEX IF NOT EXISTS events_task_sequence ON events(task_id,sequence)")
+            from .conversations import migrate
+            migrate(db)
             db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     @contextmanager
@@ -243,12 +245,20 @@ class Store:
             else:
                 rows = db.execute("SELECT id,status,owner_pid,owner_start FROM tasks WHERE status IN ('running','pause_requested','awaiting_approval','cancel_requested')").fetchall()
             rows = [row for row in rows if not _owner_alive(row["owner_pid"], row["owner_start"])]
+            rows = [row for row in rows if not (
+                row["status"] == "awaiting_approval" and db.execute(
+                    "SELECT 1 FROM approvals WHERE task_id=? AND status='pending'", (row["id"],)).fetchone()
+                and not db.execute("SELECT 1 FROM actions WHERE task_id=? AND status IN ('running','unknown')",
+                                   (row["id"],)).fetchone())]
             for row in rows:
                 db.execute("UPDATE actions SET status='unknown' WHERE task_id=? AND status='running'",
                            (row["id"],))
             for row in rows:
                 unknown = db.execute("SELECT 1 FROM actions WHERE task_id=? AND status='unknown' LIMIT 1",
                                      (row["id"],)).fetchone() is not None
+                if unknown:
+                    db.execute("UPDATE approvals SET status='reconciliation' WHERE task_id=? AND status='pending'",
+                               (row["id"],))
                 status = "cancelled" if row["status"] == "cancel_requested" and not unknown else "interrupted"
                 db.execute("UPDATE tasks SET status=?,owner_pid=NULL,owner_start=NULL WHERE id=?",
                            (status, row["id"]))

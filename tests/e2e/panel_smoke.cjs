@@ -1,0 +1,297 @@
+// Смоук панели 2.0 в настоящем браузере на подставном API (без backend, Docker и Ollama).
+// Запуск: cd tests/e2e && npm install && node panel_smoke.cjs [--screenshots]
+// Браузер: установленный Microsoft Edge или Chrome (channel), загрузка браузеров Playwright не нужна.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const {chromium} = require('playwright-core');
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const AGENTOS = path.join(ROOT, 'agentos');
+const SHOTS = path.join(ROOT, 'docs', 'panel-screenshots');
+const ORIGIN = 'http://127.0.0.1:8765';
+const TOKEN = 'smoke-token';
+const failures = [];
+const check = (condition, message) => { if (!condition) failures.push(message); console.log((condition ? 'ok   ' : 'FAIL ') + message); };
+
+function cubeStl() {
+  const v = [[0, 0, 0], [30, 0, 0], [30, 20, 0], [0, 20, 0], [0, 0, 10], [30, 0, 10], [30, 20, 10], [0, 20, 10]];
+  const faces = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
+  const buffer = Buffer.alloc(84 + faces.length * 50);
+  buffer.writeUInt32LE(faces.length, 80);
+  faces.forEach((face, i) => face.forEach((index, j) => v[index].forEach((value, k) => buffer.writeFloatLE(value, 84 + i * 50 + 12 + j * 12 + k * 4))));
+  return buffer;
+}
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const now = new Date('2026-11-18T10:00:00Z').toISOString();
+const at = seconds => new Date(Date.parse(now) + seconds * 1000).toISOString();
+
+/** Изменяемое состояние подставного API. */
+function world() {
+  return {
+    online: true, projects: true, codeStatus: 'awaiting_approval', errorType: null, comfy: true,
+    calls: [], syncApplied: false,
+  };
+}
+
+const projectsList = w => !w.projects ? [] : [
+  {id: 'shop', name: 'shop', windows_path: 'D:\\Projects\\shop', wsl_path: '/home/u/.local/share/agentos/projects/shop', mode_sync: 'mirror', privacy: 'confidential', created: now, archived: 0, active_tasks: 1, available: true, sync: 'ready'},
+  {id: 'game', name: 'game-assets', windows_path: 'D:\\Art\\game-assets', wsl_path: '/mnt/d/Art/game-assets', mode_sync: 'direct', privacy: 'open', created: now, archived: 0, active_tasks: 0, available: true, sync: 'direct'},
+  {id: 'printer', name: 'printer-parts', windows_path: 'D:\\3D\\printer-parts', wsl_path: '/home/u/x', mode_sync: 'mirror', privacy: 'confidential', created: now, archived: 0, active_tasks: 0, available: true, sync: 'ready'},
+];
+
+function codeTask(w) {
+  const base = {id: 't1code', request: 'Добавь экспорт заказов в CSV с тестами', criteria: 'pytest проходит', created: now, project_id: 'shop', kind: 'code', chat_id: null, archived: 0, status: w.codeStatus, last_activity: at(260), plan: '1. Найти модель заказов\n2. Написать экспорт\n3. Тесты', report: null};
+  if (w.codeStatus === 'awaiting_approval') base.approvals = [{approval_id: 'ap1', name: 'run_command', arguments: {cmd: 'pip install pandas==2.2.3'}, created: at(240)}];
+  else base.approvals = [];
+  if (w.codeStatus === 'queued') base.queue = {reason: 'active_task', blocker: {id: 'other123456', status: 'running', project_id: 'shop', kind: 'code'}, last_poll_at: at(250)};
+  if (w.codeStatus === 'error') base.error_type = w.errorType || 'OllamaUnavailable';
+  if (w.codeStatus === 'done') base.report = '# REPORT\n\nЭкспорт заказов готов. Тесты: 6 passed.';
+  if (w.codeStatus === 'running') base.current_action = {stage: 'tool', step: 3, tool: 'run_command'};
+  return base;
+}
+const steps = w => [
+  {id: 'a1', title: 'План', meta: 'coder', outcome: 'done', started: at(2), ended: at(30)},
+  {id: 'a2', title: 'Ход модели · шаг 1', meta: 'coder · → read_file', outcome: 'done', started: at(31), ended: at(60)},
+  {id: 'a3', title: 'Запись файла', meta: 'coder · write_file · shop/export.py', outcome: 'done', started: at(61), ended: at(62)},
+  {id: 'a4', title: 'Команда в песочнице', meta: 'run_command · pytest -q', outcome: w.codeStatus === 'error' ? 'failed' : 'done', started: at(63), ended: at(90)},
+  ...(w.codeStatus === 'awaiting_approval' ? [{id: 'a5', title: 'Команда в песочнице', meta: 'run_command · pip install pandas==2.2.3', outcome: 'waiting', started: at(240), ended: at(240)}] : []),
+  ...(w.codeStatus === 'running' ? [{id: 'a6', title: 'Команда в песочнице', meta: 'run_command · pytest -q', outcome: 'running', started: at(250), ended: null}] : []),
+];
+const syncPlan = {digest: 'd1', changes: [
+  {path: 'shop/export.py', action: 'add', diff: '+++ Копия/shop/export.py\n+import csv\n+def export(orders):\n+    pass\n'},
+  {path: 'shop/models.py', action: 'modify', diff: '--- Windows/shop/models.py\n+++ Копия/shop/models.py\n@@ -1 +1 @@\n-old\n+new\n'},
+  {path: 'old_report.txt', action: 'delete', diff: '--- Windows/old_report.txt\n-устарело\n'},
+]};
+const services = w => [
+  {id: 'ollama', name: 'Ollama', state: 'ok', detail: 'работает', fix: null, command: null},
+  {id: 'docker', name: 'Docker', state: 'ok', detail: 'работает', fix: null, command: null},
+  {id: 'sandbox', name: 'Образы песочницы', state: 'ok', detail: 'собраны', fix: null, command: null},
+  {id: 'image_3d', name: 'Образ 3D', state: 'error', detail: 'не собран', fix: 'Соберите образы, включая agentos-sandbox:3d', command: 'cd ~/agent-os && source .venv/bin/activate && agentos sandbox build --all'},
+  w.comfy ? {id: 'comfyui', name: 'ComfyUI', state: 'ok', detail: 'работает', fix: null, command: null}
+    : {id: 'comfyui', name: 'ComfyUI', state: 'warn', detail: 'выключен', fix: 'Запустите ComfyUI и включите comfyui.enabled', command: null},
+  {id: 'vision', name: 'Vision-модель', state: 'warn', detail: 'не установлена', fix: 'Загрузите модель', command: 'ollama pull qwen3-vl:4b'},
+];
+const imageTasks = [
+  {id: 'img1', request: 'Рыцарь в доспехах, масляная живопись', status: 'done', created: now, project_id: 'game', kind: 'image', media_result: {status: 'done', files: ['image.png'], provider: 'comfyui', parameters: {seed: 418230, steps: 25, checkpoint: 'pony.safetensors'}}},
+  {id: 'img2', request: 'Рыцарь в доспехах, масляная живопись', status: 'done', created: now, project_id: 'game', kind: 'image', media_result: {status: 'done', files: ['image.png'], provider: 'comfyui', parameters: {seed: 418231}}},
+  {id: 'img3', request: 'Рыцарь в доспехах, масляная живопись', status: 'running', created: now, project_id: 'game', kind: 'image', media_result: null, current_action: {stage: 'generate'}},
+];
+const sceneTask = {id: 'sc1', request: 'Кронштейн 30×20×10 мм', status: 'done', created: now, project_id: 'printer', kind: 'scene', approvals: [], media_result: {status: 'geometry_only', files: ['model.stl', 'preview.png'], backend: 'openscad', attempts: 2, visual_review: false}};
+
+function json(route, body, status = 200) {
+  return route.fulfill({status, contentType: 'application/json', body: JSON.stringify(body)});
+}
+
+async function handle(route, w) {
+  const request = route.request();
+  const url = new URL(request.url());
+  const p = url.pathname, method = request.method();
+  if (p === '/' || p.startsWith('/static/')) {
+    const file = p === '/' ? path.join(AGENTOS, 'panel.html') : path.join(AGENTOS, 'static', ...p.slice(8).split('/'));
+    const type = file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : 'text/html';
+    return route.fulfill({status: 200, contentType: type + '; charset=utf-8', body: fs.readFileSync(file),
+      headers: {'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; object-src 'none'"}});
+  }
+  if (!w.online) return route.abort('connectionrefused');
+  if (request.headers().authorization !== 'Bearer ' + TOKEN) return json(route, {detail: 'Нужен токен панели'}, 401);
+  w.calls.push(method + ' ' + p + url.search);
+  const kind = url.searchParams.get('kind');
+  const project = url.searchParams.get('project_id');
+  if (p === '/status') return json(route, {backend: 'ok', ollama: 'доступна'});
+  if (p === '/status/roles') return json(route, {coder: true, fast: true, heavy: true, vision: false});
+  if (p === '/preferences') return json(route, {roles: {coder: {model: 'qwen2.5-coder:7b'}}, cloud_enabled: false, sandbox: 'docker', secrets_configured: {AGENTOS_PANEL_TOKEN: true}});
+  if (p === '/worker') return json(route, {alive: true, state: 'busy', counts: {running: 1, queued: 2}});
+  if (p === '/system/status') return json(route, {services: services(w), checked_at: now});
+  if (p === '/projects' && method === 'GET') return json(route, projectsList(w));
+  if (/^\/projects\/[^/]+\/use$/.test(p)) return json(route, {});
+  if (p === '/projects/shop/changes' && method === 'GET') return json(route, w.syncApplied ? {digest: 'd2', changes: []} : syncPlan);
+  if (p === '/projects/shop/changes' && method === 'POST') { w.syncApplied = true; return json(route, {applied: 2, conflicts: ['shop/models.py'], declined: false}); }
+  if (/^\/projects\/[^/]+\/changes$/.test(p)) return json(route, {digest: 'e', changes: []});
+  if (/^\/projects\/[^/]+\/files$/.test(p)) return json(route, {path: '', entries: ['README.md', 'shop', 'tests']});
+  if (/^\/projects\/[^/]+\/memory$/.test(p)) return json(route, {enabled: false, notes: []});
+  if (p === '/chats') return json(route, []);
+  if (p === '/evals') return json(route, []);
+  if (p === '/tasks' && method === 'GET') {
+    if (kind === 'code' && project === 'shop') return json(route, url.searchParams.get('status') === 'done' ? [] : [codeTask(w)]);
+    if (kind === 'image' && project === 'game') return json(route, imageTasks);
+    if (kind === 'scene' && project === 'printer') return json(route, [sceneTask]);
+    return json(route, []);
+  }
+  if (p === '/tasks/t1code') return json(route, codeTask(w));
+  if (p === '/tasks/t1code/steps') return json(route, steps(w));
+  if (p === '/tasks/t1code/changes') return json(route, {diff: '+++ b/shop/export.py\n+import csv\n', report: w.codeStatus === 'done' ? '# REPORT' : null});
+  if (p === '/tasks/t1code/journal') return json(route, [{sequence: 1, timestamp: now, component: 'state', payload: '{"status": "queued"}'}]);
+  if (p === '/tasks/t1code/approve') return json(route, {ok: true});
+  if (p.endsWith('/events')) {
+    const id = p.split('/')[2];
+    return route.fulfill({status: 200, contentType: 'text/event-stream', body: 'id: 1\nevent: update\ndata: ' + JSON.stringify({sequence: 1, task_id: id, timestamp: now, component: 'state', payload: '{"status":"running"}'}) + '\n\n'});
+  }
+  const image = imageTasks.find(item => p === '/tasks/' + item.id);
+  if (image) return json(route, image);
+  if (p === '/tasks/sc1') return json(route, sceneTask);
+  if (p === '/media/sc1/model.stl') return route.fulfill({status: 200, contentType: 'application/octet-stream', body: cubeStl()});
+  if (/^\/media\/[^/]+\/(image|preview)\.png$/.test(p)) return route.fulfill({status: 200, contentType: 'image/png', body: PNG});
+  if (p === '/scene/capabilities') return json(route, {docker_image: 'agentos-sandbox:3d', image_available: true, coder: true, critic: true, vision: false});
+  if (p === '/images/providers') {
+    return json(route, {providers: w.comfy ? [{id: 'comfyui', name: 'ComfyUI · локально', destination: '127.0.0.1', external: false, accepts_reference: false, available: true,
+      capabilities: {online: true, checkpoints: ['ponyDiffusionV6XL.safetensors', 'sdxl_base.safetensors'], samplers: ['euler', 'euler_ancestral'], workflows: ['basic-v1', 'pony-v6-xl']}}]
+      : [{id: 'comfyui', name: 'ComfyUI · локально', destination: '127.0.0.1', external: false, accepts_reference: false, available: false, capabilities: {online: false, checkpoints: [], message: 'ComfyUI недоступен'}}]});
+  }
+  return json(route, {detail: 'нет в подставном API'}, 404);
+}
+
+async function main() {
+  const screenshots = process.argv.includes('--screenshots');
+  const channel = fs.existsSync('C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe') ? 'msedge' : 'chrome';
+  // SwiftShader даёт WebGL в headless-режиме без видеокарты.
+  const browser = await chromium.launch({channel, headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']});
+  const w = world();
+  const context = await browser.newContext({viewport: {width: 1440, height: 900}, locale: 'ru-RU'});
+  const errors = [];
+  await context.route('**/*', route => handle(route, w));
+  const page = await context.newPage();
+  page.on('pageerror', error => errors.push(String(error)));
+  page.on('console', message => { if (message.type() === 'error' && !/Failed to load resource|ERR_CONNECTION_REFUSED/.test(message.text())) errors.push(message.text()); });
+  const text = () => page.locator('body').innerText();
+
+  // 1. Запрос токена и подключение.
+  await page.goto(ORIGIN + '/');
+  await page.getByText('Нужен токен панели').waitFor();
+  check(true, 'без токена показан запрос токена');
+  await page.fill('#token-input', TOKEN);
+  await page.getByRole('button', {name: 'Подключиться'}).click();
+  await page.getByText('Добавь экспорт заказов в CSV').first().waitFor();
+  check(await page.evaluate(() => sessionStorage.getItem('agentos-token')) === TOKEN, 'токен сохранён в sessionStorage');
+  check(await page.evaluate(() => localStorage.length) === 0, 'localStorage не используется');
+
+  // 2. Ждёт подтверждения: карточка, Enter не срабатывает, клик срабатывает.
+  await page.getByText('Требуется подтверждение: выполнить команду').waitFor();
+  const allow = page.getByRole('button', {name: 'Разрешить'});
+  check(await page.evaluate(() => document.activeElement?.textContent !== 'Разрешить'), 'кнопка «Разрешить» не получает автофокус');
+  await page.waitForTimeout(700);
+  await allow.focus();
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(300);
+  check(!w.calls.some(call => call.startsWith('POST /tasks/t1code/approve')), 'Enter на «Разрешить» не отправляет подтверждение');
+  check((await text()).includes('Ждёт вашего решения'), 'пилюля «Ждёт вашего решения»');
+  if (screenshots) await shoot(page, 'code', 'dark', 1440);
+
+  // 3. Перенос в Windows: только по клику.
+  const apply = page.getByRole('button', {name: /Применить в D:\\Projects\\shop/});
+  await apply.waitFor();
+  check((await text()).includes('3 файлов · +4 −2'), 'счётчик изменений перед переносом');
+  await apply.focus();
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(300);
+  check(!w.calls.some(call => call.startsWith('POST /projects/shop/changes')), 'Enter на «Применить» не вызывает sync-out');
+  await apply.click();
+  await page.getByText('Перенос в Windows завершён').waitFor();
+  check(w.calls.filter(call => call.startsWith('POST /projects/shop/changes')).length === 1, '«Применить» вызывает sync-out ровно один раз после клика');
+  check((await text()).includes('Конфликт файлов: 1'), 'показан конфликт файла (.agentos-conflict)');
+  await allow.click();
+  await page.waitForTimeout(200);
+  check(w.calls.some(call => call.startsWith('POST /tasks/t1code/approve')), 'клик «Разрешить» отправляет решение');
+
+  // 4. Состояния задачи.
+  for (const [status, expected] of [['queued', 'В очереди: выполняется другая задача проекта'], ['running', 'Выполняется'],
+    ['error', 'Что случилось:'], ['done', 'Готово']]) {
+    w.codeStatus = status;
+    await page.reload();
+    await page.getByText(expected).first().waitFor({timeout: 5000}).then(() => check(true, 'состояние ' + status + ': «' + expected + '»'),
+      () => check(false, 'состояние ' + status + ': «' + expected + '»'));
+  }
+  await page.getByRole('tab', {name: 'Отчёт'}).click();
+  await page.getByText('Экспорт заказов готов').waitFor().then(() => check(true, 'вкладка «Отчёт» показывает REPORT.md'), () => check(false, 'вкладка «Отчёт»'));
+  await page.getByRole('tab', {name: 'Файлы'}).click();
+  await page.getByRole('button', {name: 'README.md'}).waitFor().then(() => check(true, 'вкладка «Файлы»'), () => check(false, 'вкладка «Файлы»'));
+  if (screenshots) { w.codeStatus = 'awaiting_approval'; w.syncApplied = false; await page.reload(); await page.getByText('Требуется подтверждение').waitFor(); }
+
+  // 5. Переключение проектов и разделов.
+  await page.getByRole('button', {name: /game-assets/}).click();
+  await page.waitForFunction(() => document.getElementById('project-title').textContent === 'game-assets', null, {timeout: 5000})
+    .then(() => check(true, 'переключение проекта меняет заголовок'), () => check(false, 'переключение проекта меняет заголовок'));
+  check((await page.locator('#privacy-pill').innerText()).startsWith('Открытый проект'), 'пилюля режима открытого проекта');
+  await page.getByText('В этом проекте пока нет задач').waitFor().then(() => check(true, 'проект без задач: пустое состояние'), () => check(false, 'проект без задач'));
+  await page.locator('#section-switch button[data-section="code"]').focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  check(await page.locator('#section-switch button[data-section="image"]').getAttribute('aria-pressed') === 'true', 'стрелки переключают раздел');
+  await page.getByText('seed 418230').waitFor().then(() => check(true, 'галерея показывает seed'), () => check(false, 'галерея показывает seed'));
+  check((await text()).includes('2 готово · 1 готовится'), 'счётчик галереи');
+  if (screenshots) await shoot(page, 'image', 'dark', 1440);
+  await page.getByRole('button', {name: /printer-parts/}).click();
+  await page.getByRole('button', {name: '3D', exact: true}).click();
+  await page.getByText('12 треугольников').waitFor({timeout: 8000}).then(() => check(true, 'STL загружен и разобран (12 треугольников)'), () => check(false, 'STL загружен'));
+  check((await text()).includes('30.0 × 20.0 × 10.0 мм'), 'габариты модели');
+  check((await text()).includes('замкнута'), 'проверка замкнутости');
+  await page.locator('.viewer canvas').waitFor({timeout: 5000}).then(() => check(true, 'Three.js отрисовал canvas'),
+    async () => check(false, 'Three.js отрисовал canvas: ' + await page.locator('.viewer').innerText()));
+  check((await text()).includes('модель не установлена'), 'vision не готова отмечена');
+  if (screenshots) await shoot(page, 'scene', 'dark', 1440);
+
+  // 6. Пустая галерея, сервис не готов, раздел «Система».
+  await page.getByRole('button', {name: 'Изображения', exact: true}).click();
+  await page.getByText('Галерея пуста').waitFor().then(() => check(true, 'пустая галерея'), () => check(false, 'пустая галерея'));
+  w.comfy = false;
+  await page.reload();
+  await page.getByText('ComfyUI недоступен').first().waitFor().then(() => check(true, 'сервис не готов: форма показывает причину'), () => check(false, 'сервис не готов'));
+  await page.locator('#system-list').getByRole('button', {name: /Образ 3D/}).click();
+  await page.locator('#system-title').waitFor();
+  check((await text()).includes('agentos sandbox build --all'), 'раздел «Система» показывает команду исправления');
+  check(await page.getByRole('button', {name: /Копировать: ollama pull qwen3-vl:4b/}).count() === 1, 'кнопка «Копировать» для команды vision');
+  w.comfy = true;
+
+  // 7. Нет проектов и нет связи.
+  w.projects = false;
+  await page.reload();
+  await page.getByText('Создайте первый проект').waitFor().then(() => check(true, 'нет проектов: приглашение'), () => check(false, 'нет проектов'));
+  w.projects = true;
+  w.online = false;
+  await page.reload();
+  await page.getByText('Нет связи с панелью').waitFor().then(() => check(true, 'нет связи: плашка с командой'), () => check(false, 'нет связи'));
+  check((await text()).includes('agentos panel'), 'плашка содержит команду запуска');
+  w.online = true;
+
+  // 8. Узкий экран: меню проектов.
+  await page.setViewportSize({width: 390, height: 844});
+  await page.reload();
+  await page.getByRole('button', {name: 'Проекты', exact: true}).click();
+  check(await page.evaluate(() => document.body.classList.contains('rail-open')), 'на узком экране «Проекты» открывает меню');
+  await page.keyboard.press('Escape');
+  check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'нет горизонтальной прокрутки на 390 px');
+  check(errors.length === 0, 'нет ошибок JS в консоли' + (errors.length ? ': ' + errors.join(' | ') : ''));
+
+  if (screenshots) await allScreenshots(browser, w);
+  await browser.close();
+  console.log(failures.length ? '\n' + failures.length + ' проверок не прошло' : '\nВсе проверки прошли');
+  process.exit(failures.length ? 1 : 0);
+}
+
+async function shoot(page, section, theme, width) {
+  fs.mkdirSync(SHOTS, {recursive: true});
+  await page.screenshot({path: path.join(SHOTS, `${section}-${theme}-${width}.png`), fullPage: true});
+}
+
+async function allScreenshots(browser, w) {
+  const plan = [['code', 'shop'], ['scene', 'printer'], ['image', 'game']];
+  for (const theme of ['dark', 'light']) {
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      Object.assign(w, {codeStatus: 'awaiting_approval', syncApplied: false, comfy: true, online: true, projects: true});
+      const context = await browser.newContext({viewport: {width, height}, colorScheme: theme, locale: 'ru-RU'});
+      await context.route('**/*', route => handle(route, w));
+      await context.addInitScript(token => sessionStorage.setItem('agentos-token', token), TOKEN);
+      const page = await context.newPage();
+      for (const [section, project] of plan) {
+        await page.addInitScript(([s, p]) => { sessionStorage.setItem('agentos-section', s); sessionStorage.setItem('agentos-project', p); }, [section, project]);
+        await page.goto(ORIGIN + '/');
+        await page.waitForTimeout(1500);
+        await shoot(page, section, theme, width);
+      }
+      await context.close();
+    }
+  }
+  console.log('Скриншоты: ' + SHOTS);
+}
+
+main().catch(error => { console.error(error); process.exit(2); });

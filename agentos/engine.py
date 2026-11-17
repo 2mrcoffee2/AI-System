@@ -15,6 +15,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from .code_index import RepoIndexer, register_find_code
+from .conversations import History
 from .dependencies import DependencyBroker, register_dependency_tool
 from .docs_research import DocsResearch, register_docs_tools
 from .forge import run_generated_tool
@@ -52,6 +53,29 @@ CONFIG_POLICY = (
 
 class ApprovalExpired(ToolError):
     """Действие не выполнено: истёк срок подтверждения панели."""
+
+
+class ApprovalPending(Exception):
+    """Действие ещё не выполнялось; точное продолжение сохранено в SQLite."""
+
+
+def approval_required(name, args, executor, autonomy, tool, generated=False):
+    """Обратимые файлы и известные проверки Docker не требуют отдельных кликов."""
+    if isinstance(executor, LocalExecutor):
+        return True
+    if autonomy == "ask-always":
+        return True
+    if name in {"web_search", "web_fetch", "study_library", "request_dependency"} or generated:
+        return True
+    if name == "run_command":
+        values = json.loads(args) if isinstance(args, str) else args
+        command = values.get("cmd", "")
+        return not (isinstance(executor, DockerExecutor)
+                    and not re.search(r"[;&|<>\x60$\n]", command)
+                    and re.match(r"^(?:python(?:3)? -m (?:pytest|ruff check)|pytest|ruff check)(?:\s|$)", command))
+    if name in {"read_file", "list_dir", "search", "repo_map", "write_file", "edit_file", "find_code"}:
+        return False
+    return bool(tool and tool.risky)
 
 
 def _write_path_error(workspace, name, args):
@@ -114,7 +138,7 @@ class TaskService:
             executor_factory=None, verify="auto", max_verify_attempts=3, resume=None,
             autonomy="autonomous-in-sandbox", confirm=None, workspace=None, think=None,
             use_memory=True, web_client=None, cancel_event=None, interrupt_event=None,
-            sandbox_image=None, project_id=None, read_only_workspace=False):
+            sandbox_image=None, project_id=None, read_only_workspace=False, context_messages=None):
         if autonomy not in {"ask-always", "ask-risky", "autonomous-in-sandbox"}:
             raise ValueError("Неизвестный уровень автономности")
         task = resume or self.store.create(request, criteria, project_id=project_id)
@@ -215,6 +239,18 @@ class TaskService:
         else:
             messages = [{"role": "system", "content": "Выполни программную задачу инструментами. Создай файлы и тесты, исправь ошибки, вызови finish. Для документации доступны защищённые веб-инструменты хоста; код выполняй только в песочнице."}, {"role": "user", "content": request + "\nКритерии: " + criteria}]
             start_step = 0
+        history = History(self.store)
+        continuation = history.continuation(task) if resume else None
+        if continuation:
+            messages, start_step = continuation["messages"], continuation["step"]
+            previous_result = continuation.get("result")
+            if previous_result and not previous_result.get("deferred"):
+                name = continuation["calls"][0]["function"]["name"]
+                messages.append({"role": "tool", "tool_name": name, "content": previous_result.get("output", "")})
+                continuation["calls"] = continuation["calls"][1:]
+                history.save_continuation(task, start_step, messages, continuation["calls"])
+        elif context_messages and start_step == 0:
+            messages[1:1] = context_messages
         started = time.monotonic()
         previous_key = None
         repeat_count = 0
@@ -229,7 +265,7 @@ class TaskService:
         elif CONFIG_POLICY not in messages[0]["content"]:
             messages[0] = {**messages[0], "content": messages[0]["content"] + "\n" + policy}
         try:
-            if start_step == 0:
+            if start_step == 0 and not continuation:
                 plan_action = self.store.begin_action(task, {"stage": "plan", "role": role})
                 plan = self._observed_chat(role=role, task=task, stage="plan", messages=[
                     {"role": "system", "content": CONFIG_POLICY},
@@ -247,23 +283,30 @@ class TaskService:
                 if time.monotonic() - started > timeout_s:
                     self.store.transition(task, "budget_time")
                     return task
-                action = self.store.begin_action(task, {"stage": "model", "step": step, "role": role})
-                try:
-                    specs = reg.ollama_specs() + GeneratedRegistry.ollama_specs(list(active_generated.values()))
-                    response = self._observed_chat(task, role, messages, tools=specs,
-                                                   step=step, think=think)
-                except ContextOverflow:
-                    messages[:] = compact_history(messages, int(self.router.role(role).num_ctx * 0.6))
-                    response = self._observed_chat(task, role, messages, tools=specs,
-                                                   step=step, think=think)
-                msg = dict(response.raw.get("message") or {"role": "assistant", "content": response.content})
-                msg.pop("thinking", None)
-                messages.append(msg)
-                calls = response.tool_calls or msg.get("tool_calls") or []
-                self.store.finish_action(action, {"message": msg})
+                if continuation:
+                    calls = continuation["calls"]
+                    continuation = None
+                else:
+                    action = self.store.begin_action(task, {"stage": "model", "step": step, "role": role})
+                    try:
+                        specs = reg.ollama_specs() + GeneratedRegistry.ollama_specs(list(active_generated.values()))
+                        response = self._observed_chat(task, role, messages, tools=specs,
+                                                       step=step, think=think)
+                    except ContextOverflow:
+                        messages[:] = compact_history(messages, int(self.router.role(role).num_ctx * 0.6))
+                        response = self._observed_chat(task, role, messages, tools=specs,
+                                                       step=step, think=think)
+                    raw = response.raw.get("message") or {"content": response.content}
+                    msg = {key: raw[key] for key in ("role", "content", "tool_calls") if key in raw}
+                    msg["role"] = "assistant"
+                    messages.append(msg)
+                    calls = response.tool_calls or msg.get("tool_calls") or []
+                    self.store.finish_action(action, {"message": msg})
+                calls = [{"function": {"name": call.name, "arguments": call.arguments}}
+                         if hasattr(call, "name") else call for call in calls]
                 finish_requested = False
                 if calls:
-                    for call in calls:
+                    for call_index, call in enumerate(calls):
                         if interrupt_event is not None and interrupt_event.is_set():
                             self.store.transition(task, "interrupted")
                             return task
@@ -286,13 +329,14 @@ class TaskService:
                         before_diff = (snaps.diff_since() if name in {"write_file", "edit_file", "run_command"}
                                        else None)
                         action = self.store.begin_action(task, {"stage": "tool", "step": step, "tool": name, "arguments": args})
+                        history.save_continuation(task, step, messages, calls[call_index:], action)
                         tool = reg.get(name)
-                        web_request = name in {"web_search", "web_fetch", "study_library"}
-                        needs_approval = ((isinstance(executor, LocalExecutor) and (project.is_open or not web_request))
-                                          or (autonomy == "ask-always" and (project.is_open or not web_request))
-                                          or (autonomy == "ask-risky" and (project.is_open or not web_request)
-                                              and bool(tool and tool.risky or name in active_generated)))
+                        needs_approval = approval_required(name, args, executor, autonomy, tool,
+                                                           name in active_generated)
                         path_error = _write_path_error(ws, name, args)
+                        # Запрещённый веб-доступ блокируется самим WebClient до подтверждения.
+                        if not project.is_open and name in {"web_search", "web_fetch", "study_library"}:
+                            needs_approval = False
                         if path_error:
                             result = ToolResult(False, path_error)
                         elif needs_approval and not (confirm and confirm(name, args)):
@@ -316,6 +360,7 @@ class TaskService:
                             messages.append({"role": "user", "content": "Три ошибки инструментов подряд. Смените подход."})
                         self.store.finish_action(action, asdict(result))
                         messages.append({"role": "tool", "tool_name": name, "content": result.output})
+                        history.save_continuation(task, step, messages, calls[call_index+1:])
                         if interrupt_event is not None and interrupt_event.is_set():
                             self.store.transition(task, "interrupted")
                             return task
@@ -334,7 +379,11 @@ class TaskService:
                         if indexer is not None:
                             indexer.update_from_snapshot(snaps, before)
                         self.store.save_checkpoint(task, step, messages)
+                        with self.store.connection() as db:
+                            db.execute("DELETE FROM continuations WHERE task_id=?", (task,))
                         continue
+                with self.store.connection() as db:
+                    db.execute("DELETE FROM continuations WHERE task_id=?", (task,))
                 before = snaps.head()
                 snaps.snapshot(f"ход {step}")
                 if indexer is not None:
@@ -397,6 +446,12 @@ class TaskService:
                 self.store.save_checkpoint(task, step, messages)
             self.store.transition(task, "budget_steps")
             return task
+        except ApprovalPending:
+            with self.store.connection() as db:
+                state = db.execute("SELECT status FROM actions WHERE id=?", (action,)).fetchone()
+            if state and state["status"] == "running":
+                self.store.finish_action(action, {"deferred": True})
+            return task
         except ContextOverflow:
             self.store.transition(task, "context_exhausted")
             return task
@@ -410,7 +465,7 @@ class TaskService:
                     self.store._event(db, task, "error", {"type": type(unexpected).__name__})
                 self.store.transition(task, "error")
             if use_memory and self.store.task(task)["status"] not in {
-                "error", "cancel_requested", "cancelled", "interrupted",
+                "error", "cancel_requested", "cancelled", "interrupted", "awaiting_approval",
             }:
                 self._remember(task, request, messages)
 
@@ -440,6 +495,8 @@ class TaskService:
         def heartbeat():
             while not stop.wait(10):
                 print(f"[{task}] этап={stage} роль={role} модель={model} ожидание={int(time.monotonic()-started)}с", flush=True)
+                with self.store.connection() as db:
+                    self.store._event(db, task, "heartbeat", {"stage": stage, "elapsed_s": int(time.monotonic()-started)})
         print(f"[{task}] этап={stage} роль={role} модель={model} запрос начат", flush=True)
         worker = threading.Thread(target=heartbeat, daemon=True)
         worker.start()

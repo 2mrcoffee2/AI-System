@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass
 
 _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("токен Telegram", re.compile(r"\b[0-9]{6,12}:[A-Za-z0-9_-]{30,}\b")),
     ("приватный ключ", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
     ("ключ Google API", re.compile(r"AIza[0-9A-Za-z_\-]{35}")),
     ("ключ sk-…", re.compile(r"\bsk-[A-Za-z0-9_\-]{20,}")),

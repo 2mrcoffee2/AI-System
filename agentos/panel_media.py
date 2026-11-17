@@ -16,7 +16,7 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 from .bitmaps import MAX_UPLOAD, decode_bitmap
-from .comfyui import validate_art_request
+from .comfyui import MAX_RESULT, validate_art_request
 from .image_providers import provider_ready, require_provider
 from .photo_scene import describe_photo
 from .privacy import scan
@@ -34,6 +34,7 @@ ARTIFACT_TYPES = {
 
 class MediaInput(BaseModel):
     project_id: str | None = None
+    chat_id: str | None = None
     prompt: str = Field(min_length=1, max_length=4000)
     reference: str | None = None
     mime: str = ""
@@ -53,7 +54,8 @@ class ImageInput(MediaInput):
 
 
 class SaveImage(BaseModel):
-    filename: str = Field(pattern=r"^[\w][\w .-]{0,90}\.png$")
+    filename: str = Field(pattern=r"^[\w][\w .-]{0,90}\.(?:png|stl)$")
+    artifact: Literal["image.png", "model.stl"] = "image.png"
 
 
 def local_ollama(router) -> bool:
@@ -160,7 +162,7 @@ class PanelMedia:
                                                    os.getenv(adapter.key_env) if adapter.key_env else None)
             self.worker.store.finish_action(action, {"ok": True})
             stage("prepare_result")
-            png = decode_bitmap(generated, mime)
+            png = decode_bitmap(generated, mime, max_bytes=MAX_RESULT)
             with Image.open(BytesIO(png), formats=["PNG"]) as image:
                 dimensions = list(image.size)
             with artifacts.open_file("image.png", "wb") as stream:
@@ -345,16 +347,19 @@ def media_routes(worker, authorize):
 
     @routes.post("/media/{task_id}/save")
     def save_image(task_id: str, value: SaveImage):
+        if value.filename.rsplit(".", 1)[1] != value.artifact.rsplit(".", 1)[1]:
+            raise HTTPException(422, "Расширение имени должно совпадать с типом результата")
+        limit = MAX_RESULT if value.artifact == "image.png" else EXPORT_LIMIT
         try:
-            task = media.artifact(task_id, "image.png")
+            task = media.artifact(task_id, value.artifact)
             target = project(task["project_id"])
             if not target or target["mode_sync"] != "mirror":
                 raise HTTPException(409, "Сохранение доступно в связанном проекте mirror")
             workspace = Workspace(worker.projects.workspace_path(target))
-            with media.workspace(task_id).open_file("image.png", "rb") as source:
-                data = source.read(MAX_UPLOAD + 1)
-            if len(data) > MAX_UPLOAD:
-                raise HTTPException(413, "Изображение превышает лимит")
+            with media.workspace(task_id).open_file(value.artifact, "rb") as source:
+                data = source.read(limit + 1)
+            if len(data) > limit:
+                raise HTTPException(413, "Файл результата превышает лимит")
             with worker.store.connection() as db:
                 db.execute("BEGIN IMMEDIATE")
                 busy = db.execute("""SELECT 1 FROM tasks WHERE project_id=? AND status IN

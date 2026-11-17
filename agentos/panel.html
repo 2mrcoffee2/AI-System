@@ -1,544 +1,66 @@
 <!doctype html>
 <html lang="ru">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
 <title>Agent-OS</title>
-<style>
-  :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; background: #101820; color: #e8eef2 }
-  body { margin: 0; max-width: 1480px; padding: 24px; margin-inline: auto }
-  h1 { margin: 0 0 20px; font-size: 28px } h2 { font-size: 18px; margin: 0 0 12px }
-  .grid { display: grid; grid-template-columns: minmax(320px, 410px) minmax(0, 1fr); gap: 20px }
-  .panel { background: #182530; border: 1px solid #334757; border-radius: 12px; padding: 18px; margin-bottom: 20px }
-  label { display: block; margin: 10px 0 5px } input, textarea, select, button { font: inherit; box-sizing: border-box }
-  input, textarea, select { width: 100%; background: #0e1922; color: #e8eef2; border: 1px solid #456071; border-radius: 7px; padding: 9px }
-  textarea { min-height: 110px; resize: vertical } button { background: #57b6a4; color: #082019; border: 0; border-radius: 7px; padding: 9px 13px; cursor: pointer; font-weight: 650; margin-top: 12px }
-  button.secondary { background: #354b5b; color: #e8eef2; margin-left: 8px } button.danger { background: #e58a85; color: #311713 }
-  pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #0e1922; border-radius: 7px; padding: 12px; max-height: 390px; overflow: auto }
-  .row { display: flex; gap: 8px; flex-wrap: wrap } .row > * { flex: 1 } .item { padding: 10px; border-bottom: 1px solid #334757; cursor: pointer; overflow-wrap: anywhere }
-  .item:hover { background: #243746 } .muted { color: #a4b6c2 } .hidden { display: none } #error { color: #ffaca6 }
-  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #ffd16e; outline-offset: 2px }
-  .selected { border-left: 4px solid #57b6a4; background: #243746 }
-  .notice { border-left: 4px solid #ffd16e; padding: 10px; background: #2a2d30; overflow-wrap: anywhere }
-  .good { color: #84dfba } .bad { color: #ffaca6 } .compact { margin: 5px 0 }
-  @media (max-width: 760px) { .grid { grid-template-columns: 1fr } body { padding: 12px } }
-  [hidden] { display: none !important }
-  .masthead { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap }
-  .masthead h1 { margin: 0; letter-spacing: -.03em }
-  .main-nav { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; margin: 0 0 20px }
-  .main-nav button { margin: 0; min-width: min(12rem, 100%); padding: 12px 20px }
-  .main-nav button[aria-pressed="true"] { background: #57b6a4; color: #082019 }
-  .workspace { min-width: 0 } .item { display: block; text-align: left; max-width: 100% }
-  .task-list { max-height: 28rem; overflow: auto; padding: 4px }
-  .preview { display: block; max-width: 100%; max-height: 22rem; border-radius: 8px; margin-block: 12px }
-  .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
-  .actions button.secondary { margin-left: 0 }
-  button:disabled { opacity: .55; cursor: not-allowed }
-  input[type="checkbox"] { width: auto; margin-right: .5rem }
-  summary { cursor: pointer; margin-block: 8px }
-</style>
-<header class="panel masthead"><div><h1>Agent-OS</h1><p id="connection" class="muted compact" role="status">Нет подключения</p></div><details id="access"><summary>Доступ к панели</summary><label for="token">Токен панели из .env</label><input id="token" type="password" autocomplete="off"><button id="connect">Подключиться</button></details></header>
-<nav class="main-nav" aria-label="Виды работы">
-  <button class="secondary" data-domain="code" aria-pressed="true">Код</button>
-  <button class="secondary" data-domain="scene" aria-pressed="false">3D</button>
-  <button class="secondary" data-domain="image" aria-pressed="false">Изображения и арт</button>
-</nav>
-<p id="error" role="alert"></p>
-<p id="role-status" class="muted"></p>
-<div class="grid">
-  <div>
-    <section class="panel">
-      <h2>Проекты</h2><button id="unassigned" class="secondary">Задачи без проекта</button><div id="projects">Подключитесь, чтобы увидеть проекты.</div>
-      <p id="current-project" class="muted">Проект не выбран</p>
-      <details data-code open><summary>Подключить папку Windows</summary>
-      <label for="project-path">Папка Windows</label><input id="project-path" placeholder="D:\Projects\shop">
-      <p class="muted compact">Введите путь вида D:\test_agent\1. Папка должна существовать в WSL как /mnt/d/test_agent/1.</p>
-      <button id="choose-folder" class="secondary">Попробовать диалог Windows</button>
-      <button id="check-path" class="secondary">Проверить доступ</button>
-      <div id="path-check" class="notice" role="status">Сначала проверьте папку и разрешённый корень.</div>
-      <label for="project-name">Название</label><input id="project-name">
-      <div class="row"><label>Режим работы<select id="project-mode"><option value="mirror">Mirror: безопасная копия в WSL</option><option value="direct">Direct: правка Windows-папки через WSL</option></select></label><label>Шаблон<select id="project-template"><option value="empty">Пустой</option><option value="python">Python</option><option value="node">Node</option></select></label></div>
-      <button id="add-project" disabled>Создать проект</button>
-      </details>
-    </section>
-    <section class="panel" data-code>
-      <h2>Новая задача</h2>
-      <label for="request">Что сделать</label><textarea id="request"></textarea>
-      <label for="criteria">Критерии приёмки</label><textarea id="criteria" style="min-height:65px"></textarea>
-      <div class="row">
-        <div><label for="mode">Режим отдельной задачи</label><select id="mode"><option value="confidential">Закрытый</option><option value="open">Открытый</option></select></div>
-        <div><label for="role">Роль</label><select id="role"><option value="coder">Coder</option><option value="fast">Fast</option><option value="heavy">Heavy</option></select></div>
+<link rel="stylesheet" href="/static/panel.css">
+<script type="module" src="/static/panel.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Перейти к рабочей области</a>
+<div class="app">
+  <aside class="rail" id="rail" aria-label="Проекты и система">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">A</div>
+      <div class="brand-text">
+        <div class="brand-name">Agent-OS</div>
+        <div class="brand-sub">локальная студия агентов</div>
       </div>
-      <label for="verify">Проверка</label><input id="verify" value="auto">
-      <div class="row"><label>Стек<select id="stack"><option value="python">Python</option><option value="node">Node.js</option><option value="build-tools">Build tools</option></select></label>
-      <label>Подтверждения<select id="autonomy"><option value="ask-risky">Рискованные действия</option><option value="ask-always">Все действия</option><option value="autonomous-in-sandbox">Автономно в Docker</option></select></label></div>
-      <div class="row"><label>Лимит шагов<input id="max-steps" type="number" min="1" max="100" value="24"></label>
-      <label>Лимит времени, с<input id="timeout" type="number" min="10" max="3600" value="1800"></label></div>
-      <button id="create">Поставить в очередь</button>
+      <button type="button" class="icon-btn only-narrow" id="rail-close" aria-label="Закрыть меню проектов">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <section class="rail-block" aria-labelledby="projects-label">
+      <h2 class="label" id="projects-label">Проекты</h2>
+      <div id="project-list" class="project-list"></div>
+      <button type="button" id="new-project" class="dashed-btn">+ Новый проект · выбрать папку Windows</button>
     </section>
-    <section class="panel" id="scene-form" hidden>
-      <h2>Новая 3D-сцена</h2><p id="scene-readiness" role="status">Подключитесь, чтобы проверить Docker и модели.</p>
-      <label for="scene-prompt">Описание объекта</label><textarea id="scene-prompt" maxlength="4000"></textarea>
-      <label for="scene-backend">Renderer</label><select id="scene-backend"><option value="openscad">OpenSCAD</option><option value="blender">Blender</option></select>
-      <label for="scene-dimensions">Габариты XYZ в мм, через пробел (необязательно)</label><input id="scene-dimensions" placeholder="30 20 10">
-      <label for="scene-features">Признаки, по одному на строку</label><textarea id="scene-features"></textarea>
-      <label for="scene-reference">Фото PNG/JPEG до 2 МБ (необязательно)</label><input id="scene-reference" type="file" accept="image/png,image/jpeg">
-      <img id="scene-preview" class="preview" alt="Выбранное фото" hidden>
-      <div class="actions"><button id="scene-remove" class="secondary" hidden>Убрать фото</button><button id="scene-create" disabled>Создать 3D-задачу</button></div>
+    <section class="rail-block system-block" aria-labelledby="system-label">
+      <h2 class="label" id="system-label">Система</h2>
+      <div id="system-list" class="system-list"></div>
     </section>
-    <section class="panel" id="image-form" hidden>
-      <h2>Изображения и арт</h2><p id="image-readiness" role="status">Подключитесь, чтобы проверить адаптеры.</p>
-      <div id="image-controls" hidden>
-        <label for="image-provider">Провайдер</label><select id="image-provider"></select><p id="image-destination"></p>
-        <label for="image-prompt">Описание изображения</label><textarea id="image-prompt" maxlength="4000"></textarea>
-        <fieldset id="comfy-options" hidden><legend>ComfyUI · basic-v1</legend>
-          <label for="image-checkpoint">Checkpoint</label><select id="image-checkpoint"></select>
-          <label for="image-negative">Negative prompt</label><textarea id="image-negative" maxlength="4000"></textarea>
-          <div class="row"><label>Ширина<input id="image-width" type="number" min="64" max="2048" step="8" value="512"></label>
-          <label>Высота<input id="image-height" type="number" min="64" max="2048" step="8" value="512"></label></div>
-          <div class="row"><label>Steps<input id="image-steps" type="number" min="1" max="80" value="20"></label>
-          <label>Sampler<select id="image-sampler"></select></label></div>
-          <label for="image-seed">Seed (пусто — случайный)</label><input id="image-seed" type="number" min="0" max="9007199254740991">
-          <label><input id="image-adult-fictional" type="checkbox">Персонажи вымышленные совершеннолетние. Интимные изображения реальных людей без согласия и сексуализация несовершеннолетних исключены.</label>
-        </fieldset>
-        <div id="image-reference-field" hidden><label for="image-reference">Референс PNG/JPEG до 2 МБ</label><input id="image-reference" type="file" accept="image/png,image/jpeg">
-        <img id="image-preview" class="preview" alt="Выбранный референс" hidden><button id="image-remove" class="secondary" hidden>Убрать референс</button></div>
-        <button id="image-create">Создать изображение</button>
+  </aside>
+  <div class="backdrop" id="backdrop" hidden></div>
+  <div class="main-wrap">
+    <header class="topbar">
+      <button type="button" class="btn btn-outline only-narrow" id="rail-open" aria-controls="rail" aria-expanded="false">Проекты</button>
+      <div class="project-head">
+        <div class="project-title" id="project-title">Проект не выбран</div>
+        <div class="mono small muted" id="project-path"></div>
       </div>
-    </section>
-    <section class="panel"><h2 id="history-title">Задачи</h2><label for="task-filter">Состояние</label><select id="task-filter"><option value="">Все</option></select>
-      <div id="tasks" class="task-list">Подключитесь, чтобы увидеть задачи.</div><button id="more-tasks" class="secondary" hidden>Показать ещё</button></section>
-    <details class="panel" data-code><summary>Прогоны evals</summary><div class="row"><label>До <select id="eval-before"></select></label><label>После <select id="eval-after"></select></label></div><button id="compare">Сравнить</button><pre id="comparison"></pre><div id="evals"></div></details>
-  </div>
-  <div class="workspace">
-    <nav class="panel row" data-code aria-label="Разделы проекта"><button id="tab-tasks">Задачи</button><button id="tab-files" class="secondary">Файлы</button><button id="tab-changes" class="secondary">Изменения</button><button id="tab-settings" class="secondary">Настройки</button></nav>
-    <section class="panel" data-code><h2>Проект и раздел</h2><pre id="project-view">Выберите проект.</pre><button id="apply-changes" class="hidden">Подтвердить перенос изменений в Windows</button><button id="reject-changes" class="secondary hidden">Отклонить</button></section>
-    <section class="panel"><h2>Выбранная задача <span id="task-id"></span></h2><div id="status" class="muted" role="status">Выберите задачу</div><p id="task-criteria"></p><p id="task-policy" class="notice" hidden></p><p id="task-stage" class="muted"></p><button id="open-blocker" class="secondary" hidden>Открыть блокирующую задачу</button><button id="cancel" class="danger hidden">Запросить отмену</button></section>
-    <section class="panel hidden" id="approval-box"><h2>Требуется подтверждение</h2><p id="approval-name"></p><pre id="approval-args"></pre><pre id="approval-diff"></pre><button id="approve">Разрешить</button><button id="reject" class="secondary">Отклонить</button></section>
-    <section class="panel"><h2>События выбранной задачи</h2><pre id="events" aria-live="polite">Нет событий</pre></section>
-    <section class="panel" data-code><h2>Результат задачи</h2><button id="load-diff" class="secondary" disabled>Открыть diff и REPORT.md</button>
-      <details><summary>Diff задачи</summary><pre id="task-diff">Пока нет снимка изменений</pre></details>
-      <details open><summary>REPORT.md</summary><pre id="report">Пока нет отчёта</pre></details></section>
-    <section class="panel" id="media-result" hidden><h2 id="media-heading">Результат</h2><p id="media-meta">Выберите задачу в истории.</p><div id="media-files" class="actions"></div></section>
+      <div class="switch" role="group" aria-label="Раздел" id="section-switch">
+        <button type="button" data-section="code" aria-pressed="true">Код</button>
+        <button type="button" data-section="scene" aria-pressed="false">3D</button>
+        <button type="button" data-section="image" aria-pressed="false">Изображения</button>
+      </div>
+      <div class="pill pill-outline" id="privacy-pill">Закрытый проект · облако выключено</div>
+    </header>
+    <div id="banners" class="banners"></div>
+    <main id="main" class="main" tabindex="-1">
+      <div class="form-col" id="form-col"></div>
+      <div class="work-col" id="work-col"></div>
+      <section class="card queue-card" aria-labelledby="queue-title">
+        <div class="queue-title" id="queue-title">Очередь</div>
+        <div class="queue-text muted" id="queue-text" role="status">—</div>
+        <button type="button" class="btn btn-outline" id="open-history">Открыть историю</button>
+      </section>
+    </main>
   </div>
 </div>
-<script>
-const $ = id => document.getElementById(id);
-let token = sessionStorage.getItem('agentos-token') || '';
-let selected = null, approval = null, stream = null;
-let selectedStatus = null, queuePoll = null, blocker = null, detailVersion = 0;
-let currentProject = null, projects = [], syncPlan = null;
-let domain = 'code', connected = false, taskOffset = 0, listVersion = 0, projectVersion = 0;
-let evalRuns = [];
-let pathReady = false;
-const statusNames = { queued: 'В очереди', running: 'Выполняется', awaiting_approval: 'Ожидает подтверждения',
-  cancel_requested: 'Отмена запрошена', done: 'Готово', completed: 'Готово', error: 'Ошибка',
-  failed: 'Ошибка', verify_failed: 'Проверка не пройдена', interrupted: 'Прервано',
-  cancelled: 'Отменено', budget_steps: 'Лимит шагов', budget_time: 'Лимит времени',
-  context_exhausted: 'Контекст исчерпан', paused: 'Пауза', pause_requested: 'Пауза запрошена',
-  stuck: 'Задача зациклилась', gave_up: 'Агент остановился' };
-const statusLabel = value => statusNames[value] || value;
-const stageNames = {plan: 'Планирование', model: 'Вызов модели', tool: 'Инструмент',
-  verify: 'Проверка', describe_photo: 'Описание фото', render: 'Рендер и геометрия',
-  vision: 'Визуальная проверка', generate: 'Генерация изображения', prepare_result: 'Подготовка результата'};
-$('token').value = token;
-$('access').open = !token;
-for (const [value, label] of Object.entries(statusNames)) {
-  const ambiguous = ['done', 'completed', 'error', 'failed'].includes(value);
-  $('task-filter').add(new Option(ambiguous ? label + ' (' + value + ')' : label, value));
-}
-async function api(path, options = {}) {
-  const response = await fetch(path, {cache: 'no-store', ...options, headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', ...(options.headers || {}) } });
-  if (!response.ok) {
-    const problem = await response.json().catch(() => ({}));
-    throw new Error('HTTP ' + response.status + ': ' + (typeof problem.detail === 'string' ? problem.detail : 'Запрос не выполнен'));
-  }
-  return response.json();
-}
-function showError(error) {
-  let message = String(error);
-  if (message.includes('Диалог Windows недоступен')) message = 'Диалог Windows недоступен из WSL. Введите путь вручную и нажмите «Проверить доступ».';
-  if (message.includes('Папка вне разрешённых корней')) message = 'Папка вне разрешённого корня. Проверьте путь и выполните предложенную команду в WSL.';
-  $('error').textContent = message;
-}
-async function checkPath() {
-  const path = $('project-path').value;
-  pathReady = false;
-  $('add-project').disabled = true;
-  const result = await api('/fs/check?path=' + encodeURIComponent(path));
-  if ($('project-path').value !== path) return;
-  if (!result.exists) {
-    $('path-check').textContent = 'Папка недоступна в WSL: ' + result.wsl_path + '. Проверьте подключение диска и создайте папку вручную.';
-    return;
-  }
-  if (!result.allowed) {
-    $('path-check').textContent = 'Папка доступна: ' + result.wsl_path + '. ';
-    if (result.allow_command) {
-      $('path-check').append('Выполните в WSL и введите ALLOW:');
-      const command = document.createElement('pre');
-      command.textContent = 'cd ~/agent-os && source .venv/bin/activate && ' + result.allow_command;
-      $('path-check').append(command, 'Затем проверьте доступ повторно.');
-    } else $('path-check').append('Выберите папку на уровень глубже. Корень диска не разрешается.');
-    return;
-  }
-  $('path-check').textContent = 'Папка доступна и находится в разрешённом корне. Режим mirror создаст рабочую копию в WSL; direct будет изменять эту папку через WSL.';
-  pathReady = true;
-  $('add-project').disabled = false;
-}
-async function refreshList() {
-  projects = await api('/projects');
-  $('projects').replaceChildren();
-  if (!projects.length) $('projects').textContent = 'Проектов пока нет.';
-  if (currentProject && !projects.some(project => project.id === currentProject)) {
-    currentProject = null; sessionStorage.removeItem('agentos-project');
-  }
-  for (const project of projects) {
-    const row = document.createElement('button');
-    row.className = 'item secondary' + (project.id === currentProject ? ' selected' : '');
-    const sync = {direct: 'без синхронизации', ready: 'есть снимок синхронизации', missing: 'нет снимка'};
-    row.textContent = [project.name, project.windows_path, project.mode_sync, sync[project.sync],
-      project.available ? 'папка доступна' : 'папка недоступна'].join(' · ');
-    row.setAttribute('aria-pressed', project.id === currentProject);
-    row.onclick = () => selectProject(project.id).catch(showError);
-    $('projects').append(row);
-  }
-  $('current-project').textContent = currentProject ? 'Выбран: ' + (projects.find(p => p.id === currentProject)?.name || currentProject) : 'Проект не выбран';
-  $('mode').disabled = Boolean(currentProject);
-  await refreshTasks();
-}
-async function refreshTasks(append = false) {
-  if (!connected) return;
-  const version = ++listVersion;
-  const params = new URLSearchParams({kind: domain, limit: 30, offset: append ? taskOffset : 0});
-  if (currentProject) params.set('project_id', currentProject);
-  else params.set('unassigned', 'true');
-  if ($('task-filter').value) params.set('status', $('task-filter').value);
-  const tasks = await api('/tasks?' + params);
-  if (version !== listVersion) return;
-  if (!append) { $('tasks').replaceChildren(); taskOffset = 0; }
-  if (!tasks.length && !append) $('tasks').textContent = 'Подходящих задач пока нет.';
-  for (const task of tasks) {
-    const row = document.createElement('button');
-    row.className = 'item secondary' + (task.id === selected ? ' selected' : '');
-    row.textContent = statusLabel(task.status) + ' · ' + task.created + ' · ' + task.request.slice(0, 90);
-    row.setAttribute('aria-pressed', task.id === selected);
-    row.onclick = () => selectTask(task.id).catch(showError);
-    $('tasks').append(row);
-  }
-  taskOffset += tasks.length;
-  $('more-tasks').hidden = tasks.length < 30;
-}
-async function loadEvals() {
-  const evals = await api('/evals');
-  evalRuns = evals;
-  for (const id of ['eval-before', 'eval-after']) {
-    $(id).replaceChildren();
-    for (const item of evals) {
-      const option = document.createElement('option');
-      option.value = item.name;
-      option.textContent = item.name;
-      $(id).append(option);
-    }
-  }
-  if (evals.length > 1) $('eval-before').selectedIndex = 1;
-  $('evals').replaceChildren();
-  for (const item of evals) {
-    const row = document.createElement('button');
-    row.className = 'item';
-    row.textContent = item.name;
-    row.onclick = () => { $('comparison').textContent = JSON.stringify(item.result, null, 2); };
-    $('evals').append(row);
-  }
-}
-async function selectProject(id) {
-  const version = ++projectVersion;
-  clearTask();
-  if (id) await api('/projects/' + id + '/use', { method: 'POST' });
-  if (version !== projectVersion) return;
-  currentProject = id;
-  if (id) sessionStorage.setItem('agentos-project', id);
-  else sessionStorage.removeItem('agentos-project');
-  await refreshList();
-  if (domain === 'code') await showProjectTab('settings');
-  else if (domain === 'image') await refreshMediaControls();
-}
-function clearTask() {
-  if (stream) stream.abort();
-  stream = null;
-  selected = null;
-  selectedStatus = null;
-  blocker = null;
-  clearInterval(queuePoll);
-  approval = null;
-  $('task-id').textContent = '';
-  $('status').textContent = 'Выберите задачу';
-  $('task-stage').textContent = '';
-  $('task-policy').hidden = true;
-  $('open-blocker').hidden = true;
-  $('approval-box').classList.add('hidden');
-  $('cancel').classList.add('hidden');
-  $('events').textContent = 'Нет событий';
-  $('report').textContent = 'Пока нет отчёта';
-  $('task-diff').textContent = 'Пока нет снимка изменений';
-  $('task-criteria').textContent = '';
-  $('load-diff').disabled = true;
-  $('media-meta').textContent = 'Выберите задачу в истории.';
-  $('media-files').replaceChildren();
-  clearMediaResult();
-}
-async function showProjectTab(tab) {
-  syncPlan = null;
-  $('apply-changes').classList.add('hidden');
-  $('reject-changes').classList.add('hidden');
-  if (!currentProject) { $('project-view').textContent = 'Сначала выберите проект'; return; }
-  const project = projects.find(p => p.id === currentProject);
-  if (tab === 'settings') $('project-view').textContent = 'Название: ' + project.name + '\nПуть Windows: ' + project.windows_path + '\nРабочая папка WSL: ' + project.wsl_path + '\nРежим: ' + project.mode_sync + '\nПриватность: ' + project.privacy;
-  if (tab === 'tasks') $('project-view').textContent = 'Задачи выбранного проекта показаны в истории слева.';
-  if (tab === 'files') await browseFiles('');
-  if (tab === 'changes') {
-    if (project.mode_sync !== 'mirror') { $('project-view').textContent = 'Режим direct: изменения сразу в папке Windows, синхронизация не нужна.'; return; }
-    syncPlan = await api('/projects/' + currentProject + '/changes');
-    $('project-view').textContent = JSON.stringify(syncPlan.changes, null, 2);
-    const hasChanges = syncPlan.changes.length > 0;
-    $('apply-changes').classList.toggle('hidden', !hasChanges);
-    $('reject-changes').classList.toggle('hidden', !hasChanges);
-  }
-}
-async function browseFiles(path) {
-  const result = await api('/projects/' + currentProject + '/files?path=' + encodeURIComponent(path));
-  $('project-view').replaceChildren();
-  if (result.content !== undefined) { $('project-view').textContent = result.content; return; }
-  if (path) {
-    const back = document.createElement('button'); back.className = 'item'; back.textContent = 'На уровень выше';
-    back.onclick = () => browseFiles(path.split('/').slice(0, -1).join('/')).catch(showError);
-    $('project-view').append(back);
-  }
-  for (const entry of result.entries) {
-    const row = document.createElement('button'); row.className = 'item'; row.textContent = entry;
-    row.onclick = () => browseFiles([path, entry].filter(Boolean).join('/')).catch(showError);
-    $('project-view').append(row);
-  }
-}
-async function refreshTask(active = stream) {
-  if (!selected) return;
-  const taskId = selected;
-  const version = ++detailVersion;
-  const task = await api('/tasks/' + taskId);
-  if (version !== detailVersion || selected !== taskId || stream !== active ||
-      task.project_id !== currentProject || task.kind !== domain) return;
-  selectedStatus = task.status;
-  $('task-id').textContent = task.id.slice(0, 10);
-  $('status').textContent = statusLabel(task.status) + ' · ' + task.request;
-  $('task-criteria').textContent = task.criteria || '';
-  const hasSecretPath = /\.env(?:\.[\w-]+)?/gi;
-  const envRequest = (task.request.match(hasSecretPath) || []).some(
-    name => !['.env.example', '.env.sample', '.env.template'].includes(name.toLowerCase()));
-  const videoRequest = /youtube|ютуб/i.test(task.request);
-  $('task-policy').hidden = task.kind !== 'code' || (!envRequest && !videoRequest);
-  $('task-policy').textContent = [
-    envRequest ? 'Путь .env защищён. Для URL используйте config.example.yaml или .env.example с пустым значением.' : '',
-    videoRequest ? 'Код можно проверить на локальных данных. Получение новых видео требует сети при отдельном запуске скрипта.' : ''
-  ].filter(Boolean).join(' ');
-  const action = task.current_action;
-  const stage = action ? (stageNames[action.stage] || action.stage) +
-    (action.step === undefined ? '' : ' · шаг ' + action.step) +
-    (action.attempt ? ' · попытка ' + action.attempt : '') +
-    (action.tool ? ' · инструмент ' + action.tool : '') +
-    (action.role ? ' · роль ' + action.role : '') +
-    (task.action_started ? ' · ' + new Date(task.action_started).toLocaleTimeString() : '') : '';
-  const errors = {
-    ApprovalExpired: 'Срок подтверждения истёк. Действие пропущено, очередь продолжится.',
-    OllamaUnavailable: 'Ollama не отвечает. Проверьте запуск Ollama в Windows и связь из WSL.',
-    OllamaTimeout: 'Истёк тайм-аут Ollama. Проверьте модель и её настройки перед новым запуском.',
-    ModelNotInstalled: 'Выбранная модель недоступна. Проверьте список ролей.',
-    ToolError: 'Инструмент или Docker не смог начать операцию. Проверьте журнал, образ и доступ к папке.'
-  };
-  const queue = task.queue;
-  blocker = queue?.blocker || null;
-  const queueMessages = {
-    approval: 'Очередь ждёт подтверждения задачи ' + (blocker?.id.slice(0, 10) || '') + '.',
-    active_task: 'Выполняется другая задача ' + (blocker?.id.slice(0, 10) || '') + '.',
-    busy: 'Worker занят предыдущей задачей.',
-    sqlite_retry: 'SQLite временно занят. Worker повторяет попытку.',
-    cli_queue: 'Эта задача добавлена в очередь CLI. Проверьте отдельный CLI worker.',
-    stopping: 'Worker останавливается. Задача сохранена в очереди.',
-    stopped: 'Worker остановлен. Проверьте запуск сервера панели.',
-    polling: 'Задача сохранена и ожидает своей очереди.'
-  };
-  $('open-blocker').hidden = !blocker || blocker.kind !== domain;
-  const backendCancellation = task.backend_cancellation?.mode;
-  const guidance = task.status === 'cancelled' && ['pending_only', 'unknown'].includes(backendCancellation) ?
-    'Задача Agent-OS отменена. Остановка рендера backend не подтверждена. Проверьте очередь в ComfyUI.' :
-    task.status === 'queued' ? (queueMessages[queue?.reason] || 'Задача ещё не запущена.') :
-    task.status === 'cancel_requested' ? 'Отмена ожидает безопасной границы.' :
-    task.status === 'interrupted' ? 'Проверьте журнал и файлы перед возобновлением.' :
-    task.status === 'verify_failed' ? 'Проверка результата не прошла. Откройте журнал и diff.' :
-    ['error', 'failed'].includes(task.status) ? (errors[task.error_type] || 'Выполнение завершилось ошибкой. Подробности в журнале.') : '';
-  const queuePollTime = queue?.last_poll_at ? 'Последний опрос очереди: ' + new Date(queue.last_poll_at).toLocaleTimeString() : '';
-  $('task-stage').textContent = [stage, guidance, queuePollTime].filter(Boolean).join(' · ');
-  $('cancel').classList.toggle('hidden', !['queued', 'running', 'awaiting_approval', 'interrupted'].includes(task.status));
-  $('cancel').textContent = task.status === 'queued' ? 'Убрать из очереди' : 'Запросить отмену';
-  $('load-diff').disabled = false;
-  if (task.report) $('report').textContent = task.report;
-  if (domain !== 'code') renderMediaResult(task);
-  approval = task.approvals[0] || null;
-  $('approval-box').classList.toggle('hidden', !approval);
-  if (approval) {
-    $('approval-name').textContent = approval.name + (approval.remaining_s === undefined ? '' : ' · осталось ' + approval.remaining_s + ' с');
-    const args = { ...approval.arguments };
-    $('approval-diff').textContent = args.preview_diff || '';
-    delete args.preview_diff;
-    $('approval-args').textContent = JSON.stringify(args, null, 2);
-  }
-}
-async function selectTask(id) {
-  clearTask();
-  selected = id;
-  stream = new AbortController();
-  const activeStream = stream;
-  $('events').textContent = 'Загрузка событий…';
-  await refreshTask(activeStream);
-  if (stream !== activeStream) return;
-  let pending = false;
-  queuePoll = setInterval(async () => {
-    if (pending || stream !== activeStream || !['queued', 'running', 'awaiting_approval', 'cancel_requested'].includes(selectedStatus)) return;
-    pending = true;
-    try { await refreshTask(activeStream); } catch (error) { if (stream === activeStream) showError(error); }
-    finally { pending = false; }
-  }, 3000);
-  watchTask(id, activeStream).catch(error => {
-    if (stream === activeStream && error.name !== 'AbortError') showError(error);
-  });
-}
-async function watchTask(id, activeStream) {
-  let cursor = 0, journal = [];
-  while (stream === activeStream) {
-    try {
-      const response = await fetch('/tasks/' + id + '/events?after=' + cursor,
-        {headers: {Authorization: 'Bearer ' + token}, signal: activeStream.signal});
-      if (!response.ok) throw new Error('Поток событий: HTTP ' + response.status);
-      const reader = response.body.getReader(), decoder = new TextDecoder();
-      let buffer = '';
-      while (stream === activeStream) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let end, changed = false, updateHistory = false;
-        while ((end = buffer.indexOf('\n\n')) >= 0) {
-          const frame = buffer.slice(0, end); buffer = buffer.slice(end + 2);
-          const line = frame.split('\n').find(part => part.startsWith('data: '));
-          if (line) {
-            const event = JSON.parse(line.slice(6));
-            if (selected !== id || stream !== activeStream || event.task_id !== id) return;
-            if (event.sequence <= cursor) continue;
-            cursor = event.sequence;
-            changed = true;
-            updateHistory ||= event.component === 'state';
-            journal.push('#' + cursor + ' · ' + event.timestamp + ' · ' + event.component + ' · ' + event.payload.slice(0, 2000));
-          }
-        }
-        if (changed) {
-          journal = journal.slice(-200);
-          $('events').textContent = journal.join('\n');
-          $('events').scrollTop = $('events').scrollHeight;
-          await refreshTask(activeStream);
-          if (updateHistory && stream === activeStream) await refreshTasks();
-        }
-      }
-    } catch (error) {
-      if (stream !== activeStream || error.name === 'AbortError') return;
-      if (error.message.includes('HTTP 401')) throw error;
-      $('task-stage').textContent = 'Соединение прервано. Повторное подключение…';
-    }
-    await new Promise(resolve => setTimeout(resolve, 1200));
-  }
-}
-async function connect() {
-  clearTask();
-  token = $('token').value;
-  connected = false;
-  $('connection').textContent = 'Подключение…';
-  try {
-    const state = await api('/status');
-    connected = true;
-    sessionStorage.setItem('agentos-token', token);
-    $('access').open = false;
-    $('connection').textContent = 'Backend подключён · Ollama ' + state.ollama;
-    showError('');
-    await refreshList();
-    const roles = await api('/status/roles');
-    $('role-status').textContent = Object.entries(roles).map(([name, ready]) => name + (ready ? ' ✓' : ' недоступна')).join(' · ');
-    for (const option of $('role').options) option.disabled = !(option.value in roles);
-    if ($('role').selectedOptions[0]?.disabled) {
-      const first = [...$('role').options].find(option => !option.disabled);
-      if (first) $('role').value = first.value;
-    }
-    await refreshMediaControls();
-    loadEvals().catch(showError);
-  } catch (error) { $('connection').textContent = 'Подключение не удалось'; $('access').open = true; showError(error); }
-}
-$('connect').onclick = connect;
-$('create').onclick = async () => {
-  try {
-    const project = currentProject;
-    const task = await api('/tasks', {method: 'POST', body: JSON.stringify({
-      request: $('request').value, criteria: $('criteria').value, mode: $('mode').value,
-      role: $('role').value, verify: $('verify').value, project_id: project, stack: $('stack').value,
-      autonomy: $('autonomy').value, max_steps: Number($('max-steps').value), timeout_s: Number($('timeout').value)
-    })});
-    if (domain !== 'code' || currentProject !== project) return;
-    await refreshTasks();
-    if (domain === 'code' && currentProject === project) await selectTask(task.id);
-    showError('');
-  } catch (error) { showError(error); }
-};
-$('task-filter').onchange = () => refreshTasks().catch(showError);
-$('more-tasks').onclick = () => refreshTasks(true).catch(showError);
-$('load-diff').onclick = async () => {
-  const active = stream;
-  try {
-    const result = await api('/tasks/' + selected + '/changes');
-    if (stream !== active) return;
-    $('task-diff').textContent = result.diff || 'Нет зафиксированных изменений задачи';
-    $('report').textContent = result.report || 'Задача не создала REPORT.md';
-  } catch (error) { if (stream === active) showError(error); }
-};
-$('project-path').oninput = () => { pathReady = false; $('add-project').disabled = true; $('path-check').textContent = 'Путь изменён. Проверьте доступ снова.'; };
-$('unassigned').onclick = () => selectProject(null).catch(showError);
-$('check-path').onclick = () => checkPath().catch(error => { $('path-check').textContent = 'Проверка не пройдена: ' + String(error); showError(error); });
-$('choose-folder').onclick = async () => { try { const result = await api('/fs/select-windows', { method: 'POST' }); $('project-path').value = result.path; await checkPath(); showError(''); } catch (error) { $('project-path').focus(); showError(error); } };
-$('add-project').onclick = async () => { if (!pathReady) return; try { const project = await api('/projects', { method: 'POST', body: JSON.stringify({ path: $('project-path').value, name: $('project-name').value, mode: $('project-mode').value, template: $('project-template').value }) }); await selectProject(project.id); showError(''); } catch (error) { showError(error); await checkPath().catch(showError); } };
-for (const tab of ['tasks', 'files', 'changes', 'settings']) $('tab-' + tab).onclick = () => showProjectTab(tab).catch(showError);
-$('apply-changes').onclick = async () => { if (!syncPlan || !currentProject || !confirm('Перенести показанные изменения в папку Windows? Удалённые файлы попадут в .agentos-trash/')) return; try { const result = await api('/projects/' + currentProject + '/changes', { method: 'POST', body: JSON.stringify({ digest: syncPlan.digest, approved: true }) }); $('project-view').textContent = JSON.stringify(result, null, 2); $('apply-changes').classList.add('hidden'); } catch (error) { showError(error); } };
-$('reject-changes').onclick = () => { syncPlan = null; $('project-view').textContent = 'Перенос изменений отклонён'; $('apply-changes').classList.add('hidden'); $('reject-changes').classList.add('hidden'); };
-$('open-blocker').onclick = async () => {
-  const target = blocker;
-  if (!target || target.kind !== domain) return;
-  try {
-    if (target.project_id !== currentProject) await selectProject(target.project_id);
-    if (target.project_id === currentProject && target.kind === domain) await selectTask(target.id);
-  } catch (error) { showError(error); }
-};
-$('cancel').onclick = async () => {
-  const id = selected;
-  const message = selectedStatus === 'queued' ? 'Убрать задачу из очереди?' :
-    'Запросить отмену задачи? Уже выполняемая команда завершится на безопасной границе.';
-  if (!id || !confirm(message)) return;
-  try { await api('/tasks/' + id + '/cancel', {method: 'POST'}); if (selected === id) await refreshTask(); }
-  catch (error) { showError(error); }
-};
-async function decide(approved) { if (!approval) return; try { await api('/tasks/' + selected + '/approve', { method: 'POST', body: JSON.stringify({ approval_id: approval.approval_id, approved }) }); await refreshTask(); } catch (error) { showError(error); } }
-$('approve').onclick = () => decide(true);
-$('reject').onclick = () => decide(false);
-$('compare').onclick = () => {
-  const before = evalRuns.find(item => item.name === $('eval-before').value)?.result?.results || [];
-  const after = evalRuns.find(item => item.name === $('eval-after').value)?.result?.results || [];
-  const old = new Map(before.map(row => [row.id, row]));
-  const lines = after.filter(row => old.has(row.id) && old.get(row.id).success !== row.success)
-    .map(row => row.id + ': ' + (old.get(row.id).success ? 'успех' : 'провал') + ' → ' + (row.success ? 'успех' : 'провал'));
-  $('comparison').textContent = lines.join('\n') || 'Изменений успеха по общим задачам нет';
-};
-currentProject = sessionStorage.getItem('agentos-project');
-document.addEventListener('DOMContentLoaded', () => { if (token) connect(); });
-</script>
-<script src="/panel-media.js" defer></script>
+<dialog id="project-dialog" class="dialog" aria-labelledby="project-dialog-title"></dialog>
+<dialog id="history-dialog" class="dialog dialog-wide" aria-labelledby="history-dialog-title"></dialog>
+<dialog id="prompt-dialog" class="dialog" aria-labelledby="prompt-dialog-title"></dialog>
+</body>
 </html>

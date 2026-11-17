@@ -6,13 +6,15 @@ import json
 import re
 import secrets
 import time
+from typing import Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .bitmaps import MAX_UPLOAD
+MAX_RESULT = 16_000_000
+PONY_CARD = "https://huggingface.co/AstraliteHeart/pony-diffusion-v6"
 
 
 class ImageCancelled(InterruptedError):
@@ -22,12 +24,20 @@ class ImageCancelled(InterruptedError):
 class ComfyOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
     checkpoint: str = Field(min_length=1, max_length=200)
+    workflow: Literal["basic-v1", "pony-v6-xl"] = "basic-v1"
     negative_prompt: str = Field(default="", max_length=4000)
     width: int = Field(default=512, ge=64, le=2048, multiple_of=8)
     height: int = Field(default=512, ge=64, le=2048, multiple_of=8)
     steps: int = Field(default=20, ge=1, le=80)
     sampler: str = Field(default="euler", min_length=1, max_length=80)
     seed: int = Field(default_factory=lambda: secrets.randbelow(2**53), ge=0, le=2**53-1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def preset(cls, values):
+        if isinstance(values, dict) and values.get("workflow") == "pony-v6-xl":
+            return {"width": 1024, "height": 1024, "steps": 25, "sampler": "euler_ancestral", **values}
+        return values
 
 
 def validate_art_request(prompt: str, adult_fictional: bool):
@@ -90,13 +100,25 @@ class ComfyUIProvider:
                 sampler = self.json(client, "GET", "/object_info/KSampler")
                 names = checkpoints["CheckpointLoaderSimple"]["input"]["required"]["ckpt_name"][0]
                 samplers = sampler["KSampler"]["input"]["required"]["sampler_name"][0]
+                pony = any("ponydiffusionv6" in re.sub(r"[^a-z0-9]", "", name.casefold())
+                           for name in names if isinstance(name, str))
+                pony_nodes = False
+                if pony:
+                    try:
+                        pony_nodes = "CLIPSetLastLayer" in self.json(client, "GET", "/object_info/CLIPSetLastLayer")
+                    except (ValueError, RuntimeError):
+                        pass
             if not isinstance(names, list) or not isinstance(samplers, list):
                 raise TypeError("Неизвестный контракт nodes")
             return {"online": True, "checkpoints": [name for name in names if isinstance(name, str)],
                     "samplers": [name for name in samplers if isinstance(name, str)],
                     "version": str(stats.get("system", {}).get("comfyui_version", ""))[:32],
-                    "workflow": "basic-v1", "parameters": list(ComfyOptions.model_fields)}
-        except (httpx.HTTPError, RuntimeError, ValueError, KeyError, TypeError):
+                    "workflow": "basic-v1", "parameters": list(ComfyOptions.model_fields),
+                       "workflows": ["basic-v1"] + (["pony-v6-xl"] if pony_nodes else []),
+                       "pony_model_card": PONY_CARD,
+                       "license_notice": "Прочитайте model card и LICENSE установленного checkpoint. Условия автора не заменяются метаданными зеркала.",
+                       "message": "" if names else "ComfyUI отвечает, но checkpoints отсутствуют. Установите файл вручную в ComfyUI/models/checkpoints и обновите список."}
+        except (httpx.HTTPError, RuntimeError, ValueError, KeyError, TypeError, AttributeError, IndexError):
             return {"online": False, "checkpoints": [], "samplers": [],
                     "message": "ComfyUI недоступен или не поддерживает базовые nodes"}
 
@@ -110,14 +132,18 @@ class ComfyUIProvider:
         if not capabilities["online"]:
             raise LookupError("Запустите ComfyUI на 127.0.0.1:8188")
         if selected.checkpoint not in capabilities["checkpoints"]:
-            raise ValueError("Выбранный checkpoint отсутствует в ComfyUI")
+            raise ValueError("Checkpoint отсутствует. Установите файл вручную в ComfyUI/models/checkpoints и обновите список")
+        if selected.workflow == "pony-v6-xl" and (
+                "pony-v6-xl" not in capabilities["workflows"]
+                or "ponydiffusionv6" not in re.sub(r"[^a-z0-9]", "", selected.checkpoint.casefold())):
+            raise ValueError("Pony V6 XL и CLIPSetLastLayer должны быть доступны в ComfyUI")
         if selected.sampler not in capabilities["samplers"]:
             raise ValueError("Выбранный sampler отсутствует в ComfyUI")
         return selected.model_dump()
 
     @staticmethod
     def workflow(prompt, options, prefix):
-        return {
+        graph = {
             "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": options.checkpoint}},
             "2": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["1", 1]}},
             "3": {"class_type": "CLIPTextEncode", "inputs": {"text": options.negative_prompt, "clip": ["1", 1]}},
@@ -130,6 +156,11 @@ class ComfyUIProvider:
             "6": {"class_type": "VAEDecode", "inputs": {"samples": ["5", 0], "vae": ["1", 2]}},
             "7": {"class_type": "SaveImage", "inputs": {"images": ["6", 0], "filename_prefix": prefix}},
         }
+        if options.workflow == "pony-v6-xl":
+            graph["8"] = {"class_type": "CLIPSetLastLayer", "inputs": {"clip": ["1", 1], "stop_at_clip_layer": -2}}
+            graph["2"]["inputs"]["clip"] = ["8", 0]
+            graph["3"]["inputs"]["clip"] = ["8", 0]
+        return graph
 
     def cancel(self, client, identifier):
         # Современный API атомарно отменяет указанный ID. На старых серверах
@@ -183,8 +214,8 @@ class ComfyUIProvider:
                             response.raise_for_status()
                             data = bytearray()
                             for block in response.iter_bytes(chunk_size=65_536):
-                                if len(data) + len(block) > MAX_UPLOAD:
-                                    raise ValueError("Артефакт ComfyUI превышает 2 МБ")
+                                if len(data) + len(block) > MAX_RESULT:
+                                    raise ValueError("Артефакт ComfyUI превышает 16 МБ")
                                 data.extend(block)
                             return bytes(data), response.headers.get("content-type", "").split(";")[0]
                 cancel.wait(self.poll_s)

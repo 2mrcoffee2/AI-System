@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import hashlib
 import hmac
 import json
 import os
@@ -13,7 +14,6 @@ import sqlite3
 import subprocess
 import sys
 import threading
-import time
 import uuid
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -29,14 +29,26 @@ from fastapi.responses import (
 )
 from pydantic import BaseModel, Field
 
-from .engine import HANDLED_ERRORS, ApprovalExpired, TaskService
-from .panel_media import PanelMedia, installed_roles, media_routes
+from .conversations import History, fingerprint
+from .engine import HANDLED_ERRORS, ApprovalPending, TaskService
+from .panel_history import history_routes
+from .panel_media import PanelMedia, installed_roles, local_ollama, media_routes
+from .panel_system import system_routes
 from .paths import ProjectPathError, to_windows_path, to_wsl_path
 from .project import ProjectRegistry
 from .state import STATES, Store
 from .tools import Snapshots, Workspace
 from .tools.base import ToolError
 from .tools.sandbox import image_for_stack
+
+STATIC_DIR = Path(__file__).with_name("static")
+STATIC_TYPES = {"css": "text/css; charset=utf-8", "js": "text/javascript; charset=utf-8",
+                "txt": "text/plain; charset=utf-8"}
+STATIC_NAME = re.compile(r"(?:vendor/)?[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*\.(css|js|txt)")
+# Страница не загружает ничего внешнего; встроенные скрипты и стили запрещены.
+PAGE_POLICY = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; "
+               "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; "
+               "frame-ancestors 'none'")
 
 
 class NewTask(BaseModel):
@@ -48,8 +60,9 @@ class NewTask(BaseModel):
     project_id: str | None = None
     stack: str = Field(default="python", pattern="^(python|node|build-tools)$")
     max_steps: int = Field(default=24, ge=1, le=100)
-    timeout_s: int = Field(default=1800, ge=10, le=3600)
-    autonomy: str = Field(default="ask-risky", pattern="^(ask-always|ask-risky|autonomous-in-sandbox)$")
+    timeout_s: int = Field(default=28800, ge=10, le=604800)
+    autonomy: str = Field(default="autonomous-in-sandbox", pattern="^(ask-always|ask-risky|autonomous-in-sandbox)$")
+    chat_id: str | None = None
 
 
 class NewProject(BaseModel):
@@ -69,27 +82,14 @@ class SyncDecision(BaseModel):
     approved: bool
 
 
-class _Approval:
-    def __init__(self, name: str, arguments: dict, timeout_s: float):
-        self.id = uuid.uuid4().hex
-        self.name = name
-        self.arguments = arguments
-        self.answer: bool | None = None
-        self.ready = threading.Event()
-        self.deadline = time.monotonic() + timeout_s
-
-
 class PanelWorker:
     """Один поток исполнения; подтверждения и отмена приходят через API."""
-
-    approval_timeout_s = 300
 
     def __init__(self, router, data_dir: Path, image_providers=None):
         self.router = router
         self.data_dir = data_dir
         self.store = Store(data_dir / "state.sqlite")
         self.projects = ProjectRegistry(self.store, data_dir, router.cfg)
-        self.pending: dict[str, _Approval] = {}
         self.cancel_events: dict[str, threading.Event] = {}
         self.lock = threading.Lock()
         self.wake = threading.Event()
@@ -120,10 +120,6 @@ class PanelWorker:
     def stop(self) -> None:
         self.stop_event.set()
         self.wake.set()
-        with self.lock:
-            for approval in self.pending.values():
-                approval.answer = False
-                approval.ready.set()
         if self.thread:
             self.thread.join(timeout=2)
 
@@ -142,6 +138,8 @@ class PanelWorker:
     def enqueue(self, request, criteria, project_id, kind, options, reference=None):
         with self.store.connection() as db:
             task_id = self.store.insert_task(db, request, criteria, project_id, kind)
+            if options.get("chat_id"):
+                History(self.store).attach(db, task_id, options["chat_id"], project_id, kind, request)
             if kind == "code" and project_id is None:
                 workspace = self.data_dir / "projects" / task_id
                 workspace.mkdir(parents=True, exist_ok=True)
@@ -159,10 +157,17 @@ class PanelWorker:
         return task_id
 
     def approvals(self, task_id: str) -> list[dict]:
-        with self.lock:
-            return [{"approval_id": item.id, "name": item.name, "arguments": item.arguments,
-                     "remaining_s": max(0, int(item.deadline - time.monotonic()))}
-                    for key, item in self.pending.items() if key == task_id]
+        with self.store.connection() as db:
+            return [{"approval_id": row["id"], "name": row["name"], "arguments": json.loads(row["arguments"]),
+                     "created": row["created"]} for row in db.execute(
+                         "SELECT * FROM approvals WHERE task_id=? AND status='pending' ORDER BY rowid", (task_id,))]
+
+    def counts(self) -> dict:
+        """Число задач по активным состояниям во всех проектах."""
+        with self.store.connection() as db:
+            rows = db.execute("SELECT status, COUNT(*) AS count FROM tasks WHERE archived=0 AND status IN "
+                              "('queued','running','awaiting_approval','cancel_requested') GROUP BY status")
+            return {row["status"]: row["count"] for row in rows}
 
     def health(self) -> dict:
         alive = self.thread is not None and self.thread.is_alive()
@@ -188,24 +193,30 @@ class PanelWorker:
                 "last_poll_at": health["last_poll_at"]}
 
     def decide(self, task_id: str, decision: ApprovalDecision) -> bool:
-        with self.lock:
-            approval = self.pending.get(task_id)
-            if (not approval or approval.id != decision.approval_id or approval.ready.is_set()
-                    or time.monotonic() >= approval.deadline):
+        with self.store.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            approval = db.execute("SELECT id FROM approvals WHERE task_id=? AND id=? AND status='pending'",
+                                  (task_id, decision.approval_id)).fetchone()
+            task = db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if not approval or not task or task["status"] != "awaiting_approval":
                 return False
-            approval.answer = decision.approved
-            approval.ready.set()
-            return True
+            db.execute("UPDATE approvals SET status=? WHERE id=?",
+                       ("approved" if decision.approved else "rejected", decision.approval_id))
+            db.execute("UPDATE tasks SET status='queued',owner_pid=NULL,owner_start=NULL WHERE id=?", (task_id,))
+            self.store._event(db, task_id, "approval_decision", {"id": decision.approval_id, "approved": decision.approved})
+            self.store._event(db, task_id, "state", {"status": "queued"})
+        self.wake.set()
+        return True
 
     def cancel(self, task_id: str) -> None:
         with self.lock:
-            if (not self.store.transition(task_id, "cancelled", expected={"queued", "interrupted"})
-                    and self.store.transition(task_id, "cancel_requested", expected={"running", "awaiting_approval"})):
+            if (not self.store.transition(task_id, "cancelled", expected={"queued", "interrupted", "awaiting_approval"})
+                    and self.store.transition(task_id, "cancel_requested", expected={"running"})):
                 self.cancel_events.setdefault(task_id, threading.Event()).set()
-            approval = self.pending.get(task_id)
-            if approval:
-                approval.answer = False
-                approval.ready.set()
+            with self.store.connection() as db:
+                db.execute("UPDATE approvals SET status='cancelled' WHERE task_id=? AND status IN ('pending','approved','rejected')",
+                           (task_id,))
+        History(self.store).complete(task_id)
 
     def _confirm(self, task_id: str, name: str, arguments: dict) -> bool:
         if isinstance(arguments, str):
@@ -216,24 +227,43 @@ class PanelWorker:
         arguments = dict(arguments)
         if name in {"write_file", "edit_file"}:
             arguments["preview_diff"] = self._preview_diff(task_id, name, arguments)
-        approval = _Approval(name, arguments, self.approval_timeout_s)
-        with self.lock:
-            if self.stop_event.is_set() or not self.store.transition(
-                    task_id, "awaiting_approval", expected={"running"}):
-                return False
-            self.pending[task_id] = approval
+        if name == "run_command":
+            snapshots = self.data_dir / "runs" / task_id / "snapshots.git"
+            if snapshots.is_dir():
+                task = self.store.task(task_id)
+                root = (self.projects.workspace_path(self.projects.show(task["project_id"]))
+                        if task["project_id"] else self.data_dir / "projects" / task_id)
+                snaps = Snapshots(Workspace(root), snapshots)
+                arguments["workspace_revision"] = hashlib.sha256((snaps.head() + snaps.diff_since()).encode()).hexdigest()
+        digest = fingerprint(name, arguments)
         with self.store.connection() as db:
-            self.store._event(db, task_id, "approval", {"id": approval.id, "name": name})
-        approval.ready.wait(max(0, approval.deadline - time.monotonic()))
-        with self.lock:
-            self.pending.pop(task_id, None)
-            expired = (not approval.ready.is_set() and not self.stop_event.is_set()
-                       and not self.cancel_events[task_id].is_set())
-            self.store.transition(task_id, "running", expected={"awaiting_approval"})
-            if expired:
-                self.media.event(task_id, "approval_expired", {"name": name})
-                raise ApprovalExpired("Истёк срок подтверждения. Действие пропущено.")
-            return approval.answer is True and not self.stop_event.is_set() and not self.cancel_events[task_id].is_set()
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if self.stop_event.is_set() or not row or row["status"] != "running":
+                return False
+            existing = db.execute("SELECT * FROM approvals WHERE task_id=? AND digest=? "
+                                  "AND status IN ('pending','approved','rejected') ORDER BY rowid DESC LIMIT 1",
+                                  (task_id, digest)).fetchone()
+            if existing and existing["status"] in {"approved", "rejected"}:
+                db.execute("UPDATE approvals SET status='consumed' WHERE id=?", (existing["id"],))
+                return existing["status"] == "approved"
+            db.execute("UPDATE approvals SET status='superseded' WHERE task_id=? AND digest!=? "
+                       "AND status IN ('pending','approved','rejected')", (task_id, digest))
+            if not existing:
+                identifier = uuid.uuid4().hex
+                db.execute("INSERT INTO approvals VALUES(?,?,?,?,?,'pending',?)",
+                           (identifier, task_id, name, json.dumps(arguments), digest, self.store.now()))
+                self.store._event(db, task_id, "approval", {"id": identifier, "name": name})
+            deferred = db.execute("SELECT id FROM actions WHERE task_id=? AND status='running' "
+                                  "AND json_extract(payload,'$.stage')='tool' ORDER BY rowid DESC LIMIT 1",
+                                  (task_id,)).fetchone()
+            if deferred:
+                db.execute("UPDATE actions SET status='finished',result=? WHERE id=?",
+                           (json.dumps({"deferred": True}), deferred["id"]))
+                self.store._event(db, task_id, "action", {"action_id": deferred["id"], "status": "finished"})
+            db.execute("UPDATE tasks SET status='awaiting_approval',owner_pid=NULL,owner_start=NULL WHERE id=?", (task_id,))
+            self.store._event(db, task_id, "state", {"status": "awaiting_approval"})
+        raise ApprovalPending()
 
     def _preview_diff(self, task_id: str, name: str, arguments: dict) -> str:
         try:
@@ -308,12 +338,31 @@ class PanelWorker:
                         self._settle(task_id, cancel, sys.exception())
                     finally:
                         self.cancel_events.pop(task_id, None)
-                        self.pending.pop(task_id, None)
+                        History(self.store).complete(task_id)
+                        from .memory import ProjectMemory
+                        with suppress(ValueError, KeyError):
+                            ProjectMemory(self.store).summarize(task_id)
 
     def _execute(self, row, job, cancel):
         task_id = row["id"]
         options = json.loads(job["options"])
-        if row["kind"] == "code":
+        if row["kind"] == "chat":
+            if not local_ollama(self.router):
+                raise ValueError("Диалог использует только локальную Ollama")
+            from .memory import ProjectMemory
+            history = History(self.store)
+            messages = [{"role": "system", "content": "Ответь пользователю. Не раскрывай скрытые рассуждения."}]
+            messages += ProjectMemory(self.store).context(row["project_id"], row["chat_id"], row["request"])
+            messages += history.context(row["chat_id"], through_task=task_id)
+            action = self.store.begin_action(task_id, {"stage": "model", "role": job["role"]})
+            reply = TaskService(self.router, self.data_dir)._observed_chat(
+                task_id, job["role"], messages, num_predict=2048)
+            self.store.finish_action(action, {"message": {"role": "assistant", "content": reply.content}})
+            if cancel.is_set() or self.stop_event.is_set():
+                return
+            self.store.transition(task_id, "done", expected={"running"})
+            history.complete(task_id, reply.content)
+        elif row["kind"] == "code":
             if self.router.cfg.sandbox.mode != "docker" or self.router.cfg.sandbox.allow_network:
                 raise ValueError("Панель требует Docker-песочницу без сети")
             image = (image_for_stack(options["stack"], self.router.cfg.sandbox.image)
@@ -322,13 +371,24 @@ class PanelWorker:
                 resume=task_id, role=job["role"], verify=job["verify"],
                 workspace=(None if row["project_id"] else self.data_dir / "projects" / task_id),
                 confirm=lambda name, args: self._confirm(task_id, name, args),
-                autonomy=options.get("autonomy", "ask-risky"),
-                max_steps=options.get("max_steps", 24), timeout_s=options.get("timeout_s", 1800),
+                autonomy=options.get("autonomy", "autonomous-in-sandbox"),
+                max_steps=options.get("max_steps", 24), timeout_s=options.get("timeout_s", 28800),
                 sandbox_image=image, cancel_event=cancel, interrupt_event=self.stop_event,
-                read_only_workspace=True)
+                read_only_workspace=True,
+                use_memory=self._memory_enabled(row),
+                context_messages=self._context(row))
         else:
             final = self.media.run(row, options, cancel)
             self.store.transition(task_id, final, expected={"running"})
+
+    def _memory_enabled(self, row):
+        from .memory import ProjectMemory
+        return ProjectMemory(self.store).enabled(row["project_id"], row["chat_id"])
+
+    def _context(self, row):
+        from .memory import ProjectMemory
+        history = History(self.store).context(row["chat_id"], row["id"]) if row["chat_id"] else []
+        return ProjectMemory(self.store).context(row["project_id"], row["chat_id"], row["request"]) + history
 
     def _settle(self, task_id, cancel, unexpected):
         active = {"running", "awaiting_approval", "cancel_requested"}
@@ -382,14 +442,24 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             raise HTTPException(401, "Нужен токен панели")
 
     app.include_router(media_routes(worker, authorize))
+    app.include_router(history_routes(worker, authorize))
+    app.include_router(system_routes(worker, authorize))
 
     @app.get("/", response_class=HTMLResponse)
-    def page() -> str:
-        return (Path(__file__).parent / "panel.html").read_text(encoding="utf-8")
+    def page() -> HTMLResponse:
+        return HTMLResponse((Path(__file__).parent / "panel.html").read_text(encoding="utf-8"),
+                            headers={"Content-Security-Policy": PAGE_POLICY, "Cache-Control": "no-cache",
+                                     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"})
 
-    @app.get("/panel-media.js", include_in_schema=False)
-    def media_script():
-        return FileResponse(Path(__file__).with_name("panel_media.js"), media_type="text/javascript")
+    @app.get("/static/{name:path}", include_in_schema=False)
+    def static_file(name: str):
+        """Отдать файл статики панели по белому списку имён, без выхода из каталога."""
+        match = STATIC_NAME.fullmatch(name)
+        target = STATIC_DIR / name
+        if not match or target.is_symlink() or not target.is_file():
+            raise HTTPException(404, "Файл не найден")
+        return FileResponse(target, media_type=STATIC_TYPES[match.group(1)],
+                            headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
 
     @app.get("/status/roles", dependencies=[Depends(authorize)])
     def roles_status() -> dict:
@@ -426,7 +496,7 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
 
     @app.get("/worker", dependencies=[Depends(authorize)])
     def worker_status() -> dict:
-        return worker.health()
+        return {**worker.health(), "counts": worker.counts(), "active_task_id": worker.active_task_id}
 
     @app.post("/projects", dependencies=[Depends(authorize)])
     def add_project(project: NewProject) -> dict:
@@ -519,9 +589,9 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
 
     @app.get("/tasks", dependencies=[Depends(authorize)])
     def list_tasks(project_id: str | None = None, unassigned: bool = False,
-                   kind: str = "code", status: str | None = None,
+                   kind: str = "code", status: str | None = None, archived: bool = False,
                    limit: int = Query(100, ge=1, le=100), offset: int = Query(0, ge=0)) -> list[dict]:
-        if kind not in {"code", "scene", "image"} or status is not None and status not in STATES:
+        if kind not in {"code", "scene", "image", "chat"} or status is not None and status not in STATES:
             raise HTTPException(422, "Неизвестный вид задачи или состояние")
         if unassigned:
             clause, parameters = "project_id IS NULL", ()
@@ -531,10 +601,10 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             clause, parameters = "1=1", ()
         with worker.store.connection() as db:
             return [dict(row) for row in db.execute(
-                "SELECT id,request,status,created,project_id,kind FROM tasks "
-                f"WHERE {clause} AND kind=? AND (? IS NULL OR status=?) "
+                "SELECT id,request,status,created,project_id,kind,chat_id,archived FROM tasks "
+                f"WHERE {clause} AND kind=? AND (? IS NULL OR status=?) AND archived=? "
                 "ORDER BY created DESC, rowid DESC LIMIT ? OFFSET ?",
-                (*parameters, kind, status, status, limit, offset))]
+                (*parameters, kind, status, status, archived, limit, offset))]
 
     @app.get("/tasks/{task_id}", dependencies=[Depends(authorize)])
     def get_task(task_id: str) -> dict:
@@ -545,6 +615,13 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
         if task["status"] == "queued":
             task["queue"] = worker.queue_status(task)
         with worker.store.connection() as db:
+            latest = db.execute("SELECT timestamp FROM events WHERE task_id=? ORDER BY sequence DESC LIMIT 1",
+                                (task_id,)).fetchone()
+            plan = db.execute("SELECT result FROM actions WHERE task_id=? AND status='finished' "
+                              "AND json_extract(payload,'$.stage')='plan' ORDER BY rowid DESC LIMIT 1",
+                              (task_id,)).fetchone()
+            task["last_activity"] = latest["timestamp"] if latest else task["created"]
+            task["plan"] = json.loads(plan["result"]).get("plan", "")[:10000] if plan else None
             active = db.execute("""SELECT payload, (SELECT timestamp FROM events
                 WHERE events.task_id=actions.task_id AND component='action'
                 AND json_extract(events.payload,'$.action_id')=actions.id ORDER BY sequence LIMIT 1) AS started
