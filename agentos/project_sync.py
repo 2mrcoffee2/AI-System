@@ -6,13 +6,17 @@ import difflib
 import hashlib
 import json
 import os
-import shutil
+import threading
 import uuid
-from datetime import UTC, datetime
+from contextlib import contextmanager
+from functools import wraps
 from pathlib import Path
+
+from .sync_fs import SyncFiles, directory
 
 EXCLUDED = frozenset({".git", "node_modules", ".venv", "__pycache__", ".agentos-trash"})
 PUBLIC_ENV_TEMPLATES = frozenset({".env.example", ".env.sample", ".env.template"})
+_LOCK = threading.RLock()
 
 
 def _excluded(name: str) -> bool:
@@ -21,52 +25,21 @@ def _excluded(name: str) -> bool:
             or lowered.startswith(".env.") and lowered not in PUBLIC_ENV_TEMPLATES)
 
 
-def _digest(path: Path) -> str:
-    checksum = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            checksum.update(block)
-    return checksum.hexdigest()
+def _digest(data):
+    return hashlib.sha256(data).hexdigest() if data is not None else None
 
 
 def _files(root: Path, limit: int) -> dict[str, str]:
     """Перечислить обычные файлы без перехода по ссылкам и без больших файлов."""
-    result: dict[str, str] = {}
-    if not root.exists():
-        return result
-    for directory, dirs, files in os.walk(root, followlinks=False):
-        base = Path(directory)
-        dirs[:] = [name for name in dirs if not _excluded(name)
-                   and not (base / name).is_symlink()]
-        for name in files:
-            path = base / name
-            if (_excluded(name) or path.is_symlink() or not path.is_file()
-                    or path.stat().st_size > limit):
-                continue
-            result[path.relative_to(root).as_posix()] = _digest(path)
-    return result
+    return SyncFiles(root, limit, _excluded).files()
 
 
-def _safe_path(root: Path, relative: str) -> Path:
-    parts = Path(relative).parts
-    if not parts or any(part in {".", ".."} or _excluded(part) for part in parts):
-        raise ValueError("Недопустимый путь синхронизации")
-    current = root
-    for part in parts:
-        current = current / part
-        if current.is_symlink():
-            raise ValueError("Ссылка в пути синхронизации запрещена")
-    return current
-
-
-def _copy(source: Path, target: Path) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_name(target.name + ".agentos-tmp-" + uuid.uuid4().hex)
-    try:
-        shutil.copyfile(source, temporary)
-        os.replace(temporary, target)
-    finally:
-        temporary.unlink(missing_ok=True)
+def _serialized(method):
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        with self.locked():
+            return method(self, *args, **kwargs)
+    return call
 
 
 class ProjectSync:
@@ -81,38 +54,67 @@ class ProjectSync:
         if self.source == self.work or self.source in self.work.parents or self.work in self.source.parents:
             raise ValueError("Исходная папка и копия должны быть раздельными")
         self.manifest = self.state_dir / "sync-manifest.json"
+        self.input = SyncFiles(self.source, self.limit, _excluded)
+        self.output = SyncFiles(self.work, self.limit, _excluded)
+
+    @contextmanager
+    def locked(self):
+        import fcntl
+
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        with _LOCK, (self.state_dir / "sync.lock").open("a+b") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
 
     def _baseline(self) -> dict[str, str]:
         if not self.manifest.is_file():
             raise RuntimeError("Сначала выполните sync_in")
-        return json.loads(self.manifest.read_text(encoding="utf-8"))["files"]
+        files = json.loads(self.manifest.read_text(encoding="utf-8"))["files"]
+        for relative in files:
+            self.input.parts(relative)
+        return files
 
     def _save(self, files: dict[str, str]) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
-        target = self.manifest.with_suffix(".tmp")
-        target.write_text(json.dumps({"files": files}, ensure_ascii=False, sort_keys=True), encoding="utf-8")
-        os.replace(target, self.manifest)
+        target = self.state_dir / ("sync-" + uuid.uuid4().hex + ".tmp")
+        try:
+            target.write_text(json.dumps({"files": files}, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+            os.replace(target, self.manifest)
+        finally:
+            target.unlink(missing_ok=True)
 
+    @_serialized
     def sync_in(self) -> dict[str, int]:
         """Загрузить исходники, не затирая неподтверждённые изменения копии."""
         if not self.source.is_dir():
             raise FileNotFoundError("Папка Windows не существует")
-        if self.manifest.exists() and self.plan()["changes"]:
+        if self.manifest.exists() and self._plan()["changes"]:
             raise RuntimeError("В копии есть несинхронизированные изменения")
         incoming = _files(self.source, self.limit)
         previous = self._baseline() if self.manifest.exists() else {}
         self.work.mkdir(parents=True, exist_ok=True)
         for relative, digest in incoming.items():
-            destination = _safe_path(self.work, relative)
-            if not destination.is_file() or _digest(destination) != digest:
-                _copy(_safe_path(self.source, relative), destination)
+            data = self.input.read(relative)
+            if _digest(data) != digest:
+                raise RuntimeError("Исходник изменился во время синхронизации")
+            if _digest(self.output.read(relative)) != digest:
+                self.output.write(relative, data)
         for relative in previous.keys() - incoming.keys():
-            _safe_path(self.work, relative).unlink(missing_ok=True)
+            self.output.unlink(relative)
         self._save(incoming)
         return {"copied": len(incoming)}
 
+    @_serialized
     def plan(self) -> dict:
         """Вернуть изменения копии и отпечаток плана для точного подтверждения."""
+        return self._plan()
+
+    def _plan(self):
+        with directory(self.source):
+            pass
         baseline = self._baseline()
         current = _files(self.work, self.limit)
         changes = []
@@ -121,11 +123,12 @@ class ProjectSync:
             if before == after:
                 continue
             action = "delete" if after is None else ("add" if before is None else "modify")
-            old_path = _safe_path(self.source, relative)
-            new_path = _safe_path(self.work, relative)
+            old_data, new_data = self.input.read(relative), self.output.read(relative)
+            if _digest(new_data) != after:
+                raise RuntimeError("Копия изменилась при построении плана")
             try:
-                old = old_path.read_text(encoding="utf-8").splitlines(keepends=True) if old_path.is_file() and old_path.stat().st_size < 256_000 else []
-                new = new_path.read_text(encoding="utf-8").splitlines(keepends=True) if new_path.is_file() and new_path.stat().st_size < 256_000 else []
+                old = old_data.decode("utf-8").splitlines(keepends=True) if old_data is not None and len(old_data) < 256_000 else []
+                new = new_data.decode("utf-8").splitlines(keepends=True) if new_data is not None and len(new_data) < 256_000 else []
                 preview = "".join(difflib.unified_diff(old, new, fromfile="Windows/" + relative,
                                                       tofile="Копия/" + relative))[:24_000]
             except (UnicodeError, OSError):
@@ -135,9 +138,10 @@ class ProjectSync:
         payload = json.dumps(changes, ensure_ascii=False, sort_keys=True).encode("utf-8")
         return {"changes": changes, "digest": hashlib.sha256(payload).hexdigest()}
 
+    @_serialized
     def sync_out(self, expected_digest: str, confirm) -> dict:
         """Применить только показанный план после подтверждения человека."""
-        plan = self.plan()
+        plan = self._plan()
         if plan["digest"] != expected_digest:
             raise RuntimeError("План изменился; просмотрите изменения снова")
         if not confirm(plan):
@@ -147,27 +151,24 @@ class ProjectSync:
         applied = 0
         for change in plan["changes"]:
             relative = change["path"]
-            destination = _safe_path(self.source, relative)
-            origin = _safe_path(self.work, relative)
-            actual = _digest(destination) if destination.is_file() else None
+            data = self.output.read(relative)
+            if _digest(data) != change["after"]:
+                raise RuntimeError("Файл копии изменился во время синхронизации")
+            actual = _digest(self.input.read(relative))
             if actual != baseline.get(relative):
-                if change["after"] is not None:
-                    conflict = destination.with_name(destination.name + ".agentos-conflict")
-                    _copy(origin, conflict)
+                if data is not None:
+                    self.input.write(relative + ".agentos-conflict-" + uuid.uuid4().hex, data)
                 conflicts.append(relative)
                 continue
             if change["action"] == "delete":
-                trash = self.source / ".agentos-trash" / datetime.now(UTC).strftime("%Y%m%dT%H%M%S") / relative
-                trash.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(destination, trash)
+                self.input.trash(relative)
             else:
-                if _digest(origin) != change["after"]:
-                    raise RuntimeError("Файл копии изменился во время синхронизации")
-                _copy(origin, destination)
+                self.input.write(relative, data)
             applied += 1
             if change["after"] is None:
                 baseline.pop(relative, None)
             else:
                 baseline[relative] = change["after"]
+            self._save(baseline)
         self._save(baseline)
         return {"applied": applied, "conflicts": conflicts, "declined": False}
