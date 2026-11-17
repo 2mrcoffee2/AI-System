@@ -73,7 +73,8 @@ def approval_required(name, args, executor, autonomy, tool, generated=False):
         command = values.get("cmd", "")
         return not (isinstance(executor, DockerExecutor)
                     and not re.search(r"[;&|<>\x60$\n]", command)
-                    and re.match(r"^(?:python(?:3)? -m (?:pytest|ruff check)|pytest|ruff check)(?:\s|$)", command))
+                    and (re.match(r"^(?:python(?:3)? -m (?:pytest|ruff check)|pytest|ruff check)(?:\s|$)", command)
+                         or re.fullmatch(r"agentos-(?:dotnet (?:test|build)|unity-check)", command.strip())))
     if name in {"read_file", "list_dir", "search", "repo_map", "write_file", "edit_file", "find_code"}:
         return False
     return bool(tool and tool.risky)
@@ -219,6 +220,10 @@ class TaskService:
             reg.register(Tool("find_tool", "Найти готовый инструмент по описанию.",
                               FindToolArgs, find_tool))
         sb = self.router.cfg.sandbox
+        # Стек со своим образом (C#, Unity) не может проверяться в образе Python.
+        if (sandbox_image is None and executor_factory is None and stack_spec.image
+                and stack_spec.name != stacks.DEFAULT):
+            sandbox_image = stack_spec.image
         executor = executor_factory(ws) if executor_factory else build_executor(self.router.cfg, ws)
         if (sandbox_image or read_only_workspace) and isinstance(executor, DockerExecutor):
             executor = DockerExecutor(ws, sandbox_image or executor.image, sb.memory, sb.cpus,
@@ -232,15 +237,17 @@ class TaskService:
                 register_scene_tools(reg, SceneTools(ws, executor))
         reg.register(Tool("finish", "Сообщить итог задачи; успех будет проверен командой.",
                           FinishArgs, lambda a: a.summary))
+        system_text = ("Выполни программную задачу инструментами. Создай файлы и тесты, исправь ошибки, вызови finish. Для документации доступны защищённые веб-инструменты хоста; код выполняй только в песочнице."
+                       + stacks.prompt_hint(stack_spec, self.router.cfg.root / "skills"))
         if resume:
             try:
                 last_step, messages = self.store.load_checkpoint(task)
                 start_step = last_step + 1
             except KeyError:
-                messages = [{"role": "system", "content": "Выполни программную задачу инструментами. Создай файлы и тесты, исправь ошибки, вызови finish. Для документации доступны защищённые веб-инструменты хоста; код выполняй только в песочнице."}, {"role": "user", "content": request + "\nКритерии: " + criteria}]
+                messages = [{"role": "system", "content": system_text}, {"role": "user", "content": request + "\nКритерии: " + criteria}]
                 start_step = 0
         else:
-            messages = [{"role": "system", "content": "Выполни программную задачу инструментами. Создай файлы и тесты, исправь ошибки, вызови finish. Для документации доступны защищённые веб-инструменты хоста; код выполняй только в песочнице."}, {"role": "user", "content": request + "\nКритерии: " + criteria}]
+            messages = [{"role": "system", "content": system_text}, {"role": "user", "content": request + "\nКритерии: " + criteria}]
             start_step = 0
         history = History(self.store)
         continuation = history.continuation(task) if resume else None
@@ -444,7 +451,9 @@ class TaskService:
                 if verify_attempts >= max_verify_attempts:
                     self.store.transition(task, "verify_failed")
                     return task
-                messages.append({"role": "user", "content": "Проверка НЕ пройдена. Исправь файлы: " + json.dumps(asdict(result), ensure_ascii=False)})
+                feedback = stacks.failure_feedback(stack_spec, result.stdout + result.stderr)
+                messages.append({"role": "user", "content": "Проверка НЕ пройдена. Исправь файлы: " + (
+                    feedback if feedback is not None else json.dumps(asdict(result), ensure_ascii=False))})
                 self.store.save_checkpoint(task, step, messages)
             self.store.transition(task, "budget_steps")
             return task

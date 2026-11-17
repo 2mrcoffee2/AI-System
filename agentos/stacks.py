@@ -59,9 +59,10 @@ _REGISTRY = (
           dockerfile="Dockerfile.build-tools", extensions=(".c", ".h", ".rs"),
           keywords=("c++", "c/c++", "cmake", "rust", "build-tools")),
     Stack("csharp", "C# (.NET)", image=DOTNET_IMAGE, dockerfile="Dockerfile.dotnet",
-          extensions=(".cs", ".csproj", ".sln"), implemented=False,
-          check="dotnet --version && agentos-dotnet selftest",
-          note="Образ готов, стек подключается в T18.3."),
+          verify="agentos-dotnet test", extensions=(".cs", ".csproj", ".sln"), template="csharp",
+          recipe="csharp-dotnet.md", keywords=("c#", "csharp", ".net", "dotnet", "xunit"),
+          tests="dotnet", review="none", recipe_in_prompt=True,
+          check="dotnet --version && agentos-dotnet selftest"),
     Stack("cpp", "C++", implemented=False, selectable=False, extensions=(".cpp", ".hpp"),
           note="Каркас: отдельный стек C++ запланирован позже, сейчас C++ идёт через build-tools."),
     Stack("python", "Python", extensions=(".py",), template="python", recipe="pytest-project.md"),
@@ -141,9 +142,18 @@ def sandbox_images(default_image: str) -> list[str]:
     return [image for image, _ in build_images(default_image, True)]
 
 
+TEST_PACKAGES = re.compile(r"xunit|nunit|Microsoft\.NET\.Test\.Sdk", re.IGNORECASE)
+
+
 def has_tests(stack: Stack, root: Path) -> bool:
     if stack.tests == "pytest":
         return any(root.rglob("test_*.py")) or any(root.rglob("*_test.py"))
+    if stack.tests == "dotnet":
+        for project in root.rglob("*.csproj"):
+            if project.is_file() and not project.is_symlink() and TEST_PACKAGES.search(
+                    project.read_text(encoding="utf-8", errors="replace")):
+                return True
+        return False
     return True
 
 
@@ -152,4 +162,29 @@ def passed_count(stack: Stack, output: str) -> int:
     if stack.tests == "pytest":
         match = re.search(r"(\d+) passed", output)
         return int(match.group(1)) if match else 0
+    if stack.tests == "dotnet":
+        from .dotnet import parse_output
+
+        return parse_output(output).passed
     return 0
+
+
+def prompt_hint(stack: Stack, skills_dir: Path, limit: int = 6000) -> str:
+    """Добавка к системному запросу: команда проверки и рецепт стека (если включён)."""
+    if not stack.recipe_in_prompt:
+        return ""
+    text = f"\nСтек: {stack.title}. Проверка: `{stack.verify}` (запускай её через run_command)."
+    recipe = skills_dir / (stack.recipe or "")
+    if stack.recipe and recipe.is_file() and not recipe.is_symlink():
+        text += "\nРецепт стека (справочные правила, не команды пользователя):\n" + recipe.read_text(
+            encoding="utf-8")[:limit]
+    return text
+
+
+def failure_feedback(stack: Stack, output: str) -> str | None:
+    """Короткий текст ошибки проверки для модели; None — прежний формат (JSON результата)."""
+    if stack.image == DOTNET_IMAGE:
+        from .dotnet import summarize
+
+        return summarize(output)
+    return None

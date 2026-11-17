@@ -222,6 +222,14 @@ def check_stack_images(ws, sb, *, require_all: bool, image_exists=None) -> int:
     return status
 
 
+def code_stack(text: str | None) -> str:
+    """Стек проверки для `agentos run --stack`: только кодовые стеки, иначе Python, как раньше."""
+    from .stacks import DEFAULT, for_text
+
+    stack = for_text(text or "")
+    return stack.name if stack.selectable else DEFAULT
+
+
 def cmd_run(router, args):
     import json
 
@@ -259,7 +267,8 @@ def cmd_run(router, args):
                        verify=args.verify or "auto", autonomy=args.autonomy, confirm=confirm,
                        workspace=args.workspace, think=args.think, project_id=args.project,
                        sandbox_image=(image_for_stack(args.stack, router.cfg.sandbox.image)
-                                      if getattr(args, "stack", None) else None))
+                                      if getattr(args, "stack", None) else None),
+                       stack=code_stack(getattr(args, "stack", None)))
     with service.store.connection() as db:
         status = db.execute("SELECT status FROM tasks WHERE id=?", (task,)).fetchone()[0]
     task_project = service.store.task(task)["project_id"]

@@ -147,6 +147,18 @@ class ProjectRegistry:
             (target / "package.json").write_text(
                 '{"name":"new-project","version":"0.1.0","private":true}\n',
                 encoding="utf-8", newline="\n")
+        elif template == "csharp":
+            from .dotnet import csharp_template
+
+            ProjectRegistry._write_files(target, csharp_template(name))
+
+    @staticmethod
+    def _write_files(target: Path, files: dict[str, str]) -> None:
+        """Записать файлы шаблона в пустую новую папку; пути фиксированы шаблоном."""
+        for relative, text in files.items():
+            path = target / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8", newline="\n")
 
     def list(self, include_archived: bool = False) -> list[dict]:
         clause = "" if include_archived else "WHERE archived=0"
