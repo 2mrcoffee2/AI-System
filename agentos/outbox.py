@@ -63,7 +63,8 @@ class Outbox:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute("SELECT * FROM drafts WHERE id=?", (draft_id,)).fetchone()
             latest = db.execute("SELECT * FROM contacts WHERE id=?", (contact["id"],)).fetchone()
-            if current is None or latest is None or current["status"] != "draft" or latest["unsubscribed_at"]:
+            if (current is None or latest is None or current["status"] != "draft" or latest["unsubscribed_at"]
+                    or current["contact_id"] != contact["id"]):
                 raise ValueError("Черновик изменился или получатель отписался")
             current_text = self._format_preview(dict(current), dict(latest))
             if hashlib.sha256(current_text.encode("utf-8")).hexdigest() != digest:
