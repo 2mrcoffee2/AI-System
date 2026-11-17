@@ -320,7 +320,20 @@ def test_queue_reports_other_project_approval_then_continues(tmp_path, monkeypat
         assert waiting["approvals"][0]["approval_id"] == approval["approval_id"]
         assert worker.store.task(second)["status"] == "done"
         assert not executed
-        assert worker.decide(first, ApprovalDecision(approval_id=approval["approval_id"], approved=True))
+        assert waiting["approvals"][0]["reapprove_in_s"] == 0
+        # Запрос старше 24 часов: разрешение не принимается, задача спрашивает заново.
+        response = client.post(f"/tasks/{first}/approve", headers=headers,
+                               json={"approval_id": approval["approval_id"], "approved": True})
+        assert response.status_code == 409 and "24 часов" in response.json()["detail"]
+        assert any(event["component"] == "approval_stale" for event in worker.store.events(first))
+        for _ in range(200):
+            fresh = worker.approvals(first)
+            if fresh and fresh[0]["approval_id"] != approval["approval_id"]:
+                break
+            time.sleep(.01)
+        assert not executed
+        assert fresh[0]["age_s"] < 60 and fresh[0]["arguments"]["path"] == "out.py"
+        assert worker.decide(first, ApprovalDecision(approval_id=fresh[0]["approval_id"], approved=True))
         for _ in range(200):
             if worker.store.task(first)["status"] == "done":
                 break
@@ -329,6 +342,51 @@ def test_queue_reports_other_project_approval_then_continues(tmp_path, monkeypat
         assert worker.store.task(first)["status"] == "done"
     finally:
         worker.stop()
+
+
+@pytest.mark.security
+def test_approval_requires_repeat_after_files_change_or_24_hours(tmp_path):
+    from agentos.panel import ApprovalStale
+
+    app = create_app(FakeRouter(), tmp_path / "data", token="test-token")
+    worker = app.state.worker
+    task = worker.add(NewTask(request="правка"))
+    workspace = worker.data_dir / "projects" / task
+    (workspace / "app.py").write_text("x = 1\n", encoding="utf-8")
+
+    def ask(arguments):
+        worker.store.transition(task, "running")
+        with pytest.raises(ApprovalPending):
+            worker._confirm(task, "run_command", arguments)
+        return worker.approvals(task)[0]
+
+    first = ask({"cmd": "pip install requests"})
+    assert first["arguments"]["cmd"] == "pip install requests"
+    assert first["arguments"]["workspace_revision"]
+    assert first["age_s"] < 60 and first["reapprove_in_s"] > 23 * 3600
+    (workspace / "app.py").write_text("x = 2  # изменено после запроса\n", encoding="utf-8")
+    with pytest.raises(ApprovalStale) as stale:
+        worker.decide(task, ApprovalDecision(approval_id=first["approval_id"], approved=True))
+    assert stale.value.reason == "files_changed"
+    assert worker.store.task(task)["status"] == "queued"
+    assert worker.approvals(task) == []
+    # Тот же запрос после изменения файлов — новое действие с новым отпечатком.
+    second = ask({"cmd": "pip install requests"})
+    assert second["approval_id"] != first["approval_id"]
+    assert second["arguments"]["workspace_revision"] != first["arguments"]["workspace_revision"]
+    with worker.store.connection() as db:
+        db.execute("UPDATE approvals SET created=? WHERE id=?", ("2026-01-01T00:00:00+00:00", second["approval_id"]))
+    with pytest.raises(ApprovalStale) as old:
+        worker.decide(task, ApprovalDecision(approval_id=second["approval_id"], approved=True))
+    assert old.value.reason == "age"
+    third = ask({"cmd": "pip install requests"})
+    assert worker.decide(task, ApprovalDecision(approval_id=third["approval_id"], approved=True))
+    worker.store.transition(task, "running")
+    assert worker._confirm(task, "run_command", {"cmd": "pip install requests"}) is True
+    # Отклонение принимается и для устаревшего запроса.
+    fourth = ask({"cmd": "rm -rf build"})
+    (workspace / "app.py").write_text("x = 3\n", encoding="utf-8")
+    assert worker.decide(task, ApprovalDecision(approval_id=fourth["approval_id"], approved=False))
 
 
 def test_post_rejects_stopped_worker_instead_of_silently_queuing(tmp_path):

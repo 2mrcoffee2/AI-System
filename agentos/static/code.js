@@ -322,11 +322,15 @@ function renderApproval() {
   const diff = args.preview_diff; delete args.preview_diff; delete args.workspace_revision;
   const target = args.cmd || args.path || args.query || args.url || '';
   const timer = el('span', {class: 'card-sub'});
+  // Возраст считаем от ответа сервера, чтобы не зависеть от часов браузера.
+  const shownAt = Date.now();
   const tick = () => {
-    const waited = (Date.now() - Date.parse(approval.created)) / 1000;
-    const limit = Number(approval.remaining_s);
-    timer.textContent = Number.isFinite(limit) ? 'осталось ' + fmtDuration(Math.max(0, limit - waited))
-      : 'ждёт ' + fmtDuration(waited) + ' · срок не ограничен';
+    const passed = (Date.now() - shownAt) / 1000;
+    const waited = (Number(approval.age_s) || 0) + passed;
+    const left = Number(approval.reapprove_in_s);
+    timer.textContent = 'запрос ждёт ' + (fmtDuration(waited) || '0 с') + (Number.isFinite(left)
+      ? (left - passed > 0 ? ' · повторное подтверждение через ' + fmtDuration(left - passed) : ' · устарел, подтвердите заново')
+      : '');
   };
   tick(); approvalTimer = setInterval(tick, 1000);
   const decide = approved => async () => {
@@ -335,7 +339,14 @@ function renderApproval() {
       toast(approved ? 'Действие разрешено' : 'Действие отклонено');
       approvalKey = ''; ui.approval.replaceChildren();
       refreshTask(controller);
-    } catch (error) { showError(error); }
+    } catch (error) {
+      if (error.status === 409) {
+        // Запрос устарел (24 часа или изменились файлы): задача создаст новый.
+        toast(error.message.replace(/ \(HTTP 409\)$/, ''), 'error');
+        approvalKey = ''; ui.approval.replaceChildren();
+        refreshTask(controller);
+      } else showError(error);
+    }
   };
   ui.approval.replaceChildren(el('section', {class: 'card card-warn', role: 'region', 'aria-labelledby': 'approval-title'},
     el('div', {class: 'card-head'},
@@ -346,7 +357,7 @@ function renderApproval() {
     el('div', {class: 'actions'},
       guardedButton('Разрешить', 'btn btn-primary', decide(true)),
       guardedButton('Отклонить', 'btn btn-outline', decide(false)),
-      el('span', {class: 'hint', text: 'Enter не нажимает эти кнопки'}))));
+      el('span', {class: 'hint', text: 'Enter не нажимает эти кнопки. Если файлы проекта изменятся или пройдёт 24 часа, задача спросит заново.'}))));
   ui.approval.querySelectorAll('pre').forEach(node => { node.style.marginBottom = '10px'; });
 }
 

@@ -42,7 +42,7 @@ const projectsList = w => !w.projects ? [] : [
 
 function codeTask(w) {
   const base = {id: 't1code', request: 'Добавь экспорт заказов в CSV с тестами', criteria: 'pytest проходит', created: now, project_id: 'shop', kind: 'code', chat_id: null, archived: 0, status: w.codeStatus, last_activity: at(260), plan: '1. Найти модель заказов\n2. Написать экспорт\n3. Тесты', report: null};
-  if (w.codeStatus === 'awaiting_approval') base.approvals = [{approval_id: 'ap1', name: 'run_command', arguments: {cmd: 'pip install pandas==2.2.3'}, created: at(240)}];
+  if (w.codeStatus === 'awaiting_approval') base.approvals = [{approval_id: 'ap1', name: 'run_command', arguments: {cmd: 'pip install pandas==2.2.3'}, created: at(240), age_s: 300, reapprove_in_s: 86100}];
   else base.approvals = [];
   if (w.codeStatus === 'queued') base.queue = {reason: 'active_task', blocker: {id: 'other123456', status: 'running', project_id: 'shop', kind: 'code'}, last_poll_at: at(250)};
   if (w.codeStatus === 'error') base.error_type = w.errorType || 'OllamaUnavailable';
@@ -122,7 +122,10 @@ async function handle(route, w) {
   if (p === '/tasks/t1code/steps') return json(route, steps(w));
   if (p === '/tasks/t1code/changes') return json(route, {diff: '+++ b/shop/export.py\n+import csv\n', report: w.codeStatus === 'done' ? '# REPORT' : null});
   if (p === '/tasks/t1code/journal') return json(route, [{sequence: 1, timestamp: now, component: 'state', payload: '{"status": "queued"}'}]);
-  if (p === '/tasks/t1code/approve') return json(route, {ok: true});
+  if (p === '/tasks/t1code/approve') {
+    if (w.staleApproval) return json(route, {detail: 'Файлы проекта изменились после запроса. Задача запросит подтверждение заново.'}, 409);
+    return json(route, {ok: true});
+  }
   if (p.endsWith('/events')) {
     const id = p.split('/')[2];
     return route.fulfill({status: 200, contentType: 'text/event-stream', body: 'id: 1\nevent: update\ndata: ' + JSON.stringify({sequence: 1, task_id: id, timestamp: now, component: 'state', payload: '{"status":"running"}'}) + '\n\n'});
@@ -175,6 +178,7 @@ async function main() {
   await page.waitForTimeout(300);
   check(!w.calls.some(call => call.startsWith('POST /tasks/t1code/approve')), 'Enter на «Разрешить» не отправляет подтверждение');
   check((await text()).includes('Ждёт вашего решения'), 'пилюля «Ждёт вашего решения»');
+  check((await text()).includes('запрос ждёт 5 мин · повторное подтверждение через 23 ч 55 мин'), 'возраст запроса и срок повтора');
   if (screenshots) await shoot(page, 'code', 'dark', 1440);
 
   // 3. Перенос в Windows: только по клику.
@@ -189,9 +193,17 @@ async function main() {
   await page.getByText('Перенос в Windows завершён').waitFor();
   check(w.calls.filter(call => call.startsWith('POST /projects/shop/changes')).length === 1, '«Применить» вызывает sync-out ровно один раз после клика');
   check((await text()).includes('Конфликт файлов: 1'), 'показан конфликт файла (.agentos-conflict)');
+  w.staleApproval = true;
   await allow.click();
+  await page.getByText('Файлы проекта изменились после запроса').waitFor({timeout: 3000})
+    .then(() => check(true, 'устаревший запрос (409) объяснён пользователю'), () => check(false, 'устаревший запрос (409) объяснён'));
+  w.staleApproval = false;
+  await page.reload();
+  await page.getByRole('button', {name: 'Разрешить'}).waitFor();
+  await page.waitForTimeout(700);
+  await page.getByRole('button', {name: 'Разрешить'}).click();
   await page.waitForTimeout(200);
-  check(w.calls.some(call => call.startsWith('POST /tasks/t1code/approve')), 'клик «Разрешить» отправляет решение');
+  check(w.calls.filter(call => call.startsWith('POST /tasks/t1code/approve')).length === 2, 'клик «Разрешить» отправляет решение');
 
   // 4. Состояния задачи.
   for (const [status, expected] of [['queued', 'В очереди: выполняется другая задача проекта'], ['running', 'Выполняется'],

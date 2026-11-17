@@ -16,6 +16,7 @@ import sys
 import threading
 import uuid
 from contextlib import asynccontextmanager, suppress
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -49,6 +50,50 @@ STATIC_NAME = re.compile(r"(?:vendor/)?[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*\.(c
 PAGE_POLICY = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; "
                "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; "
                "frame-ancestors 'none'")
+
+
+APPROVAL_MAX_AGE_S = 24 * 3600
+
+
+STALE_MESSAGES = {
+    "age": "Запрос ждал больше 24 часов. Задача запросит подтверждение заново.",
+    "files_changed": "Файлы проекта изменились после запроса. Задача запросит подтверждение заново.",
+}
+
+
+class ApprovalStale(Exception):
+    """Разрешение устарело: прошло больше суток или файлы рабочей папки изменились."""
+
+    def __init__(self, reason: str):
+        super().__init__(STALE_MESSAGES.get(reason, reason))
+        self.reason = reason
+
+
+def age_seconds(created: str) -> float:
+    """Возраст записи по ISO-времени; время без зоны считается UTC."""
+    moment = datetime.fromisoformat(created)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return max(0.0, (datetime.now(UTC) - moment).total_seconds())
+
+
+def tree_revision(root: Path, limit: int = 20_000) -> str:
+    """Отпечаток дерева по путям, размерам и времени изменения (без чтения содержимого)."""
+    digest = hashlib.sha256()
+    count = 0
+    for directory, folders, files in os.walk(root):
+        folders[:] = sorted(name for name in folders if name != ".git")
+        for name in sorted(files):
+            path = Path(directory) / name
+            try:
+                info = path.lstat()
+            except OSError:
+                continue
+            digest.update(f"{path.relative_to(root)}\0{info.st_size}\0{info.st_mtime_ns}\n".encode())
+            count += 1
+            if count >= limit:
+                return digest.hexdigest()
+    return digest.hexdigest()
 
 
 class NewTask(BaseModel):
@@ -157,10 +202,17 @@ class PanelWorker:
         return task_id
 
     def approvals(self, task_id: str) -> list[dict]:
+        """Ожидающие действия с возрастом запроса и временем до обязательного повтора."""
         with self.store.connection() as db:
-            return [{"approval_id": row["id"], "name": row["name"], "arguments": json.loads(row["arguments"]),
-                     "created": row["created"]} for row in db.execute(
-                         "SELECT * FROM approvals WHERE task_id=? AND status='pending' ORDER BY rowid", (task_id,))]
+            rows = db.execute("SELECT * FROM approvals WHERE task_id=? AND status='pending' ORDER BY rowid",
+                              (task_id,)).fetchall()
+        result = []
+        for row in rows:
+            age = int(age_seconds(row["created"]))
+            result.append({"approval_id": row["id"], "name": row["name"], "arguments": json.loads(row["arguments"]),
+                           "created": row["created"], "age_s": age,
+                           "reapprove_in_s": max(0, APPROVAL_MAX_AGE_S - age)})
+        return result
 
     def counts(self) -> dict:
         """Число задач по активным состояниям во всех проектах."""
@@ -192,7 +244,25 @@ class PanelWorker:
         return {"reason": reason, "blocker": dict(blocker) if blocker else None,
                 "last_poll_at": health["last_poll_at"]}
 
+    def stale_reason(self, task_id: str, approval: dict) -> str | None:
+        """Причина, по которой разрешение больше не относится к показанному действию."""
+        if age_seconds(approval["created"]) > APPROVAL_MAX_AGE_S:
+            return "age"
+        expected = json.loads(approval["arguments"]).get("workspace_revision")
+        if expected is not None and self._revision(task_id) != expected:
+            return "files_changed"
+        return None
+
     def decide(self, task_id: str, decision: ApprovalDecision) -> bool:
+        """Принять решение; устаревшее разрешение не принимается, задача спросит заново.
+
+        Отклонение принимается всегда. Разрешение старше 24 часов или выданное до
+        изменения файлов рабочей папки помечается expired и поднимает ApprovalStale.
+        """
+        with self.store.connection() as db:
+            row = db.execute("SELECT * FROM approvals WHERE task_id=? AND id=? AND status='pending'",
+                             (task_id, decision.approval_id)).fetchone()
+        stale = self.stale_reason(task_id, dict(row)) if row and decision.approved else None
         with self.store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             approval = db.execute("SELECT id FROM approvals WHERE task_id=? AND id=? AND status='pending'",
@@ -200,12 +270,20 @@ class PanelWorker:
             task = db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
             if not approval or not task or task["status"] != "awaiting_approval":
                 return False
-            db.execute("UPDATE approvals SET status=? WHERE id=?",
-                       ("approved" if decision.approved else "rejected", decision.approval_id))
+            if stale:
+                db.execute("UPDATE approvals SET status='expired' WHERE id=?", (decision.approval_id,))
+                self.store._event(db, task_id, "approval_stale", {"id": decision.approval_id, "reason": stale})
+            else:
+                db.execute("UPDATE approvals SET status=? WHERE id=?",
+                           ("approved" if decision.approved else "rejected", decision.approval_id))
+                self.store._event(db, task_id, "approval_decision",
+                                  {"id": decision.approval_id, "approved": decision.approved})
+            # Задача продолжит с сохранённого места; для устаревшего действия она создаст новый запрос.
             db.execute("UPDATE tasks SET status='queued',owner_pid=NULL,owner_start=NULL WHERE id=?", (task_id,))
-            self.store._event(db, task_id, "approval_decision", {"id": decision.approval_id, "approved": decision.approved})
             self.store._event(db, task_id, "state", {"status": "queued"})
         self.wake.set()
+        if stale:
+            raise ApprovalStale(stale)
         return True
 
     def cancel(self, task_id: str) -> None:
@@ -227,14 +305,11 @@ class PanelWorker:
         arguments = dict(arguments)
         if name in {"write_file", "edit_file"}:
             arguments["preview_diff"] = self._preview_diff(task_id, name, arguments)
-        if name == "run_command":
-            snapshots = self.data_dir / "runs" / task_id / "snapshots.git"
-            if snapshots.is_dir():
-                task = self.store.task(task_id)
-                root = (self.projects.workspace_path(self.projects.show(task["project_id"]))
-                        if task["project_id"] else self.data_dir / "projects" / task_id)
-                snaps = Snapshots(Workspace(root), snapshots)
-                arguments["workspace_revision"] = hashlib.sha256((snaps.head() + snaps.diff_since()).encode()).hexdigest()
+        # Ревизия рабочей папки входит в отпечаток: после изменения файлов то же
+        # действие считается новым и требует нового подтверждения.
+        revision = self._revision(task_id)
+        if revision is not None:
+            arguments["workspace_revision"] = revision
         digest = fingerprint(name, arguments)
         with self.store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -264,6 +339,22 @@ class PanelWorker:
             db.execute("UPDATE tasks SET status='awaiting_approval',owner_pid=NULL,owner_start=NULL WHERE id=?", (task_id,))
             self.store._event(db, task_id, "state", {"status": "awaiting_approval"})
         raise ApprovalPending()
+
+    def _revision(self, task_id: str) -> str | None:
+        """Отпечаток текущего состояния рабочей папки задачи или None, если папки нет."""
+        try:
+            task = self.store.task(task_id)
+            root = (self.projects.workspace_path(self.projects.show(task["project_id"]))
+                    if task["project_id"] else self.data_dir / "projects" / task_id)
+            if not root.is_dir():
+                return None
+            snapshots = self.data_dir / "runs" / task_id / "snapshots.git"
+            if snapshots.is_dir():
+                snaps = Snapshots(Workspace(root), snapshots)
+                return hashlib.sha256((snaps.head() + snaps.diff_since()).encode()).hexdigest()
+            return tree_revision(root)
+        except (KeyError, OSError, ToolError, ProjectPathError, subprocess.SubprocessError):
+            return None
 
     def _preview_diff(self, task_id: str, name: str, arguments: dict) -> str:
         try:
@@ -699,8 +790,11 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
 
     @app.post("/tasks/{task_id}/approve", dependencies=[Depends(authorize)])
     def approve(task_id: str, decision: ApprovalDecision) -> dict:
-        if not worker.decide(task_id, decision):
-            raise HTTPException(404, "Подтверждение не найдено")
+        try:
+            if not worker.decide(task_id, decision):
+                raise HTTPException(404, "Подтверждение не найдено")
+        except ApprovalStale as error:
+            raise HTTPException(409, str(error)) from error
         return {"ok": True}
 
     @app.post("/tasks/{task_id}/cancel", dependencies=[Depends(authorize)])
