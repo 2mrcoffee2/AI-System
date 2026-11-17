@@ -1,5 +1,29 @@
 # Короткая сквозная проверка Agent-OS
 
+Аудит 17 ноября включает отдельный тестовый ComfyUI HTTP backend.
+Результат текущего дерева: `pytest -q` и `not live` — по **230 passed**,
+security — **34 passed**, Docker integrations — **8 passed**. Ruff, check_state,
+sandbox check и JS syntax check прошли; подробности в [SYSTEM_AUDIT.md](SYSTEM_AUDIT.md).
+Тесты `tests/test_comfyui.py` проходят полный путь API панели → workflow
+→ prompt ID → history → PNG → галерея → сохранение в mirror-проект, а также
+отмену и отсутствие повтора при тайм-ауте отправки. Backend не генерирует
+модельные изображения. Живая генерация требует отдельного согласованного
+прогона по [COMFYUI.md](COMFYUI.md).
+
+Для проверки исправлений безопасности и обычных API:
+
+```bash
+cd ~/agent-os
+source .venv/bin/activate
+pytest -q
+pytest -q -m "not live"
+pytest -q -m security
+pytest -q -m docker integration_tests
+ruff check .
+python scripts/check_state.py
+agentos sandbox check
+```
+
 Выполнять из WSL `~/agent-os` с доступными Ollama и Docker. Временные данные
 удаляются после прогона; пользовательские проекты, облако и Outbox не используются.
 Образ `agentos-sandbox:py` должен быть собран заранее командой
