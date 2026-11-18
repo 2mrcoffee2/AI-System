@@ -14,11 +14,12 @@ from pathlib import Path
 import httpx
 from pydantic import BaseModel, Field
 
-from . import stacks
+from . import gates, stacks
 from .code_index import RepoIndexer, register_find_code
 from .conversations import History
 from .dependencies import DependencyBroker, register_dependency_tool
 from .docs_research import DocsResearch, register_docs_tools
+from .escalation import _stronger
 from .forge import run_generated_tool
 from .generated_registry import GeneratedRegistry
 from .memory import VectorIndex
@@ -303,6 +304,8 @@ class TaskService:
         repeat_count = 0
         error_streak = 0
         verify_attempts = 0
+        failing_tests: list[str] = []   # T19.5: упавшие в прошлой проверке — первыми в точечной ступени
+        guard = gates.LoopGuard()
         policy = CONFIG_POLICY
         if read_only_workspace:
             policy += (" Файлы проекта меняй через write_file и edit_file. "
@@ -457,18 +460,35 @@ class TaskService:
                                      + stacks.missing_verify_hint(stack_spec)})
                     self.store.save_checkpoint(task, step, messages)
                     continue
-                action = self.store.begin_action(task, {"stage": "verify", "step": step, "command": verify_cmd})
-                result = executor.run(verify_cmd, min(sb.default_timeout_s, max(1, int(timeout_s - (time.monotonic()-started)))))
-                self.store.finish_action(action, asdict(result))
-                if interrupt_event is not None and interrupt_event.is_set():
-                    self.store.transition(task, "interrupted")
-                    return task
-                if cancel_event is not None and cancel_event.is_set():
-                    self.store.transition(task, "cancelled")
-                    return task
+                # T19.5: ранние ступени (синтаксис, точечные тесты), затем обязательный полный набор.
+                early = (gates.early_gates(stack_spec, ws.root, snaps.changed_paths(snaps.baseline()), failing_tests)
+                         if verify == "auto" else [])
+                stage_name = gates.FULL
+                for stage_name, gate_cmd in [*early, (gates.FULL, verify_cmd)]:
+                    action = self.store.begin_action(task, {"stage": "verify", "step": step, "gate": stage_name,
+                                                            "command": gate_cmd})
+                    gate_started = time.monotonic()
+                    result = executor.run(gate_cmd, min(sb.default_timeout_s, max(1, int(timeout_s - (time.monotonic()-started)))))
+                    self.store.finish_action(action, asdict(result))
+                    gate_ok = result.exit_code == 0 and not result.timed_out
+                    with self.store.connection() as db:
+                        self.store._event(db, task, "gate", {"gate": stage_name, "ok": gate_ok, "step": step,
+                                                             "seconds": round(time.monotonic() - gate_started, 2)})
+                    if interrupt_event is not None and interrupt_event.is_set():
+                        self.store.transition(task, "interrupted")
+                        return task
+                    if cancel_event is not None and cancel_event.is_set():
+                        self.store.transition(task, "cancelled")
+                        return task
+                    if not gate_ok:
+                        break
+                output = result.stdout + result.stderr
+                if stage_name != gates.FAST:
+                    failing_tests = gates.failed_tests(output) or (failing_tests if not gate_ok else [])
                 tests = stacks.has_tests(stack_spec, ws.root)
-                passed = stacks.passed_count(stack_spec, result.stdout + result.stderr)
-                verified = result.exit_code == 0 and not result.timed_out
+                passed = stacks.passed_count(stack_spec, output)
+                # done достижим только отсюда: полный набор этой итерации прошёл.
+                verified = stage_name == gates.FULL and gate_ok
                 if verify == "auto" and stack_spec.tests != "none":
                     verified = verified and tests and passed > 0
                 remarks = stacks.static_issues(stack_spec, ws.root) if verified else []
@@ -498,18 +518,46 @@ class TaskService:
                     if solved:
                         self.store.transition(task, "done")
                         return task
-                    messages.append({"role": "user", "content": "Critic отклонил результат: "
-                                     + json.dumps([issue.model_dump() for issue in verdict.issues],
-                                                  ensure_ascii=False)})
+                    critic_text = json.dumps([issue.model_dump() for issue in verdict.issues], ensure_ascii=False)
+                    messages.append({"role": "user", "content": "Critic отклонил результат: " + critic_text})
+                    stage_name, output = gates.CRITIC, critic_text
                 verify_attempts += 1
+                # T19.5: три одинаковых провала подряд — смена стратегии, а не четвёртый такой же заход.
+                if guard.record(gates.signature(stage_name, output)) >= gates.STREAK_LIMIT:
+                    stronger = _stronger(role, set(self.router.cfg.roles))
+                    strategy = guard.next_strategy(can_escalate=stronger != role)
+                    guard.reset()
+                    with self.store.connection() as db:
+                        self.store._event(db, task, "strategy_change", {
+                            "strategy": strategy, "gate": stage_name, "role": role,
+                            **({"to_role": stronger} if strategy == "escalate" else {})})
+                    if strategy == "clarify":
+                        with self.store.connection() as db:
+                            self.store._event(db, task, "clarification", {"question": (
+                                f"Три раза подряд одна и та же ошибка на ступени «{gates.GATE_TITLES[stage_name]}», "
+                                "смена роли и свежий контекст не помогли. Уточните требование или подход.")})
+                        self.store.transition(task, "stuck")
+                        return task
+                    if strategy == "escalate":
+                        role = stronger
+                        note = f"Смена стратегии: дальше задачу ведёт более сильная роль {role}."
+                    else:
+                        messages[:] = messages[:2]
+                        reg.invalidate_reads()
+                        note = "Смена стратегии: прежний контекст сброшен. Перечитай файлы и реши иначе."
+                    messages.append({"role": "user", "content": note + " Три попытки подряд дали одинаковую ошибку: "
+                                     + gates.GATE_TITLES[stage_name] + "."})
+                    verify_attempts = 0
                 if verify_attempts >= max_verify_attempts:
                     self.store.transition(task, "verify_failed")
                     return task
-                feedback = stacks.failure_feedback(stack_spec, result.stdout + result.stderr)
+                feedback = stacks.failure_feedback(stack_spec, output)
                 if remarks:
                     feedback = (feedback or "") + "\nЗамечания правил Unity (исправь каждое):\n" + "\n".join(
                         "- " + remark for remark in remarks[:30])
-                messages.append({"role": "user", "content": "Проверка НЕ пройдена. Исправь файлы: " + (
+                where = (f" (ступень: {gates.GATE_TITLES[stage_name]}; полный набор не запускался)"
+                         if stage_name in {gates.FAST, gates.TARGETED} else "")
+                messages.append({"role": "user", "content": f"Проверка НЕ пройдена{where}. Исправь файлы: " + (
                     feedback if feedback is not None else json.dumps(asdict(result), ensure_ascii=False))})
                 self.store.save_checkpoint(task, step, messages)
             self.store.transition(task, "budget_steps")

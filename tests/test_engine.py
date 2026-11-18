@@ -38,9 +38,11 @@ def test_repair_loop(tmp_path):
                        confirm=lambda name, arguments: True)
     with service.store.connection() as db:
         assert db.execute('SELECT status FROM tasks WHERE id=?', (task,)).fetchone()[0] == 'done'
-        results = [row[0] for row in db.execute("SELECT result FROM actions WHERE payload LIKE '%verify%'")]
+        results = db.execute("SELECT payload, result FROM actions WHERE payload LIKE '%verify%' ORDER BY rowid").fetchall()
     import json
-    assert [json.loads(x)['exit_code'] for x in results] == [1, 0]
+    # T19.5: ошибку ловят точечные тесты; полный набор запускается, только когда ранние ступени прошли.
+    assert [(json.loads(p)["gate"], json.loads(r)["exit_code"]) for p, r in results] == [
+        ("fast", 0), ("targeted", 1), ("fast", 0), ("targeted", 0), ("full", 0)]
 
 
 def test_finish_requires_successful_verification(tmp_path):
