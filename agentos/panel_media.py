@@ -110,6 +110,12 @@ class PanelMedia:
     def workspace(self, task_id):
         return Workspace(self.worker.data_dir / "runs" / task_id / "media")
 
+    @property
+    def result_limit(self) -> int:
+        """Лимит готового PNG из comfyui.max_result_mb; референсы ограничены MAX_UPLOAD (2 МБ)."""
+        cfg = getattr(self.worker.router.cfg, "comfyui", None)
+        return getattr(cfg, "max_result_mb", MAX_RESULT // 1_000_000) * 1_000_000
+
     def project(self, project_id):
         if project_id is None:
             return None
@@ -163,7 +169,7 @@ class PanelMedia:
                                                    os.getenv(adapter.key_env) if adapter.key_env else None)
             self.worker.store.finish_action(action, {"ok": True})
             stage("prepare_result")
-            png = decode_bitmap(generated, mime, max_bytes=MAX_RESULT)
+            png = decode_bitmap(generated, mime, max_bytes=self.result_limit)
             with Image.open(BytesIO(png), formats=["PNG"]) as image:
                 dimensions = list(image.size)
             with artifacts.open_file("image.png", "wb") as stream:
@@ -350,7 +356,7 @@ def media_routes(worker, authorize):
     def save_image(task_id: str, value: SaveImage):
         if value.filename.rsplit(".", 1)[1] != value.artifact.rsplit(".", 1)[1]:
             raise HTTPException(422, "Расширение имени должно совпадать с типом результата")
-        limit = MAX_RESULT if value.artifact == "image.png" else EXPORT_LIMIT
+        limit = media.result_limit if value.artifact == "image.png" else EXPORT_LIMIT
         try:
             task = media.artifact(task_id, value.artifact)
             target = project(task["project_id"])
