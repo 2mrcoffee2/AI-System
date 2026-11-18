@@ -84,3 +84,83 @@ ComfyUI и копия, уже сохранённая в проект, управ
 Референс workflow `basic-v1` не поддерживает. Проверки API, очереди, отмены,
 PNG и сохранения выполнены на тестовом HTTP-сервере в `tests/test_comfyui.py`.
 Живая генерация ожидает установленного ComfyUI и согласованного запуска.
+
+## Pony Diffusion V6 XL на GTX 1660 Ti (6 ГБ)
+
+### Какой файл скачать
+
+Скачайте **целиком** один файл `ponyDiffusionV6XL_v6StartWithThisOne.safetensors`
+(около 6,9 ГБ; у владельца 6 938 041 050 байт) и положите его в
+`ComfyUI\models\checkpoints` (у владельца
+`D:\ComfyUI_windows_portable\ComfyUI_windows_portable\ComfyUI\models\checkpoints`).
+LoRA не нужна. Отдельный VAE (`sdxl_vae.safetensors`) необязателен: граф берёт
+VAE из checkpoint. Источник и лицензия — карточка модели автора:
+[Pony Diffusion V6 XL](https://huggingface.co/AstraliteHeart/pony-diffusion-v6)
+(лицензия указана в карточке; прочитайте её до использования, метаданные
+зеркал её не заменяют).
+
+### Запуск
+
+Для 6 ГБ видеопамяти запускайте с `--lowvram` (у владельца это `run_pony.bat`):
+
+```bat
+cd /d D:\ComfyUI_windows_portable\ComfyUI_windows_portable
+.\python_embeded\python.exe -s ComfyUI\main.py --windows-standalone-build --lowvram
+```
+
+`run_nvidia_gpu.bat` запускает ComfyUI **без** `--lowvram`: Pony XL может не
+поместиться в 6 ГБ. Проверить, с какими параметрами запущен сервер, можно так
+(в ответе `system_stats` смотрите только `argv`, файл целиком не публикуйте):
+
+```bash
+curl --noproxy * -s http://127.0.0.1:8188/system_stats | python3 -c "import json,sys; print(json.load(sys.stdin)[system][argv])"
+```
+
+### Чёрные кадры
+
+Если кадр получается полностью чёрным (типично для VAE SDXL в fp16 на
+картах GTX 16xx), перезапустите ComfyUI с одним из флагов:
+
+```bat
+.\python_embeded\python.exe -s ComfyUI\main.py --windows-standalone-build --lowvram --fp32-vae
+.\python_embeded\python.exe -s ComfyUI\main.py --windows-standalone-build --lowvram --force-fp32
+```
+
+Сначала пробуйте `--fp32-vae` (влияет только на декодирование), затем
+`--force-fp32` (медленнее всего).
+
+### Ожидаемая скорость
+
+Измерено на машине владельца по журналу ComfyUI (`/history`): Pony V6 XL,
+832×1216, 20 шагов, `euler_ancestral`, cfg 7, scheduler `normal` —
+**180,1 с на кадр**. Пресет Agent-OS использует 25 шагов: при той же
+скорости шага это около 225 с на кадр 832×1216 и около 230 с на 1024×1024
+(оценка пересчётом, не измерение). Серия из 4 кадров — около 15 минут.
+Лимит `comfyui.timeout_s` по умолчанию 900 с на кадр.
+
+### Что делает Agent-OS
+
+- Workflow `sdxl-pony-v1` повторяет эталонный граф
+  `evals/comfyui/pony_basic_api.json`: CheckpointLoaderSimple →
+  CLIPSetLastLayer (−2) → CLIPTextEncode ×2 → EmptyLatentImage → KSampler →
+  VAEDecode → SaveImage. Пресет `pony-v6-xl` (в `config.yaml`) подставляет
+  размер 832×1216 (или 1024×1024), 25 шагов, `euler_ancestral`, cfg 7, префикс
+  `score_9, score_8_up, score_7_up` и негатив по умолчанию. Узлы не добавляются.
+- Перед кадром Agent-OS выгружает модели Ollama (`keep_alive: 0`) и ждёт, пока
+  закончится задача с моделью на GPU; после кадра просит ComfyUI освободить
+  память (`/free`). Ожидание видно на плитке: «ждёт GPU · причина».
+- Прогресс по шагам приходит по WebSocket ComfyUI: «идёт · 14 из 25 шагов».
+- Условие «персонажи вымышленные совершеннолетние» подтверждается один раз
+  для проекта (кнопка в разделе «Изображения»).
+
+### Порядок проверки
+
+1. Запустите ComfyUI с `--lowvram` и откройте `http://127.0.0.1:8188` в
+   браузере Windows.
+2. В WSL: `curl --noproxy * -s http://127.0.0.1:8188/object_info/CheckpointLoaderSimple`
+   — в списке должен быть `ponyDiffusionV6XL_v6StartWithThisOne.safetensors`.
+3. Запустите панель с `comfyui.enabled: true` в `config.local.yaml`.
+   «Система» → ComfyUI «работает».
+4. «Изображения» → «Подтвердить для проекта» → модель Pony, серия 4 →
+   «Сгенерировать серию». Ожидайте около 15 минут, следите за шагами на плитках.
+5. Отметьте результат и время кадра в `docs/STATE.md`.
