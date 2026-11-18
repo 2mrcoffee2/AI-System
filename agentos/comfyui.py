@@ -13,8 +13,10 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-MAX_RESULT = 16_000_000
+MAX_RESULT = 16_000_000  # значение по умолчанию; фактический лимит — comfyui.max_result_mb
 PONY_CARD = "https://huggingface.co/AstraliteHeart/pony-diffusion-v6"
+PONY_WORKFLOW = "sdxl-pony-v1"
+WORKFLOW_ALIASES = {"pony-v6-xl": PONY_WORKFLOW}
 
 
 class ImageCancelled(InterruptedError):
@@ -24,20 +26,67 @@ class ImageCancelled(InterruptedError):
 class ComfyOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
     checkpoint: str = Field(min_length=1, max_length=200)
-    workflow: Literal["basic-v1", "pony-v6-xl"] = "basic-v1"
+    workflow: Literal["basic-v1", "sdxl-pony-v1"] = "basic-v1"
     negative_prompt: str = Field(default="", max_length=4000)
     width: int = Field(default=512, ge=64, le=2048, multiple_of=8)
     height: int = Field(default=512, ge=64, le=2048, multiple_of=8)
     steps: int = Field(default=20, ge=1, le=80)
     sampler: str = Field(default="euler", min_length=1, max_length=80)
+    cfg: float = Field(default=7.0, ge=1.0, le=30.0)
     seed: int = Field(default_factory=lambda: secrets.randbelow(2**53), ge=0, le=2**53-1)
+    preset: str | None = Field(default=None, max_length=60)
 
     @model_validator(mode="before")
     @classmethod
-    def preset(cls, values):
-        if isinstance(values, dict) and values.get("workflow") == "pony-v6-xl":
-            return {"width": 1024, "height": 1024, "steps": 25, "sampler": "euler_ancestral", **values}
+    def alias(cls, values):
+        if isinstance(values, dict) and isinstance(values.get("workflow"), str) \
+                and values["workflow"] in WORKFLOW_ALIASES:
+            return {**values, "workflow": WORKFLOW_ALIASES[values["workflow"]]}
         return values
+
+
+def _normalized(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.casefold())
+
+
+def find_preset(checkpoint: str, presets) -> object | None:
+    """Первый пресет, чья подстрока есть в имени checkpoint; пустая подстрока — для любого."""
+    name = _normalized(checkpoint)
+    for preset in presets:
+        if _normalized(preset.match) in name:
+            return preset
+    return None
+
+
+def apply_preset(options: dict, presets) -> dict:
+    """Заполнить из пресета только незаданные параметры; явные значения человека сохраняются."""
+    if not isinstance(options, dict):
+        return options  # ComfyOptions отклонит неверный тип
+    values = dict(options)
+    if isinstance(values.get("workflow"), str):
+        values["workflow"] = WORKFLOW_ALIASES.get(values["workflow"], values["workflow"])
+    checkpoint = values.get("checkpoint")
+    preset = find_preset(checkpoint, presets) if isinstance(checkpoint, str) else None
+    if preset is None:
+        values.pop("preset", None)
+        return values
+    width, height = preset.sizes[0]
+    defaults = {"workflow": preset.workflow, "width": width, "height": height, "steps": preset.steps,
+                "sampler": preset.sampler, "cfg": preset.cfg, "negative_prompt": preset.negative}
+    for key, value in defaults.items():
+        if values.get(key) in (None, ""):
+            values[key] = value
+    values["preset"] = preset.name
+    return values
+
+
+def prompt_with_prefix(prompt: str, preset) -> str:
+    """Префикс качества и стиль пресета перед запросом (без дублирования)."""
+    parts = [part for part in (getattr(preset, "prefix", ""), getattr(preset, "style", "")) if part]
+    head = ", ".join(parts)
+    if not head or prompt.lstrip().startswith(head):
+        return prompt
+    return head + ", " + prompt
 
 
 def validate_art_request(prompt: str, adult_fictional: bool):
@@ -70,6 +119,8 @@ class ComfyUIProvider:
         self.endpoint = cfg.endpoint.rstrip("/")
         self.destination = self.endpoint
         self.timeout_s = cfg.timeout_s
+        self.presets = list(getattr(cfg, "presets", []))
+        self.max_result = getattr(cfg, "max_result_mb", 16) * 1_000_000
         self.transport = transport
         self.poll_s = poll_s
 
@@ -100,21 +151,23 @@ class ComfyUIProvider:
                 sampler = self.json(client, "GET", "/object_info/KSampler")
                 names = checkpoints["CheckpointLoaderSimple"]["input"]["required"]["ckpt_name"][0]
                 samplers = sampler["KSampler"]["input"]["required"]["sampler_name"][0]
-                pony = any("ponydiffusionv6" in re.sub(r"[^a-z0-9]", "", name.casefold())
-                           for name in names if isinstance(name, str))
-                pony_nodes = False
-                if pony:
-                    try:
-                        pony_nodes = "CLIPSetLastLayer" in self.json(client, "GET", "/object_info/CLIPSetLastLayer")
-                    except (ValueError, RuntimeError):
-                        pass
+                clip_skip = False
+                try:
+                    clip_skip = "CLIPSetLastLayer" in self.json(client, "GET", "/object_info/CLIPSetLastLayer")
+                except (ValueError, RuntimeError):
+                    pass
             if not isinstance(names, list) or not isinstance(samplers, list):
                 raise TypeError("Неизвестный контракт nodes")
             return {"online": True, "checkpoints": [name for name in names if isinstance(name, str)],
                     "samplers": [name for name in samplers if isinstance(name, str)],
                     "version": str(stats.get("system", {}).get("comfyui_version", ""))[:32],
                     "workflow": "basic-v1", "parameters": list(ComfyOptions.model_fields),
-                       "workflows": ["basic-v1"] + (["pony-v6-xl"] if pony_nodes else []),
+                    "workflows": ["basic-v1"] + ([PONY_WORKFLOW] if clip_skip else []),
+                    "presets": [{"name": preset.name, "match": preset.match, "workflow": preset.workflow,
+                                 "sizes": [list(size) for size in preset.sizes], "steps": preset.steps,
+                                 "sampler": preset.sampler, "cfg": preset.cfg, "prefix": preset.prefix,
+                                 "negative": preset.negative, "style": preset.style}
+                                for preset in self.presets],
                        "pony_model_card": PONY_CARD,
                        "license_notice": "Прочитайте model card и LICENSE установленного checkpoint. Условия автора не заменяются метаданными зеркала.",
                        "message": "" if names else "ComfyUI отвечает, но checkpoints отсутствуют. Установите файл вручную в ComfyUI/models/checkpoints и обновите список."}
@@ -127,40 +180,54 @@ class ComfyUIProvider:
         return status["online"] and bool(status["checkpoints"])
 
     def validate(self, options):
-        selected = ComfyOptions.model_validate(options)
+        selected = ComfyOptions.model_validate(apply_preset(options, self.presets))
         capabilities = self.capabilities()
         if not capabilities["online"]:
             raise LookupError("Запустите ComfyUI на 127.0.0.1:8188")
         if selected.checkpoint not in capabilities["checkpoints"]:
             raise ValueError("Checkpoint отсутствует. Установите файл вручную в ComfyUI/models/checkpoints и обновите список")
-        if selected.workflow == "pony-v6-xl" and (
-                "pony-v6-xl" not in capabilities["workflows"]
-                or "ponydiffusionv6" not in re.sub(r"[^a-z0-9]", "", selected.checkpoint.casefold())):
-            raise ValueError("Pony V6 XL и CLIPSetLastLayer должны быть доступны в ComfyUI")
+        if selected.workflow == PONY_WORKFLOW and PONY_WORKFLOW not in capabilities["workflows"]:
+            raise ValueError("Для sdxl-pony-v1 нужен узел CLIPSetLastLayer в ComfyUI")
         if selected.sampler not in capabilities["samplers"]:
             raise ValueError("Выбранный sampler отсутствует в ComfyUI")
         return selected.model_dump()
 
     @staticmethod
     def workflow(prompt, options, prefix):
-        graph = {
+        """Фиксированный граф: данные человека попадают только в значения входов, узлы не добавляются."""
+        if options.workflow == PONY_WORKFLOW:
+            # Тот же состав, номера узлов и связи, что в evals/comfyui/pony_basic_api.json.
+            return {
+                "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": options.checkpoint}},
+                "2": {"class_type": "CLIPSetLastLayer", "inputs": {"stop_at_clip_layer": -2, "clip": ["1", 1]}},
+                "3": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["2", 0]}},
+                "4": {"class_type": "CLIPTextEncode", "inputs": {"text": options.negative_prompt, "clip": ["2", 0]}},
+                "5": {"class_type": "EmptyLatentImage", "inputs": {
+                    "width": options.width, "height": options.height, "batch_size": 1}},
+                "6": {"class_type": "KSampler", "inputs": {
+                    "seed": options.seed, "steps": options.steps, "cfg": options.cfg,
+                    "sampler_name": options.sampler, "scheduler": "normal", "denoise": 1.0,
+                    "model": ["1", 0], "positive": ["3", 0], "negative": ["4", 0], "latent_image": ["5", 0]}},
+                "7": {"class_type": "VAEDecode", "inputs": {"samples": ["6", 0], "vae": ["1", 2]}},
+                "8": {"class_type": "SaveImage", "inputs": {"filename_prefix": prefix, "images": ["7", 0]}},
+            }
+        return {
             "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": options.checkpoint}},
             "2": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["1", 1]}},
             "3": {"class_type": "CLIPTextEncode", "inputs": {"text": options.negative_prompt, "clip": ["1", 1]}},
             "4": {"class_type": "EmptyLatentImage", "inputs": {
                 "width": options.width, "height": options.height, "batch_size": 1}},
             "5": {"class_type": "KSampler", "inputs": {
-                "seed": options.seed, "steps": options.steps, "cfg": 7.0,
+                "seed": options.seed, "steps": options.steps, "cfg": options.cfg,
                 "sampler_name": options.sampler, "scheduler": "normal", "denoise": 1.0,
                 "model": ["1", 0], "positive": ["2", 0], "negative": ["3", 0], "latent_image": ["4", 0]}},
             "6": {"class_type": "VAEDecode", "inputs": {"samples": ["5", 0], "vae": ["1", 2]}},
             "7": {"class_type": "SaveImage", "inputs": {"images": ["6", 0], "filename_prefix": prefix}},
         }
-        if options.workflow == "pony-v6-xl":
-            graph["8"] = {"class_type": "CLIPSetLastLayer", "inputs": {"clip": ["1", 1], "stop_at_clip_layer": -2}}
-            graph["2"]["inputs"]["clip"] = ["8", 0]
-            graph["3"]["inputs"]["clip"] = ["8", 0]
-        return graph
+
+    @staticmethod
+    def save_node(graph) -> str:
+        return next(key for key, node in graph.items() if node["class_type"] == "SaveImage")
 
     def cancel(self, client, identifier):
         # Современный API атомарно отменяет указанный ID. На старых серверах
@@ -178,12 +245,14 @@ class ComfyUIProvider:
             raise ValueError("basic-v1 принимает текст. Фото-референс не поддерживается")
         selected = ComfyOptions.model_validate(self.validate(options))
         prefix = "agentos_" + secrets.token_hex(12)
+        preset = next((item for item in self.presets if item.name == selected.preset), None)
+        graph = self.workflow(prompt_with_prefix(prompt, preset), selected, prefix)
+        save = self.save_node(graph)
         with self.client() as client:
             if cancel.is_set() or stopped.is_set():
                 raise ImageCancelled()
             # Запрос не повторяется после неоднозначного HTTP-результата.
-            result = self.json(client, "POST", "/prompt",
-                               json={"prompt": self.workflow(prompt, selected, prefix)})
+            result = self.json(client, "POST", "/prompt", json={"prompt": graph})
             identifier = str(UUID(result["prompt_id"]))
             emit("comfy_submission", {"prompt_id": identifier})
             deadline = time.monotonic() + self.timeout_s
@@ -202,7 +271,7 @@ class ComfyUIProvider:
                     status = history.get("status", {})
                     if status.get("status_str") == "error":
                         raise RuntimeError("ComfyUI сообщил ошибку генерации")
-                    images = history.get("outputs", {}).get("7", {}).get("images", [])
+                    images = history.get("outputs", {}).get(save, {}).get("images", [])
                     if status.get("completed") and images:
                         image = images[0]
                         filename = image.get("filename", "")
@@ -214,8 +283,8 @@ class ComfyUIProvider:
                             response.raise_for_status()
                             data = bytearray()
                             for block in response.iter_bytes(chunk_size=65_536):
-                                if len(data) + len(block) > MAX_RESULT:
-                                    raise ValueError("Артефакт ComfyUI превышает 16 МБ")
+                                if len(data) + len(block) > self.max_result:
+                                    raise ValueError("Артефакт ComfyUI превышает comfyui.max_result_mb")
                                 data.extend(block)
                             return bytes(data), response.headers.get("content-type", "").split(";")[0]
                 cancel.wait(self.poll_s)

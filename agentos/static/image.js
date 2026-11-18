@@ -201,7 +201,7 @@ function renderFormState() {
   if ((capabilities.samplers || []).includes('euler_ancestral') && !ui.sampler.dataset.touched) ui.sampler.value = 'euler_ancestral';
   ui.sampler.onchange = () => { ui.sampler.dataset.touched = '1'; };
   const pony = /ponydiffusionv6/i.test((ui.model.value || '').replace(/[^a-z0-9]/gi, ''));
-  if (pony && (capabilities.workflows || []).includes('pony-v6-xl')) ui.workflow.value = 'pony-v6-xl';
+  if (pony && (capabilities.workflows || []).includes('sdxl-pony-v1')) ui.workflow.value = 'sdxl-pony-v1';
   ui.model.onchange = renderFormState;
 }
 

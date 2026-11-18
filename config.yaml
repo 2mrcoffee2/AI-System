@@ -94,6 +94,24 @@ dependencies:
   python: [fastapi, flask, httpx, pydantic, requests, typer, pytest]
   npm: [typescript, express, zod, vitest]
 
+# ComfyUI (S17): выключен по умолчанию, включается в config.local.yaml (docs/COMFYUI.md).
+# Пресеты по checkpoint только меняют параметры фиксированного графа, узлов не добавляют.
+comfyui:
+  enabled: false
+  endpoint: http://127.0.0.1:8188
+  timeout_s: 900          # кадр Pony 832×1216 на GTX 1660 Ti с --lowvram — около 180 с
+  max_result_mb: 16       # лимит готового PNG; референсы — до 2 МБ
+  presets:
+    - name: pony-v6-xl
+      match: ponydiffusionv6
+      workflow: sdxl-pony-v1   # CLIPSetLastLayer -2, как evals/comfyui/pony_basic_api.json
+      sizes: [[832, 1216], [1024, 1024]]
+      steps: 25
+      sampler: euler_ancestral
+      cfg: 7
+      prefix: "score_9, score_8_up, score_7_up"
+      negative: "score_4, score_5, score_6, low quality, blurry, bad anatomy, extra fingers, text, watermark"
+
 # Unity (S18): по умолчанию скрипты компилируются по упрощённым заглушкам UnityEngine.
 # Каталог Unity монтируется только для чтения и только по явному разрешению;
 # задавайте его в config.local.yaml (см. docs/UNITY.md), не здесь.

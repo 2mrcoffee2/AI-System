@@ -75,11 +75,37 @@ class DependenciesCfg(BaseModel):
                                                       "requests", "typer", "pytest"])
     npm: list[str] = Field(default_factory=lambda: ["typescript", "express", "zod", "vitest"])
 
+class ComfyPreset(BaseModel):
+    """Пресет генерации для checkpoint; данные только меняют параметры, узлов графа не добавляют."""
+    name: str = Field(min_length=1, max_length=60)
+    match: str = Field(default="", max_length=120)  # подстрока имени checkpoint (буквы и цифры); "" — любой
+    workflow: Literal["basic-v1", "sdxl-pony-v1"] = "basic-v1"
+    sizes: list[tuple[int, int]] = Field(default_factory=lambda: [(1024, 1024)])
+    steps: int = Field(default=25, ge=1, le=80)
+    sampler: str = "euler_ancestral"
+    cfg: float = Field(default=7.0, ge=1.0, le=30.0)
+    prefix: str = Field(default="", max_length=400)      # префикс качества к запросу
+    negative: str = Field(default="", max_length=2000)   # негативный запрос по умолчанию
+    style: str = Field(default="", max_length=400)       # необязательная стилевая добавка (T19.10)
+
+
+def default_presets() -> list[ComfyPreset]:
+    return [ComfyPreset(
+        name="pony-v6-xl", match="ponydiffusionv6", workflow="sdxl-pony-v1",
+        sizes=[(832, 1216), (1024, 1024)], steps=25, sampler="euler_ancestral", cfg=7.0,
+        prefix="score_9, score_8_up, score_7_up",
+        negative="score_4, score_5, score_6, low quality, blurry, bad anatomy, extra fingers, text, watermark")]
+
+
 class ComfyUICfg(BaseModel):
     enabled: bool = False
     endpoint: str = "http://127.0.0.1:8188"
-    timeout_s: int = Field(default=300, ge=10, le=1800)
-    workflow: Literal["basic-v1"] = "basic-v1"
+    # Кадр Pony 832×1216 на GTX 1660 Ti с --lowvram идёт около 180 с: лимит с запасом.
+    timeout_s: int = Field(default=900, ge=10, le=3600)
+    workflow: Literal["basic-v1", "sdxl-pony-v1"] = "basic-v1"
+    presets: list[ComfyPreset] = Field(default_factory=default_presets)
+    # Лимит готового PNG (референсы по-прежнему до 2 МБ).
+    max_result_mb: int = Field(default=16, ge=1, le=64)
 
 
 class TelegramCfg(BaseModel):
@@ -89,7 +115,7 @@ class TelegramCfg(BaseModel):
     project_id: str | None = None
     role: str = "fast"
     checkpoint: str = ""
-    image_workflow: Literal["basic-v1", "pony-v6-xl"] = "basic-v1"
+    image_workflow: Literal["basic-v1", "sdxl-pony-v1", "pony-v6-xl"] = "basic-v1"
 
 
 class Config(BaseModel):
