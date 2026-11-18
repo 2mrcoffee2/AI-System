@@ -216,7 +216,11 @@ def test_comfy_panel_to_gallery_and_project(tmp_path):
             assert providers[0]["capabilities"]["checkpoints"] == ["test.safetensors"]
             data = {"prompt": "вымышленный взрослый рыцарь", "provider": "comfyui", "project_id": "project",
                     "adult_fictional": True, "options": {"checkpoint": "test.safetensors", "seed": 77}}
-            assert client.post("/images/tasks", headers=headers, json={**data, "adult_fictional": False}).status_code == 403
+            # S17: флажок в запросе больше не заменяет подтверждение проекта.
+            assert client.post("/images/tasks", headers=headers, json=data).status_code == 403
+            consent = client.get("/art-consent", headers=headers, params={"project_id": "project"}).json()
+            assert client.post("/art-consent", headers=headers,
+                               json={"project_id": "project", "text": consent["text"]}).status_code == 200
             response = client.post("/images/tasks", headers=headers, json=data)
             assert response.status_code == 201
             task = response.json()["id"]
@@ -247,6 +251,9 @@ def test_comfy_running_cancel_settles_queue_without_reexecution(tmp_path):
         app = create_app(type("Router", (), {"cfg": cfg})(), tmp_path,
                          token="test", image_providers={"comfyui": provider})
         headers = {"Host": "localhost", "Authorization": "Bearer test"}
+        from agentos.art_consent import CONSENT_TEXT, ArtConsent
+
+        ArtConsent(app.state.worker.store).confirm(None, CONSENT_TEXT)
         with TestClient(app) as client:
             task = client.post("/images/tasks", headers=headers, json={
                 "prompt": "арт", "provider": "comfyui", "adult_fictional": True,

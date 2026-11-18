@@ -49,11 +49,11 @@ class TelegramBot:
             db.execute("INSERT INTO telegram_updates VALUES(?,NULL,?,NULL,NULL)", (identifier, contact))
         task = None
         if command == "/imagine":
-            prefix = "--adult-fictional "
-            if not body.startswith(prefix):
-                raise ValueError("Используйте /imagine --adult-fictional описание вымышленных совершеннолетних")
-            body = body[len(prefix):].strip()
-            validate_art_request(body, True)
+            # Флажок в команде больше не заменяет подтверждение проекта (S17); старая форма принимается.
+            body = body.removeprefix("--adult-fictional ").strip()
+            from .art_consent import ArtConsent
+
+            validate_art_request(body, ArtConsent(self.store).confirmed(self.cfg.project_id))
             project = self.worker.projects.show(self.cfg.project_id) if self.cfg.project_id else None
             options = {"provider": "comfyui", "confirmed": False, "prompt": body,
                        "adult_fictional": True, "chat_id": chat,

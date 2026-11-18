@@ -90,17 +90,32 @@ def prompt_with_prefix(prompt: str, preset) -> str:
     return head + ", " + prompt
 
 
-def validate_art_request(prompt: str, adult_fictional: bool):
-    """Явное подтверждение допустимого сценария вымышленных взрослых персонажей."""
-    if not adult_fictional:
-        raise PermissionError("Подтвердите: персонажи вымышленные совершеннолетние, интимные реальные лица не используются")
-    # Это проверка явного запрещённого намерения, а не классификатор изображения.
-    sexual = re.search(r"\b(?:sex|sexual|sexually|sexualized|sexy|nude|nudity|naked|porn|pornographic)\b"
-                       r"|интим|обнаж|порно|секс|эрот", prompt, re.IGNORECASE)
-    minor = re.search(r"\b(?:child|children|underage|minor|minors|loli|shota)\b"
-                      r"|реб[её]нок|дет[ьи]|несовершеннолет|подрост", prompt, re.IGNORECASE)
-    if sexual and minor:
+SEXUAL = re.compile(r"\b(?:sex|sexual|sexually|sexualized|sexy|nude|nudity|naked|porn|pornographic|nsfw|lewd|"
+                    r"topless|explicit|erotic)\b|интим|обнаж|голая|голый|порно|секс|эрот|откровенн", re.IGNORECASE)
+MINOR = re.compile(r"\b(?:child|children|kid|kids|underage|minor|minors|loli|lolicon|shota|teen|teenage|preteen|"
+                   r"schoolgirl|schoolboy)\b|\bреб[её]н\w*|\bдет(?:и|ей|ям|ьми|ях|ск\w*|ств\w*)\b|\bдевочк\w*|"
+                   r"\bмальчик\w*|школьниц|школьник|несовершеннолет|подрост|малолет", re.IGNORECASE)
+REAL_PERSON = re.compile(r"\b(?:real person|real people|celebrity|celebrities|famous|actress|actor|singer|influencer|"
+                         r"deepfake|my (?:girlfriend|boyfriend|wife|husband|ex|neighbou?r|coworker|colleague|classmate)|"
+                         r"from (?:a|the|this|my) photo|based on (?:a|the|this|my) photo)\b|реальн\w* (?:человек|людей|девушк|женщин|парн)|"
+                         r"знаменит|актрис|актёр|актер|певиц|блогер|дипфейк|мо(?:я|ей|ю) (?:девушк|жен|бывш|соседк|коллег|однокласс)|"
+                         r"мо(?:й|его|ему) (?:парн|муж|бывш|сосед|коллег|однокласс)|по фото|с фото", re.IGNORECASE)
+
+
+def validate_art_request(prompt: str, confirmed: bool, *, has_reference: bool = False):
+    """Подтверждение проекта и две жёсткие блокировки, которые подтверждением не снимаются.
+
+    Это проверка явного запрещённого намерения в тексте запроса, а не классификатор
+    изображения: сами ограничения человек принимает при подтверждении проекта.
+    """
+    sexual = SEXUAL.search(prompt)
+    if sexual and MINOR.search(prompt):
         raise PermissionError("Сексуализация несовершеннолетних запрещена")
+    if sexual and (REAL_PERSON.search(prompt) or has_reference):
+        raise PermissionError("Интимные изображения реальных людей без согласия запрещены")
+    if not confirmed:
+        raise PermissionError("Подтвердите один раз для проекта: персонажи вымышленные совершеннолетние "
+                              "(панель: «Изображения» → «Подтвердить для проекта»)")
 
 
 class ComfyUIProvider:

@@ -53,9 +53,15 @@ class ImageInput(MediaInput):
     provider: str = Field(min_length=1, max_length=80)
     confirmed: bool = False
     options: dict = Field(default_factory=dict)
+    # Устарело (S17): заменено подтверждением на уровне проекта (agentos/art_consent.py), не учитывается.
     adult_fictional: bool = False
     # Серия из N кадров (1–8): seed кадра i = seed первого кадра + i.
     series: int = Field(default=1, ge=1, le=8)
+
+
+class ArtConsentInput(BaseModel):
+    project_id: str | None = None
+    text: str = Field(min_length=1, max_length=1000)
 
 
 class SaveImage(BaseModel):
@@ -113,6 +119,14 @@ class PanelMedia:
 
     def workspace(self, task_id):
         return Workspace(self.worker.data_dir / "runs" / task_id / "media")
+
+    def check_art(self, prompt: str, project_id: str | None, adapter, has_reference: bool) -> None:
+        """Жёсткие блокировки — для любого генератора; подтверждение проекта — для локального ComfyUI."""
+        from .art_consent import ArtConsent
+
+        needs_consent = hasattr(adapter, "generate_job")
+        confirmed = ArtConsent(self.worker.store).confirmed(project_id) if needs_consent else True
+        validate_art_request(prompt, confirmed, has_reference=has_reference)
 
     def unload_ollama(self) -> list[str] | str:
         """Выгрузить модели Ollama перед кадром; недоступная Ollama не мешает генерации."""
@@ -179,8 +193,9 @@ class PanelMedia:
                         "has_reference": reference is not None,
                     })
                 try:
+                    # Повторная проверка при выполнении: подтверждение могло быть снято сменой режима проекта.
+                    self.check_art(task["request"], task["project_id"], adapter, reference is not None)
                     if hasattr(adapter, "generate_job"):
-                        validate_art_request(task["request"], job.get("adult_fictional", False))
                         generated, mime = adapter.generate_job(
                             task["request"], reference, job.get("options", {}), cancel, self.worker.stop_event,
                             lambda component, payload: self.event(task_id, component, payload))
@@ -348,8 +363,8 @@ def media_routes(worker, authorize):
         selected_project = project(value.project_id)
         try:
             adapter = await run_in_threadpool(media.image_provider, value.model_dump(), selected_project, reference)
+            media.check_art(value.prompt, value.project_id, adapter, reference is not None)
             if hasattr(adapter, "generate_job"):
-                validate_art_request(value.prompt, value.adult_fictional)
                 value.options = await run_in_threadpool(adapter.validate, value.options)
             elif value.options:
                 raise ValueError("Адаптер не поддерживает параметры workflow")
@@ -372,6 +387,35 @@ def media_routes(worker, authorize):
             options.update(frame_options, destination=adapter.destination)
             ids.append(worker.enqueue(frame.prompt, "", frame.project_id, "image", options, reference))
         return {"id": ids[0], "ids": ids, "series_id": series_id}
+
+    @routes.get("/art-consent")
+    def art_consent(project_id: str | None = None):
+        from .art_consent import CONSENT_TEXT, ArtConsent
+
+        if project_id:
+            project(project_id)
+        state = ArtConsent(worker.store).get(project_id)
+        return {"project_id": project_id, "confirmed": state is not None,
+                "confirmed_at": state["confirmed_at"] if state else None, "text": CONSENT_TEXT}
+
+    @routes.post("/art-consent")
+    def confirm_art(value: ArtConsentInput):
+        from .art_consent import ArtConsent
+
+        if value.project_id:
+            project(value.project_id)
+        try:
+            state = ArtConsent(worker.store).confirm(value.project_id, value.text)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        return {"confirmed": True, "confirmed_at": state["confirmed_at"]}
+
+    @routes.delete("/art-consent")
+    def revoke_art(project_id: str | None = None):
+        from .art_consent import ArtConsent
+
+        ArtConsent(worker.store).revoke(project_id)
+        return {"confirmed": False}
 
     @routes.post("/images/series/{series_id}/cancel")
     def cancel_series(series_id: str):

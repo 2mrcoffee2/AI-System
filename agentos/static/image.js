@@ -99,8 +99,8 @@ export function mount(form, work) {
   work.append(ui.gallery);
   buildForm();
   renderGallery();
-  on('section', name => { if (name === 'image') { loadProviders(); loadGallery(); } else clearInterval(poll); });
-  on('project', () => { if (state.section === 'image') { selected = null; loadGallery(); } });
+  on('section', name => { if (name === 'image') { loadProviders(); loadGallery(); loadConsent(); } else clearInterval(poll); });
+  on('project', () => { if (state.section === 'image') { selected = null; loadGallery(); loadConsent(); } });
   on('connected', () => { if (state.section === 'image') loadProviders(); });
   on('open-task', detail => { if (detail.kind === 'image') { selected = detail.id; loadGallery(); } });
   document.addEventListener('agentos-system', () => { if (state.section === 'image') renderFormState(); });
@@ -126,7 +126,8 @@ function buildForm() {
   ui.workflow = el('select', {id: 'image-workflow'});
   ui.sampler = el('select', {id: 'image-sampler'});
   ui.seed = el('input', {id: 'image-seed', type: 'number', min: '0', max: '9007199254740991', placeholder: 'случайный'});
-  ui.adult = el('input', {type: 'checkbox', id: 'image-adult'});
+  // Подтверждение «вымышленные совершеннолетние» — одно на проект (S17), а не флажок в каждом запросе.
+  ui.consent = el('div', {class: 'consent', id: 'image-consent', 'aria-live': 'polite'});
   ui.submit = el('button', {type: 'submit', class: 'btn btn-primary', text: 'Сгенерировать серию'});
   ui.notReady = el('div', {class: 'form-card'});
   ui.comfy = el('div', {class: 'form-card'},
@@ -137,7 +138,7 @@ function buildForm() {
       el('label', {class: 'field', for: 'image-series'}, el('span', {text: 'Серия'}), ui.series)),
     ui.custom,
     el('p', {class: 'hint', text: 'Фильтров содержимого нет: модель работает локально. Закрыто только одно: сексуальные изображения несовершеннолетних и реальных людей без согласия.'}),
-    el('label', {class: 'check', for: 'image-adult'}, ui.adult, 'Персонажи вымышленные и совершеннолетние; реальных людей без согласия нет'));
+    ui.consent);
   ui.fields = el('div', {class: 'form-card'},
     el('label', {class: 'field', for: 'image-prompt'}, el('span', {text: 'Описание'}), ui.prompt),
     el('label', {class: 'field', for: 'image-model'}, el('span', {text: 'Модель'}), ui.model),
@@ -211,7 +212,7 @@ async function submit(event) {
   const prompt = ui.prompt.value.trim();
   if (!current || !prompt) { ui.prompt.focus(); toast('Опишите изображение', 'error'); return; }
   const comfy = current.id === 'comfyui';
-  if (comfy && !ui.adult.checked) { ui.adult.focus(); toast('Подтвердите условие о персонажах', 'error'); return; }
+  if (comfy && !consent?.confirmed) { ui.consent.querySelector('button')?.focus(); toast('Подтвердите условие о персонажах для проекта', 'error'); return; }
   let base = {};
   if (comfy) {
     const [width, height] = ui.size.value === 'custom' ? [Number(ui.width.value), Number(ui.height.value)] : ui.size.value.split('x').map(Number);
@@ -231,8 +232,7 @@ async function enqueueSeries(current, prompt, base, count, firstSeed) {
     // Серия ставится одним запросом: backend сохраняет seed каждого кадра (seed первого + i).
     const options = current.id === 'comfyui' ? {...base, seed: firstSeed === null ? randomSeed() : firstSeed} : {};
     await postJson('/images/tasks', {provider: current.id, confirmed: Boolean(current.external), prompt, options,
-      project_id: project, series: current.id === 'comfyui' ? count : 1,
-      adult_fictional: current.id === 'comfyui' && ui.adult.checked});
+      project_id: project, series: current.id === 'comfyui' ? count : 1});
     toast(count > 1 ? 'Серия из ' + count + ' кадров поставлена в очередь' : 'Кадр поставлен в очередь');
   } catch (error) {
     showError(error);
@@ -338,9 +338,43 @@ async function repeat(item, sameSeed) {
   const current = providers.find(entry => entry.id === result.provider);
   if (!current?.available) { toast('Провайдер этого кадра сейчас недоступен', 'error'); return; }
   const {seed, ...options} = result.parameters || {};
-  if (current.id === 'comfyui' && !ui.adult.checked) { ui.adult.focus(); toast('Подтвердите условие о персонажах в форме', 'error'); return; }
+  if (current.id === 'comfyui' && !consent?.confirmed) { toast('Подтвердите условие о персонажах для проекта', 'error'); return; }
   const count = sameSeed ? 1 : Math.min(8, Math.max(1, Number(ui.series.value) || 4));
   await enqueueSeries(current, item.request, options, count, sameSeed ? seed : null);
+}
+
+let consent = null;
+
+/** Подтверждение проекта: состояние и кнопка с точным текстом условия. */
+async function loadConsent() {
+  if (!state.connected) return;
+  const project = state.projectId;
+  const query = project ? '?project_id=' + encodeURIComponent(project) : '';
+  try {
+    const value = await api('/art-consent' + query);
+    if (project !== state.projectId) return;
+    consent = value;
+  } catch { consent = null; }
+  renderConsent();
+}
+
+function renderConsent() {
+  if (!consent) { ui.consent.replaceChildren(el('p', {class: 'hint', text: 'Подтверждение недоступно в этой версии backend.'})); return; }
+  if (consent.confirmed) {
+    ui.consent.replaceChildren(el('p', {class: 'hint'}, 'Условие о вымышленных совершеннолетних подтверждено для проекта. ',
+      el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Снять подтверждение', onclick: async () => {
+        try { await api('/art-consent' + (state.projectId ? '?project_id=' + encodeURIComponent(state.projectId) : ''), {method: 'DELETE'}); loadConsent(); }
+        catch (error) { showError(error); }
+      }})));
+    return;
+  }
+  ui.consent.replaceChildren(el('div', {class: 'explain warn'},
+    el('span', {text: consent.text}),
+    el('div', {}, el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Подтвердить для проекта', onclick: async () => {
+      if (!confirm(consent.text)) return;
+      try { await postJson('/art-consent', {project_id: state.projectId, text: consent.text}); loadConsent(); }
+      catch (error) { showError(error); }
+    }}))));
 }
 
 async function cancelSeries(seriesId) {

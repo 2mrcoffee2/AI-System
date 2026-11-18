@@ -103,6 +103,10 @@ async function handle(route, w) {
   if (p === '/preferences') return json(route, {roles: {coder: {model: 'qwen2.5-coder:7b'}}, cloud_enabled: false, sandbox: 'docker', secrets_configured: {AGENTOS_PANEL_TOKEN: true}});
   if (p === '/worker') return json(route, {alive: true, state: 'busy', counts: {running: 1, queued: 2}});
   if (p === '/system/status') return json(route, {services: services(w), checked_at: now});
+  if (p === '/art-consent') {
+    return json(route, {project_id: url.searchParams.get('project_id'), confirmed: false, confirmed_at: null,
+      text: 'Персонажи в запросах изображений этого проекта — вымышленные совершеннолетние.'});
+  }
   if (p === '/stacks') {
     return json(route, {default: 'python', templates: ['empty', 'node', 'unity', 'csharp', 'python'],
       stacks: [{name: 'node', title: 'Node.js'}, {name: 'build-tools', title: 'C/C++, Rust (build-tools)'},
@@ -254,6 +258,9 @@ async function main() {
   check(await page.locator('#section-switch button[data-section="image"]').getAttribute('aria-pressed') === 'true', 'стрелки переключают раздел');
   await page.getByText('seed 418230').waitFor().then(() => check(true, 'галерея показывает seed'), () => check(false, 'галерея показывает seed'));
   check((await text()).includes('2 готово · 1 готовится'), 'счётчик галереи');
+  check(await page.getByRole('button', {name: 'Подтвердить для проекта'}).count() === 1,
+    'подтверждение условия на уровне проекта вместо флажка в запросе');
+  check(await page.locator('#image-adult').count() === 0, 'флажка в каждом запросе больше нет');
   if (screenshots) await shoot(page, 'image', 'dark', 1440);
   await page.getByRole('button', {name: /printer-parts/}).click();
   await page.getByRole('button', {name: '3D', exact: true}).click();
