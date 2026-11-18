@@ -42,6 +42,7 @@ from .state import STATES, Store
 from .tools import Snapshots, Workspace
 from .tools.base import ToolError
 from .tools.sandbox import image_for_stack
+from .unity import resolve as unity_references
 
 STATIC_DIR = Path(__file__).with_name("static")
 STATIC_TYPES = {"css": "text/css; charset=utf-8", "js": "text/javascript; charset=utf-8",
@@ -106,6 +107,8 @@ class NewTask(BaseModel):
     project_id: str | None = None
     # Допустимые значения проверяет реестр стеков в PanelWorker.add (понятный текст ошибки).
     stack: str = Field(default="python", min_length=1, max_length=40)
+    # Только для стека unity: версия редактора, под которую пишутся скрипты (например 2022.3 или 2022.3.20f1).
+    unity_version: str | None = Field(default=None, pattern=r"^\d{4}\.\d{1,2}(?:\.\d{1,3}[abfp]\d{1,3})?$")
     max_steps: int = Field(default=24, ge=1, le=100)
     timeout_s: int = Field(default=28800, ge=10, le=604800)
     autonomy: str = Field(default="autonomous-in-sandbox", pattern="^(ask-always|ask-risky|autonomous-in-sandbox)$")
@@ -470,6 +473,7 @@ class PanelWorker:
                 max_steps=options.get("max_steps", 24), timeout_s=options.get("timeout_s", 28800),
                 sandbox_image=image, cancel_event=cancel, interrupt_event=self.stop_event,
                 read_only_workspace=True, stack=options.get("stack") or stacks.DEFAULT,
+                unity_version=options.get("unity_version"),
                 use_memory=self._memory_enabled(row),
                 context_messages=self._context(row))
         else:
@@ -563,7 +567,9 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
                 "stacks": [{"name": item.name, "title": item.title, "image": item.image_or(router.cfg.sandbox.image)}
                            for item in stacks.panel_stacks()],
                 "planned": [{"name": item.name, "title": item.title, "note": item.note}
-                            for item in stacks.STACKS.values() if not item.implemented]}
+                            for item in stacks.STACKS.values() if not item.implemented],
+                "unity": {"version": router.cfg.unity.version,
+                          "references": unity_references(router.cfg, worker.data_dir).status()}}
 
     @app.get("/status/roles", dependencies=[Depends(authorize)])
     def roles_status() -> dict:

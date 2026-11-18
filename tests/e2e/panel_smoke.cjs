@@ -103,6 +103,14 @@ async function handle(route, w) {
   if (p === '/preferences') return json(route, {roles: {coder: {model: 'qwen2.5-coder:7b'}}, cloud_enabled: false, sandbox: 'docker', secrets_configured: {AGENTOS_PANEL_TOKEN: true}});
   if (p === '/worker') return json(route, {alive: true, state: 'busy', counts: {running: 1, queued: 2}});
   if (p === '/system/status') return json(route, {services: services(w), checked_at: now});
+  if (p === '/stacks') {
+    return json(route, {default: 'python', templates: ['empty', 'node', 'unity', 'csharp', 'python'],
+      stacks: [{name: 'node', title: 'Node.js'}, {name: 'build-tools', title: 'C/C++, Rust (build-tools)'},
+        {name: 'unity', title: 'Unity (C#)'}, {name: 'csharp', title: 'C# (.NET)'}, {name: 'python', title: 'Python'}],
+      planned: [{name: 'cpp', title: 'C++', note: 'позже'}],
+      unity: {version: '2022.3', references: {source: 'stubs', title: 'упрощённые заглушки UnityEngine Agent-OS',
+        detail: 'unity.managed_path не задан в config.local.yaml', configured: false, game_behavior_checked: false}}});
+  }
   if (p === '/projects' && method === 'GET') return json(route, projectsList(w));
   if (/^\/projects\/[^/]+\/use$/.test(p)) return json(route, {});
   if (p === '/projects/shop/changes' && method === 'GET') return json(route, w.syncApplied ? {digest: 'd2', changes: []} : syncPlan);
@@ -167,6 +175,21 @@ async function main() {
   await page.getByText('Добавь экспорт заказов в CSV').first().waitFor();
   check(await page.evaluate(() => sessionStorage.getItem('agentos-token')) === TOKEN, 'токен сохранён в sessionStorage');
   check(await page.evaluate(() => localStorage.length) === 0, 'localStorage не используется');
+
+  // 1а. Стеки C# и Unity из реестра: подсказка об отсутствии Unity-сборок и поле версии.
+  await page.locator('#code-stack option[value="unity"]').waitFor({state: 'attached'});
+  check(await page.locator('#code-unity-version').isHidden(), 'поле «Версия Unity» скрыто для Python');
+  await page.selectOption('#code-stack', 'unity');
+  const hint = await page.locator('#code-stack-hint').innerText();
+  check(hint.includes('Unity-сборки не найдены') && hint.includes('заглушкам'), 'подсказка об отсутствии Unity-сборок: ' + hint);
+  check(hint.includes('поведение в игре не проверяется'), 'подсказка: поведение игры не проверяется');
+  check(await page.locator('#code-unity-version').isVisible() &&
+    await page.locator('#code-unity-version').inputValue() === '2022.3', 'поле «Версия Unity» видно и заполнено');
+  await page.selectOption('#code-stack', 'csharp');
+  check((await page.locator('#code-stack-hint').innerText()).includes('dotnet build -warnaserror'), 'подсказка стека C#');
+  check(await page.locator('#code-unity-version').isHidden(), 'поле версии скрыто для C#');
+  check(!(await page.locator('#code-stack option[value="cpp"]').count()), 'C++ недоступен в выборе стека');
+  await page.selectOption('#code-stack', 'python');
 
   // 2. Ждёт подтверждения: карточка, Enter не срабатывает, клик срабатывает.
   await page.getByText('Требуется подтверждение: выполнить команду').waitFor();

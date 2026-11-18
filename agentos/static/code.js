@@ -67,6 +67,13 @@ function buildForm(root) {
   ui.timeout = el('input', {id: 'code-timeout', type: 'number', min: '10', max: '604800', value: '28800'});
   ui.mode = select('code-mode', [['confidential', 'Закрытый'], ['open', 'Открытый']], 'confidential');
   ui.modeField = el('label', {class: 'field', for: 'code-mode'}, el('span', {text: 'Режим задачи без проекта'}), ui.mode);
+  ui.unityVersion = el('input', {id: 'code-unity-version', value: '2022.3', maxlength: '20', spellcheck: 'false',
+    placeholder: '2022.3.20f1', pattern: '\\d{4}\\.\\d{1,2}(\\.\\d{1,3}[abfp]\\d{1,3})?'});
+  ui.unityField = el('label', {class: 'field', for: 'code-unity-version', hidden: true},
+    el('span', {text: 'Версия Unity'}), ui.unityVersion);
+  ui.stackHint = el('p', {class: 'hint', id: 'code-stack-hint', 'aria-live': 'polite', hidden: true});
+  ui.stack.setAttribute('aria-describedby', 'code-stack-hint');
+  ui.stack.addEventListener('change', updateStackHint);
   ui.submit = el('button', {type: 'submit', class: 'btn btn-primary', text: 'Поставить в очередь'});
   ui.estimate = el('span', {class: 'hint', text: '≈ —', title: 'Оценка по последним завершённым задачам проекта'});
   const formNode = el('form', {class: 'card form-card', 'aria-labelledby': 'code-form-title', onsubmit: submit},
@@ -75,6 +82,7 @@ function buildForm(root) {
     el('div', {class: 'grid-2'},
       el('label', {class: 'field', for: 'code-stack'}, el('span', {text: 'Стек'}), ui.stack),
       el('label', {class: 'field', for: 'code-autonomy'}, el('span', {text: 'Подтверждения'}), ui.autonomy)),
+    ui.stackHint, ui.unityField,
     el('label', {class: 'field', for: 'code-criteria'}, el('span', {text: 'Критерии приёмки'}), ui.criteria),
     el('details', {class: 'more'}, el('summary', {text: 'Дополнительно'}),
       el('div', {class: 'stack'},
@@ -105,7 +113,26 @@ async function loadStacks() {
     state.stacks = registry;
     ui.stack.replaceChildren(...registry.stacks.map(item => el('option', {value: item.name, text: item.title})));
     ui.stack.value = registry.stacks.some(item => item.name === previous) ? previous : registry.default;
+    if (registry.unity?.version) ui.unityVersion.value = registry.unity.version;
   } catch { /* старый backend без /stacks: остаётся стек по умолчанию */ }
+  updateStackHint();
+}
+
+/** Подсказка о проверке стека; для Unity — источник ссылочных сборок и поле версии. */
+function updateStackHint() {
+  const stack = ui.stack.value;
+  const unity = stack === 'unity';
+  ui.unityField.hidden = !unity;
+  ui.stackHint.hidden = !['unity', 'csharp'].includes(stack);
+  if (stack === 'csharp') {
+    ui.stackHint.textContent = 'Проверка: dotnet build -warnaserror и dotnet test в контейнере без сети; пакеты только из офлайн-источника образа.';
+  } else if (unity) {
+    const refs = state.stacks?.unity?.references;
+    const source = !refs ? 'источник ссылок неизвестен (нет ответа /stacks)'
+      : refs.source === 'unity' ? 'ссылки: каталог Unity (только чтение)'
+        : 'Unity-сборки не найдены: проверка по упрощённым заглушкам UnityEngine (' + refs.detail + ')';
+    ui.stackHint.textContent = source + '. Проверяется только компиляция; поведение в игре не проверяется.';
+  }
 }
 
 async function submit(event) {
@@ -120,6 +147,7 @@ async function submit(event) {
       role: ui.role.value, verify: ui.verify.value || 'auto', project_id: project, stack: ui.stack.value,
       autonomy: ui.autonomy.value, max_steps: Number(ui.steps.value) || 24,
       timeout_s: Number(ui.timeout.value) || 28800, chat_id: chatId,
+      unity_version: ui.stack.value === 'unity' ? ui.unityVersion.value.trim() || null : null,
     });
     ui.request.value = ''; ui.criteria.value = '';
     toast('Задача поставлена в очередь');

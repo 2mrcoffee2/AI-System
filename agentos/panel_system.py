@@ -121,6 +121,16 @@ def collect_status(worker) -> dict:
                                 "Положите checkpoint .safetensors в ComfyUI/models/checkpoints", None))
     else:
         services.append(service("comfyui", "ComfyUI", "ok", "работает"))
+    from .unity import resolve as unity_references
+
+    references = unity_references(router.cfg, worker.data_dir)
+    if references.source == "unity":
+        services.append(service("unity_refs", "Ссылки Unity", "ok", "каталог Unity (только чтение)"))
+    else:
+        services.append(service(
+            "unity_refs", "Ссылки Unity", "warn", "заглушки: " + references.detail,
+            "Скрипты Unity проверяются по упрощённым заглушкам. Для настоящих сборок задайте в config.local.yaml "
+            "unity.managed_path, unity.allowed_roots и unity.allow_mount: true (docs/UNITY.md)", None))
     vision = router.cfg.roles.get("vision")
     if vision is None:
         services.append(service("vision", "Vision-модель", "warn", "не настроена",

@@ -141,7 +141,7 @@ class TaskService:
             autonomy="autonomous-in-sandbox", confirm=None, workspace=None, think=None,
             use_memory=True, web_client=None, cancel_event=None, interrupt_event=None,
             sandbox_image=None, project_id=None, read_only_workspace=False, context_messages=None,
-            stack=stacks.DEFAULT):
+            stack=stacks.DEFAULT, unity_version=None):
         if autonomy not in {"ask-always", "ask-risky", "autonomous-in-sandbox"}:
             raise ValueError("Неизвестный уровень автономности")
         stack_spec = stacks.require(stack)
@@ -248,6 +248,8 @@ class TaskService:
                           FinishArgs, lambda a: a.summary))
         system_text = ("Выполни программную задачу инструментами. Создай файлы и тесты, исправь ошибки, вызови finish. Для документации доступны защищённые веб-инструменты хоста; код выполняй только в песочнице."
                        + stacks.prompt_hint(stack_spec, self.router.cfg.root / "skills"))
+        if stack_spec.name == "unity":
+            system_text += f"\nВерсия Unity проекта: {unity_version or self.router.cfg.unity.version}."
         if resume:
             try:
                 last_step, messages = self.store.load_checkpoint(task)
