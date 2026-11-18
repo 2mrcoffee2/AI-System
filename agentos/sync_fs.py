@@ -26,8 +26,9 @@ def directory(path):
 
 
 class SyncFiles:
-    def __init__(self, root, limit, excluded):
-        self.root, self.limit, self.excluded = Path(root), limit, excluded
+    def __init__(self, root, limit, excluded, allowed=None):
+        """allowed(relative, is_dir) — необязательный фильтр путей профиля (например, Unity)."""
+        self.root, self.limit, self.excluded, self.allowed = Path(root), limit, excluded, allowed
 
     def parts(self, relative, *, internal=False):
         if not isinstance(relative, str):
@@ -36,7 +37,8 @@ class SyncFiles:
         parts = path.parts
         if (not parts or path.is_absolute() or "\\" in relative
                 or any(part in {".", ".."} for part in parts)
-                or not internal and any(self.excluded(part) for part in parts)):
+                or not internal and any(self.excluded(part) for part in parts)
+                or not internal and self.allowed is not None and not self.allowed(relative, False)):
             raise ValueError("Недопустимый путь синхронизации")
         return parts
 
@@ -83,7 +85,10 @@ class SyncFiles:
                     if self.excluded(entry.name) or entry.is_symlink():
                         continue
                     relative = "/".join(filter(None, [prefix, entry.name]))
-                    if entry.is_dir(follow_symlinks=False):
+                    is_dir = entry.is_dir(follow_symlinks=False)
+                    if self.allowed is not None and not self.allowed(relative, is_dir):
+                        continue
+                    if is_dir:
                         child = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
                         try:
                             walk(child, relative)
@@ -121,8 +126,9 @@ class SyncFiles:
         except FileNotFoundError:
             pass
 
-    def trash(self, relative):
-        target = ".agentos-trash/" + uuid.uuid4().hex + "/" + relative
+    def trash(self, relative, batch=None):
+        """Перенести файл в .agentos-trash/<batch>/; пара скрипт и .meta получает один batch."""
+        target = ".agentos-trash/" + (batch or uuid.uuid4().hex) + "/" + relative
         with self.parent(relative) as (source_fd, name), self.parent(
                 target, create=True, internal=True) as (target_fd, destination):
             os.rename(name, destination, src_dir_fd=source_fd, dst_dir_fd=target_fd)

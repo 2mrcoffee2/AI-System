@@ -433,9 +433,12 @@ function renderSync() {
         el('h2', {class: 'card-title', id: 'sync-title', text: 'Изменения перед переносом в Windows'}),
         el('span', {class: 'card-sub mono', text: syncPlan.changes.length + ' файлов · +' + added + ' −' + removed})),
       el('ul', {class: 'file-list'}, syncPlan.changes.map(change => {
-        const [mark, cls, label] = marks[change.action] || ['?', '', change.action];
+        const [mark, cls, label] = change.blocked ? ['×', 'blocked', 'не переносится'] : marks[change.action] || ['?', '', change.action];
+        const note = change.blocked ? ' · не переносится: ' + change.blocked
+          : change.companion ? ' · вместе с ' + change.companion : '';
         return el('li', {}, el('details', {},
-          el('summary', {class: cls, 'aria-label': label + ': ' + change.path}, el('span', {class: 'mark', text: mark}), el('span', {text: change.path})),
+          el('summary', {class: cls, 'aria-label': label + ': ' + change.path + note},
+            el('span', {class: 'mark', text: mark}), el('span', {text: change.path + note})),
           diffView(change.diff || 'Предпросмотр недоступен')));
       })),
       el('div', {class: 'actions'},

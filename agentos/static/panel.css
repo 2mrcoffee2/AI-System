@@ -235,6 +235,7 @@ pre, .code-block {
 .file-list .add { color: var(--ok-diff); }
 .file-list .modify { color: var(--warn); }
 .file-list .delete { color: var(--danger); }
+.file-list .blocked { color: var(--muted); text-decoration: line-through; }
 .file-list pre { margin: 6px 0 8px; }
 .notice { padding: 12px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--panel-2); color: var(--text-2); }
 .notice.ok { border-color: var(--selected-border); }
