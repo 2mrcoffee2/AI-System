@@ -227,7 +227,7 @@ class Router:
             "messages": msgs,
             "stream": False,
             "options": options,
-            "keep_alive": self.cfg.ollama.keep_alive,
+            "keep_alive": rc.keep_alive or self.cfg.ollama.keep_alive,
         }
         if tools:
             body["tools"] = tools
@@ -268,6 +268,6 @@ class Router:
     # ---------- эмбеддинги ----------
     def embed(self, texts: list[str], role: str = "embed") -> list[list[float]]:
         rc = self.role(role)
-        body = {"model": rc.model, "input": texts, "keep_alive": self.cfg.ollama.keep_alive}
+        body = {"model": rc.model, "input": texts, "keep_alive": rc.keep_alive or self.cfg.ollama.keep_alive}
         data = self._request("POST", "/api/embed", body=body, timeout=rc.timeout_s)
         return data.get("embeddings", [])

@@ -22,6 +22,20 @@ class RoleCfg(BaseModel):
     think: bool | None = None
     timeout_s: float = 600
     description: str = ""
+    # T19.2: сколько держать модель роли в памяти после запроса ("10m", "0", "-1").
+    # None — общее ollama.keep_alive.
+    keep_alive: str | None = None
+
+
+class SchedulingCfg(BaseModel):
+    """T19.2: очередь панели группирует задачи по модели, чтобы реже перезагружать GPU."""
+    group_by_model: bool = True
+    # Защита от голодания: задача, ждущая дольше, берётся по порядку очереди.
+    max_wait_s: int = Field(default=600, ge=0)
+    # Прогрев следующей роли, только если она помещается в свободную видеопамять с запасом.
+    # По умолчанию выключен (тесты и чужие конфиги не трогают Ollama); включается в config.yaml.
+    prewarm: bool = False
+    prewarm_margin_mib: int = Field(default=512, ge=0)
 
 
 class CloudProviderCfg(BaseModel):
@@ -127,6 +141,7 @@ class Config(BaseModel):
     dependencies: DependenciesCfg = Field(default_factory=DependenciesCfg)
     comfyui: ComfyUICfg = Field(default_factory=ComfyUICfg)
     unity: UnityCfg = Field(default_factory=UnityCfg)
+    scheduling: SchedulingCfg = Field(default_factory=SchedulingCfg)
     telegram: TelegramCfg = Field(default_factory=TelegramCfg)
     workspace_root: str = "workspace"
     audit_log: str = "logs/cloud_audit.jsonl"

@@ -33,6 +33,33 @@ def _process_start(pid: int) -> str:
         return ""
 
 
+def gpu_group(kind: str, role: str | None) -> str:
+    """Ключ модели на GPU: задачи одной группы не требуют перезагрузки видеопамяти."""
+    if kind == "image":
+        return "comfyui"
+    if kind == "scene":
+        return "scene"
+    return "ollama:" + (role or "coder")
+
+
+def pick_candidate(candidates, prefer_group: str | None, max_wait_s: float, now: datetime):
+    """Выбор из очереди (уже по порядку создания) с группировкой и защитой от голодания."""
+    if not candidates:
+        return None
+    oldest = candidates[0]
+    if prefer_group is None:
+        return oldest
+    created = datetime.fromisoformat(oldest["created"])
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=UTC)
+    if (now - created).total_seconds() > max_wait_s:
+        return oldest
+    for row in candidates:
+        if gpu_group(row["kind"], row["job_role"]) == prefer_group:
+            return row
+    return oldest
+
+
 def _owner_alive(pid: int | None, start: str | None) -> bool:
     if not pid or not start:
         return False
@@ -146,15 +173,24 @@ class Store:
                 """SELECT * FROM tasks WHERE status='queued' AND kind='code'
                    AND id NOT IN (SELECT task_id FROM panel_jobs) ORDER BY created, id""")]
 
-    def claim_next(self, panel_only: bool = False) -> dict | None:
+    def claim_next(self, panel_only: bool = False, *, prefer_group: str | None = None,
+                   max_wait_s: float = 600, now: datetime | None = None) -> dict | None:
+        """Взять следующую задачу; в панели при равных условиях — той же модели (T19.2).
+
+        Задача той же группы (роль Ollama, ComfyUI или 3D), что и предыдущая, берётся
+        раньше, чтобы не перезагружать модель. Защита от голодания: если самая старая
+        задача ждёт дольше max_wait_s, берётся она.
+        """
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             if panel_only:
-                row = db.execute("""SELECT tasks.* FROM tasks JOIN panel_jobs ON panel_jobs.task_id=tasks.id
+                candidates = db.execute("""SELECT tasks.*, panel_jobs.role AS job_role FROM tasks
+                    JOIN panel_jobs ON panel_jobs.task_id=tasks.id
                     WHERE tasks.status='queued' AND NOT EXISTS
                     (SELECT 1 FROM tasks AS active WHERE active.project_id=tasks.project_id
                      AND active.id!=tasks.id AND active.status IN ('running','awaiting_approval','pause_requested','cancel_requested'))
-                    ORDER BY tasks.created,tasks.id LIMIT 1""").fetchone()
+                    ORDER BY tasks.created,tasks.id LIMIT 50""").fetchall()
+                row = pick_candidate(candidates, prefer_group, max_wait_s, now or datetime.now(UTC))
             else:
                 row = db.execute("""SELECT * FROM tasks AS candidate WHERE status='queued' AND kind='code'
                     AND id NOT IN (SELECT task_id FROM panel_jobs) AND NOT EXISTS

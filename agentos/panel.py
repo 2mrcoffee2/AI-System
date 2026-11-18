@@ -34,12 +34,13 @@ from . import stacks
 from .conversations import History, fingerprint
 from .engine import HANDLED_ERRORS, ApprovalPending, TaskService
 from .gpu import GpuCoordinator
+from .model_planner import ModelPlanner
 from .panel_history import history_routes
 from .panel_media import PanelMedia, installed_roles, local_ollama, media_routes
 from .panel_system import system_routes
 from .paths import ProjectPathError, to_windows_path, to_wsl_path
 from .project import ProjectRegistry
-from .state import STATES, Store
+from .state import STATES, Store, gpu_group, pick_candidate
 from .tools import Snapshots, Workspace
 from .tools.base import ToolError
 from .tools.sandbox import image_for_stack
@@ -154,6 +155,8 @@ class PanelWorker:
         self.claim_error = False
         self.active_task_id: str | None = None
         self.gpu = GpuCoordinator(data_dir, router.cfg.ollama.base_url)
+        self.last_group: str | None = None
+        self.planner = ModelPlanner(router.cfg) if hasattr(router.cfg, "scheduling") else None
         self.media = PanelMedia(self, image_providers)
 
     def start(self) -> None:
@@ -396,8 +399,12 @@ class PanelWorker:
     def _loop(self) -> None:
         while not self.stop_event.is_set():
             self.last_poll_at = self.store.now()
+            scheduling = getattr(self.router.cfg, "scheduling", None)
             try:
-                row = self.store.claim_next(panel_only=True)
+                row = self.store.claim_next(
+                    panel_only=True,
+                    prefer_group=self.last_group if scheduling is None or scheduling.group_by_model else None,
+                    max_wait_s=scheduling.max_wait_s if scheduling else 600)
             except sqlite3.OperationalError:
                 self.claim_error = True
                 self.stop_event.wait(0.5)
@@ -415,6 +422,32 @@ class PanelWorker:
                 self._run_job(row, cancel)
             finally:
                 self.active_task_id = None
+                self.last_group = gpu_group(row["kind"], row.get("job_role"))
+                self._prewarm_next()
+
+    def _prewarm_next(self) -> None:
+        """Прогреть роль следующей задачи в фоне, если она другая и помещается в видеопамять."""
+        scheduling = getattr(self.router.cfg, "scheduling", None)
+        if self.planner is None or scheduling is None or not scheduling.prewarm:
+            return
+        with self.store.connection() as db:
+            candidates = db.execute("""SELECT tasks.*, panel_jobs.role AS job_role FROM tasks
+                JOIN panel_jobs ON panel_jobs.task_id=tasks.id WHERE tasks.status='queued'
+                ORDER BY tasks.created,tasks.id LIMIT 50""").fetchall()
+        row = pick_candidate(candidates, self.last_group, scheduling.max_wait_s, datetime.now(UTC))
+        if row is None or row["kind"] not in {"code", "chat"}:
+            return
+        group = gpu_group(row["kind"], row["job_role"])
+        if group == self.last_group:
+            return
+        role = row["job_role"]
+        threading.Thread(target=lambda: self.store_prewarm(row["id"], role), daemon=True,
+                         name="agentos-prewarm").start()
+
+    def store_prewarm(self, task_id: str, role: str) -> None:
+        done, reason = self.planner.prewarm(role)
+        with self.store.connection() as db:
+            self.store._event(db, task_id, "prewarm", {"role": role, "done": done, "reason": reason})
 
     def _run_job(self, row, cancel):
         task_id = row["id"]

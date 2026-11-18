@@ -94,6 +94,15 @@ dependencies:
   python: [fastapi, flask, httpx, pydantic, requests, typer, pytest]
   npm: [typescript, express, zod, vitest]
 
+# Очередь панели (T19.2): задачи одной модели идут подряд, чтобы реже перезагружать GPU;
+# задача, ждущая дольше max_wait_s, берётся по порядку. Прогрев следующей роли — только
+# если она помещается в свободную видеопамять с запасом prewarm_margin_mib.
+scheduling:
+  group_by_model: true
+  max_wait_s: 600
+  prewarm: true
+  prewarm_margin_mib: 512
+
 # ComfyUI (S17): выключен по умолчанию, включается в config.local.yaml (docs/COMFYUI.md).
 # Пресеты по checkpoint только меняют параметры фиксированного графа, узлов не добавляют.
 comfyui:
