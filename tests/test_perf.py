@@ -72,6 +72,38 @@ def test_stage_durations_from_journal(tmp_path):
     assert perf.stage_durations(Store(tmp_path / "empty.sqlite"), source="x")[0].source == perf.HUMAN
 
 
+def test_vram_measured_while_model_loaded():
+    # Видеопамять снимается до выгрузки: иначе у всех ролей одно и то же «пустое» число.
+    loaded = {"value": False}
+
+    def ollama(request):
+        body = json.loads(request.content or b"{}")
+        if request.url.path == "/api/generate":
+            loaded["value"] = "prompt" in body and body.get("keep_alive") != 0
+        return perf.dry_fakes()["ollama"].handler(request)
+
+    def vram():
+        return 4271.0 if loaded["value"] else 169.0
+
+    rows = perf.ollama_roles(cfg(), ["fast"], transport=httpx.MockTransport(ollama), source="x", vram=vram)
+    gpu = [row for row in rows if row.group == "gpu"]
+    assert len(gpu) == 1 and gpu[0].value == 4271.0 and "с загруженной fast" in gpu[0].name
+    names = [row.name for row in rows]
+    assert names.index(gpu[0].name) < next(i for i, name in enumerate(names) if "выгрузка" in name)
+
+
+def test_stage_durations_skip_deferred_and_use_median(tmp_path):
+    store = Store(tmp_path / "state.sqlite")
+    task = store.create("x")
+    for _ in range(3):
+        store.finish_action(store.begin_action(task, {"stage": "tool", "tool": "write_file"}), {"ok": True})
+    # Запись, отложенная до подтверждения человека, в стадию не входит.
+    store.finish_action(store.begin_action(task, {"stage": "tool", "tool": "write_file"}), {"deferred": True})
+    rows = perf.stage_durations(store, source="x")
+    write = next(row for row in rows if "запись файла" in row.name)
+    assert "медиана по 3" in write.name and write.details["count"] == 3 and "mean_s" in write.details
+
+
 def test_cli_dry_run_writes_report(tmp_path, monkeypatch, capsys):
     config = cfg()
     monkeypatch.setattr(cli, "load_config", lambda path=None: config)

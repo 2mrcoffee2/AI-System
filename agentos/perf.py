@@ -48,7 +48,7 @@ def _ms(seconds: float) -> float:
 # ---------- Ollama ----------
 
 def ollama_role(client: httpx.Client, role: str, model: str, *, clock=time.perf_counter, source: str,
-                num_predict: int = 48) -> list[Measurement]:
+                num_predict: int = 48, vram: Callable | None = None) -> list[Measurement]:
     """Холодный и тёплый старт одной роли: TTFT, ток/с, загрузка, выгрузка."""
     rows: list[Measurement] = []
 
@@ -102,6 +102,10 @@ def ollama_role(client: httpx.Client, role: str, model: str, *, clock=time.perf_
         if phase == "холодный":
             rows.append(Measurement("ollama", f"{role} ({model}) · загрузка модели",
                                     round((result.get("load_duration") or 0) / 1e9, 2), "с", source))
+    # Видеопамять — пока модель загружена (до выгрузки).
+    used = vram() if vram is not None else None
+    if used is not None:
+        rows.append(Measurement("gpu", f"видеопамять с загруженной {role} ({model})", used, "МиБ", source))
     rows.append(Measurement("ollama", f"{role} ({model}) · выгрузка (keep_alive 0)", _ms(unload()), "мс", source))
     return rows
 
@@ -116,12 +120,7 @@ def ollama_roles(cfg, roles: list[str] | None, *, transport=None, source: str, v
             client.get("/api/tags", timeout=5).raise_for_status()
             for role in selected:
                 model = cfg.roles[role].model
-                rows += ollama_role(client, role, model, clock=clock, source=source)
-                if vram is not None:
-                    used = vram()
-                    if used is not None:
-                        rows.append(Measurement("gpu", f"видеопамять после загрузки {role} ({model})", used, "МиБ", source))
-                client.post("/api/generate", json={"model": model, "keep_alive": 0}, timeout=120)
+                rows += ollama_role(client, role, model, clock=clock, source=source, vram=vram)
     except (httpx.HTTPError, ValueError) as error:
         rows.append(Measurement("ollama", "Ollama недоступна: " + type(error).__name__, None, "", HUMAN,
                                 "agentos profile --roles fast"))
@@ -148,10 +147,15 @@ def nvidia_smi(run=subprocess.run) -> float | None:
 # ---------- Стадии задач из журнала ----------
 
 def stage_durations(store, *, source: str) -> list[Measurement]:
-    """Средняя длительность стадий по завершённым действиям в state.sqlite."""
+    """Медиана длительности стадий по завершённым действиям в state.sqlite.
+
+    Действия, отложенные до подтверждения человека, исключаются: иначе в «запись
+    файла» попадает ожидание решения. Медиана устойчива к старым задачам, где
+    подтверждение ждали внутри действия.
+    """
     with store.connection() as db:
         rows = db.execute("""SELECT json_extract(actions.payload,'$.stage') AS stage,
-                json_extract(actions.payload,'$.tool') AS tool,
+                json_extract(actions.payload,'$.tool') AS tool, actions.result AS result,
                 (SELECT timestamp FROM events WHERE events.task_id=actions.task_id AND component='action'
                  AND json_extract(events.payload,'$.action_id')=actions.id ORDER BY sequence LIMIT 1) AS started,
                 (SELECT timestamp FROM events WHERE events.task_id=actions.task_id AND component='action'
@@ -171,6 +175,8 @@ def stage_durations(store, *, source: str) -> list[Measurement]:
     names = {"plan": "план", "model": "ход модели", "verify": "проверка"}
     for row in rows:
         stage = row["stage"]
+        if row["result"] and '"deferred": true' in row["result"]:
+            continue
         if stage == "tool" and row["tool"] in {"write_file", "edit_file"}:
             add("запись файла", row["started"], row["ended"])
         elif stage in names:
@@ -180,8 +186,8 @@ def stage_durations(store, *, source: str) -> list[Measurement]:
     if not groups:
         return [Measurement("задачи", "стадии стандартной задачи: в журнале нет завершённых задач", None, "", HUMAN,
                             "выполните задачу из scripts/live_checklist.md и повторите agentos profile")]
-    return [Measurement("задачи", f"стадия «{name}» (среднее по {len(values)})", round(statistics.mean(values), 2), "с",
-                        source, details={"median_s": round(statistics.median(values), 2), "count": len(values)})
+    return [Measurement("задачи", f"стадия «{name}» (медиана по {len(values)})", round(statistics.median(values), 2), "с",
+                        source, details={"mean_s": round(statistics.mean(values), 2), "count": len(values)})
             for name, values in sorted(groups.items())]
 
 
