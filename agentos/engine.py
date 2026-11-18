@@ -242,10 +242,13 @@ class TaskService:
         if (sandbox_image is None and executor_factory is None and stack_spec.image
                 and stack_spec.name != stacks.DEFAULT):
             sandbox_image = stack_spec.image
-        executor = executor_factory(ws) if executor_factory else build_executor(self.router.cfg, ws)
+        # Контейнер тёплый только внутри этой задачи; запускается при первой команде,
+        # останавливается в finally ниже при любом исходе.
+        executor = executor_factory(ws) if executor_factory else build_executor(self.router.cfg, ws, warm=True)
         if (sandbox_image or read_only_workspace) and isinstance(executor, DockerExecutor):
             executor = DockerExecutor(ws, sandbox_image or executor.image, sb.memory, sb.cpus,
-                                      sb.allow_network, read_only_workspace=read_only_workspace)
+                                      sb.allow_network, read_only_workspace=read_only_workspace,
+                                      warm=executor.warm)
         if stack_spec.name == "unity":
             # Источник ссылок задаёт только конфиг человека; модель и API на него не влияют.
             from .unity import mounts, resolve
@@ -524,6 +527,8 @@ class TaskService:
             self.store.fail_active(task, type(exc).__name__)
             return task
         finally:
+            if callable(getattr(executor, "close", None)):
+                executor.close()
             unexpected = sys.exception()
             if isinstance(unexpected, Exception) and self.store.task(task)["status"] == "running":
                 with self.store.connection() as db:

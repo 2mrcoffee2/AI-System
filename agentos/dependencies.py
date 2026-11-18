@@ -66,18 +66,23 @@ class DependencyBroker:
                             + result.stderr[-500:])
         return result
 
+    def _download_python(self, cache: Path, name: str, version: str) -> None:
+        self._run([sys.executable, "-m", "pip", "download", "--only-binary=:all:",
+                   "--dest", str(cache), f"{name}=={version}"])
+
     def request(self, args: DependencyArgs) -> str:
         name = self._check(args)
         cache = self.cache_root / args.ecosystem
         cache.mkdir(parents=True, exist_ok=True)
+        offline = False
         if args.ecosystem == "python":
-            self._run([sys.executable, "-m", "pip", "download", "--only-binary=:all:",
-                       "--dest", str(cache), f"{name}=={args.version}"])
+            # T19.4: колесо уже в кэше — сначала установка без обращения к индексу пакетов.
+            offline = cached_wheel(cache, name, args.version) is not None
+            if not offline:
+                self._download_python(cache, name, args.version)
             install = ["python", "-m", "pip", "install", "--no-index", "--find-links", "/wheelhouse",
                        "--target", "/work/.agentos-deps", f"{name}=={args.version}"]
             mounts = [(cache, "/wheelhouse")]
-            locked = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-                      for path in sorted(cache.glob("*.whl")) if path.is_file()}
         else:
             with tempfile.TemporaryDirectory(prefix="agentos-npm-download-") as directory:
                 self._run(["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund",
@@ -96,13 +101,33 @@ class DependencyBroker:
         command = self.executor.build_command("", f"agentos-dependency-{uuid.uuid4().hex[:8]}",
                                               readonly_mounts=mounts,
                                               executable=install)
-        self._run(command)
+        try:
+            self._run(command)
+        except ToolError:
+            if not offline:
+                raise
+            # В кэше не хватило зависимостей пакета: докачать на хосте и повторить установку.
+            self._download_python(cache, name, args.version)
+            self._run(command)
+        if args.ecosystem == "python":
+            locked = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                      for path in sorted(cache.glob("*.whl")) if path.is_file()}
         lock_path = self.executor.ws.resolve("dependencies.lock.json")
         existing = json.loads(lock_path.read_text(encoding="utf-8")) if lock_path.is_file() else {}
         existing[f"{args.ecosystem}:{name}"] = {"version": args.version, "packages": locked}
         lock_path.write_text(json.dumps(existing, ensure_ascii=False, indent=2) + "\n",
                              encoding="utf-8", newline="\n")
         return f"Установлен {args.ecosystem}-пакет {name} версии {args.version} из локального кэша"
+
+
+def cached_wheel(cache: Path, name: str, version: str) -> Path | None:
+    """Колесо пакета точной версии в кэше (имя в колесе нормализуется через «_»)."""
+    stem = re.sub(r"[-_.]+", "_", name).lower()
+    for path in cache.glob("*.whl"):
+        parts = path.name.split("-")
+        if len(parts) >= 3 and re.sub(r"[-_.]+", "_", parts[0]).lower() == stem and parts[1] == version:
+            return path
+    return None
 
 
 def register_dependency_tool(registry: ToolRegistry, broker: DependencyBroker) -> None:

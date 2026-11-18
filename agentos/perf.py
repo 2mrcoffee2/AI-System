@@ -216,6 +216,37 @@ def docker_overhead(image: str, runs: int, *, run_command: Callable | None = Non
                         details={"min_ms": _ms(min(durations)), "max_ms": _ms(max(durations))})]
 
 
+# Серия команд обычной задачи: проверки, тесты, линтер, файлы. Одинакова для «до» и «после».
+SERIES_COMMANDS = [
+    "python --version", "python -c 'print(sum(range(10)))'", "ls -la", "echo ok > /tmp/x && cat /tmp/x",
+    "python -m pytest --version", "ruff --version", "python -c 'import json; print(json.dumps([1]))'",
+    "test -d /work && echo work", "cat /etc/os-release | head -1", "true",
+]
+
+
+def docker_series(image: str, *, warm: bool, run_command: Callable | None = None,
+                  source: str) -> list[Measurement]:
+    """T19.4: серия из 10 команд одной задачи — новый контейнер на команду или один тёплый."""
+    from .tools import DockerExecutor, Workspace
+
+    label = "тёплый контейнер задачи" if warm else "контейнер на каждую команду"
+    with tempfile.TemporaryDirectory(prefix="agentos-perf-") as directory:
+        executor = DockerExecutor(Workspace(directory), image, read_only_workspace=True, warm=warm)
+        started = time.perf_counter()
+        try:
+            for command in SERIES_COMMANDS:
+                result = run_command() if run_command else executor.run(command, 120)
+                if getattr(result, "exit_code", 0) != 0:
+                    raise RuntimeError(f"команда {command!r} завершилась с ошибкой")
+        except Exception as error:  # noqa: BLE001 — любой сбой Docker превращается в пометку «измерить человеку»
+            return [Measurement("docker", f"серия из {len(SERIES_COMMANDS)} команд, {label}: {type(error).__name__}",
+                                None, "", HUMAN, "agentos profile --docker-runs 5")]
+        finally:
+            executor.close()
+        elapsed = time.perf_counter() - started
+    return [Measurement("docker", f"серия из {len(SERIES_COMMANDS)} команд, {label}", round(elapsed, 2), "с", source)]
+
+
 # ---------- SQLite, SSE, панель ----------
 
 def sqlite_ops(*, source: str, count: int = 1000) -> list[Measurement]:
@@ -458,6 +489,8 @@ def collect(cfg, *, dry_run: bool, roles: list[str] | None, docker_runs: int, st
         rows += stage_durations(store, source=source)
     if docker_runs:
         rows += docker_overhead(cfg.sandbox.image, docker_runs, run_command=fakes.get("docker"), source=source)
+        for warm in (False, True):
+            rows += docker_series(cfg.sandbox.image, warm=warm, run_command=fakes.get("docker"), source=source)
     rows += sqlite_ops(source="машина агента" if not dry_run else "dry-run (локально)")
     rows += sse_latency(source="машина агента" if not dry_run else "dry-run (локально)")
     rows += panel_load(source="машина агента" if not dry_run else "dry-run (локально)")

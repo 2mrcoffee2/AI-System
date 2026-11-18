@@ -174,6 +174,12 @@ def cmd_sandbox(router: Router, args) -> int:
             if status:
                 return status
         return 0
+    if args.action == "clean":
+        from .tools.sandbox import cleanup_stale_containers
+
+        removed = cleanup_stale_containers()
+        print("\n".join(f"Удалён {name}" for name in removed) or "Зависших контейнеров agentos-* нет.")
+        return 0
     if sb.mode != "docker":
         print("sandbox.mode не docker: изоляции нет.", file=sys.stderr)
         return 1
@@ -428,6 +434,12 @@ def cmd_panel(router, args) -> int:
     from .panel import create_app
 
     data_dir = Path(os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser()
+    if router.cfg.sandbox.mode == "docker":
+        from .tools.sandbox import cleanup_stale_containers
+
+        # T19.4: контейнеры задач, оставшиеся после аварийного завершения прошлого запуска.
+        for name in cleanup_stale_containers():
+            print(f"Удалён зависший контейнер {name}")
     app = create_app(router, data_dir)
     uvicorn.run(app, host="127.0.0.1", port=args.port, timeout_graceful_shutdown=5)
     return 0
@@ -806,8 +818,8 @@ def main(argv: list[str] | None = None) -> int:
     tc.add_argument("--workspace")
     tc.set_defaults(fn=cmd_tool)
 
-    sbx = sub.add_parser("sandbox", help="песочница: build | check")
-    sbx.add_argument("action", choices=["build", "check"])
+    sbx = sub.add_parser("sandbox", help="песочница: build | check | clean")
+    sbx.add_argument("action", choices=["build", "check", "clean"])
     sbx.add_argument("--all", action="store_true",
                      help="build: все образы реестра стеков; check: отсутствие образа стека считается ошибкой")
     sbx.set_defaults(fn=cmd_sandbox)

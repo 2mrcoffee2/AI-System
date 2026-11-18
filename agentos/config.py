@@ -89,6 +89,9 @@ class SandboxCfg(BaseModel):
     max_timeout_s: int = 1800
     allow_network: bool = False
     max_output_chars: int = 8000
+    # T19.4: команды одной задачи идут в одном контейнере (docker exec) с теми же флагами.
+    # Между командами процессы завершаются и /tmp очищается; false — новый контейнер на команду.
+    warm: bool = True
 
 
 class DependenciesCfg(BaseModel):

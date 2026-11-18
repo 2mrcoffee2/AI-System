@@ -26,11 +26,12 @@ __all__ = [
 ]
 
 
-def build_executor(cfg: Config, ws: Workspace) -> Executor:
+def build_executor(cfg: Config, ws: Workspace, *, warm: bool = False) -> Executor:
+    """warm=True — тёплый контейнер задачи; владелец обязан вызвать close() по завершении."""
     sb = cfg.sandbox
     if sb.mode == "local":
         return LocalExecutor(ws)
-    return DockerExecutor(ws, sb.image, sb.memory, sb.cpus, sb.allow_network)
+    return DockerExecutor(ws, sb.image, sb.memory, sb.cpus, sb.allow_network, warm=warm and sb.warm)
 
 
 def build_registry(cfg: Config, workdir: str | Path) -> tuple[ToolRegistry, Workspace, Snapshots]:
