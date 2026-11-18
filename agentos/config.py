@@ -27,6 +27,13 @@ class RoleCfg(BaseModel):
     keep_alive: str | None = None
 
 
+class ContextCfg(BaseModel):
+    """T19.3: экономия контекста модели. Выключение флагов возвращает прежнее поведение (замер «до»)."""
+    read_cache: bool = True       # повторное чтение неизменного файла — короткая отсылка
+    smart_truncate: bool = True   # усечение «начало + конец + строки ошибок из середины»
+    edit_hint: bool = True        # подсказка править существующие файлы через edit_file
+
+
 class SchedulingCfg(BaseModel):
     """T19.2: очередь панели группирует задачи по модели, чтобы реже перезагружать GPU."""
     group_by_model: bool = True
@@ -142,6 +149,7 @@ class Config(BaseModel):
     comfyui: ComfyUICfg = Field(default_factory=ComfyUICfg)
     unity: UnityCfg = Field(default_factory=UnityCfg)
     scheduling: SchedulingCfg = Field(default_factory=SchedulingCfg)
+    context: ContextCfg = Field(default_factory=ContextCfg)
     telegram: TelegramCfg = Field(default_factory=TelegramCfg)
     workspace_root: str = "workspace"
     audit_log: str = "logs/cloud_audit.jsonl"

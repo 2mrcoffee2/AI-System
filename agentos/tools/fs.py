@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import difflib
 import fnmatch
+import hashlib
 import os
 import re
 from pathlib import Path
@@ -141,6 +142,14 @@ def register_fs_tools(reg: ToolRegistry, ws: Workspace) -> None:
             raise ToolError(f"В файле {total} строк, а offset={a.offset}.")
         chunk = lines[a.offset - 1: a.offset - 1 + a.limit]
         end = a.offset - 1 + len(chunk)
+        # T19.3: тот же фрагмент без изменений уже есть в диалоге — не пересылаем его снова.
+        key = ("read_file", a.path, a.offset, a.limit)
+        digest = hashlib.sha256(data).hexdigest()
+        if reg.read_cache is not None:
+            if reg.read_cache.get(key) == digest:
+                return (f"{a.path} — строки {a.offset}-{end}: без изменений с прошлого чтения, содержимое уже "
+                        "выше в диалоге. Файл не менялся; читайте другой фрагмент или правьте через edit_file.")
+            reg.read_cache[key] = digest
         body = "\n".join(f"{i:>5}| {ln}" for i, ln in enumerate(chunk, a.offset))
         tail = f"\n… ещё {total - end} строк. Продолжить: offset={end + 1}" if end < total else ""
         return f"{a.path} — строки {a.offset}-{end} из {total}\n{body}{tail}"
@@ -216,7 +225,14 @@ def register_fs_tools(reg: ToolRegistry, ws: Workspace) -> None:
                     lines.append(f"{indent}{name}  ({size} Б)")
 
         walk(a.path, 1)
-        return f"{ws.rel(base)}/\n" + ("\n".join(lines) if lines else "(пусто)")
+        listing = f"{ws.rel(base)}/\n" + ("\n".join(lines) if lines else "(пусто)")
+        key = ("list_dir", a.path, a.max_depth)
+        digest = hashlib.sha256(listing.encode("utf-8")).hexdigest()
+        if reg.read_cache is not None:
+            if reg.read_cache.get(key) == digest:
+                return f"{ws.rel(base)}/: структура не менялась с прошлого просмотра (см. выше в диалоге)."
+            reg.read_cache[key] = digest
+        return listing
 
     def search(a: SearchArgs) -> str:
         try:

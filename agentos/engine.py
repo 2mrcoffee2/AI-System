@@ -190,7 +190,10 @@ class TaskService:
         ws = Workspace(workspace or self.root / "projects" / task)
         snaps = Snapshots(ws, self.root / "runs" / task / "snapshots.git")
         snaps.ensure_repo(capture_baseline=True)
-        reg = ToolRegistry()
+        context_cfg = getattr(self.router.cfg, "context", None)
+        reg = ToolRegistry(smart_truncate=getattr(context_cfg, "smart_truncate", True))
+        if context_cfg is not None and not context_cfg.read_cache:
+            reg.read_cache = None
         register_fs_tools(reg, ws)
         if registered:
             from .project import Project
@@ -261,7 +264,12 @@ class TaskService:
                 register_scene_tools(reg, SceneTools(ws, executor))
         reg.register(Tool("finish", "Сообщить итог задачи; успех будет проверен командой.",
                           FinishArgs, lambda a: a.summary))
+        # Стабильный префикс (T19.3): постоянный текст и рецепт стека идут первыми и не зависят
+        # от задачи, поэтому Ollama переиспользует кэш промпта между шагами и задачами.
         system_text = ("Выполни программную задачу инструментами. Создай файлы и тесты, исправь ошибки, вызови finish. Для документации доступны защищённые веб-инструменты хоста; код выполняй только в песочнице."
+                       + (" Существующие файлы правь через edit_file (только изменяемый фрагмент), а не "
+                          "пересылкой всего файла через write_file; структуру проекта смотри через repo_map."
+                          if getattr(context_cfg, "edit_hint", True) else "")
                        + stacks.prompt_hint(stack_spec, self.router.cfg.root / "skills"))
         if stack_spec.name == "unity":
             system_text += f"\nВерсия Unity проекта: {unity_version or self.router.cfg.unity.version}."
@@ -330,6 +338,7 @@ class TaskService:
                                                        step=step, think=think)
                     except ContextOverflow:
                         messages[:] = compact_history(messages, int(self.router.role(role).num_ctx * 0.6))
+                        reg.invalidate_reads()  # старые результаты чтения вырезаны: повтор читает заново
                         response = self._observed_chat(task, role, messages, tools=specs,
                                                        step=step, think=think)
                     raw = response.raw.get("message") or {"content": response.content}

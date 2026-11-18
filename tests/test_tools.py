@@ -106,7 +106,7 @@ def test_registry_does_not_expose_unexpected_exception_text():
 
 def test_truncate_keeps_head_and_tail():
     s = "A" * 500 + "B" * 500
-    out = truncate(s, 100)
+    out = truncate(s, 100, smart=False)
     assert out.startswith("A" * 60) and out.endswith("B" * 40) and "обрезано 900" in out
     assert truncate("коротко", 100) == "коротко"
 

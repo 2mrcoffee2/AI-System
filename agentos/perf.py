@@ -337,6 +337,85 @@ def comfy_frames(endpoint: str, *, transport=None, source: str) -> list[Measurem
                         details={"min_s": round(min(seconds), 1), "max_s": round(max(seconds), 1)})]
 
 
+# ---------- T19.3: токены на задачу ----------
+
+def context_benchmark(workdir: Path, *, read_cache: bool, smart_truncate: bool, edit_hint: bool) -> dict:
+    """Фиксированный сценарий подставной модели: сколько токенов уходит в модель за задачу.
+
+    Сценарий: дважды list_dir и трижды read_file одного файла, pytest с длинным
+    выводом (ошибка в середине), точечная правка, finish. Флаги выключены —
+    поведение до T19.3.
+    """
+    from .config import Config
+    from .engine import TaskService
+    from .router import ChatResult, estimate_tokens
+    from .tools import DockerExecutor
+    from .tools.sandbox import ExecResult
+
+    noise = "\n".join(f"tests/test_app.py::test_case_{index} PASSED" for index in range(600))
+    failing = noise[: len(noise) // 2] + "\nE       AssertionError: assert total(3) == 6\nFAILED tests/test_app.py::test_total\n" \
+        + noise[len(noise) // 2:]
+    calls = [
+        {"name": "list_dir", "arguments": {"path": "."}},
+        {"name": "read_file", "arguments": {"path": "app.py"}},
+        {"name": "list_dir", "arguments": {"path": "."}},
+        {"name": "read_file", "arguments": {"path": "app.py"}},
+        {"name": "run_command", "arguments": {"cmd": "pytest -q tests"}},
+        {"name": "read_file", "arguments": {"path": "app.py"}},
+        {"name": "edit_file", "arguments": {"path": "app.py", "old": "return value * 1", "new": "return value * 2"}},
+        {"name": "finish", "arguments": {"success": True, "summary": "исправлено"}},
+    ]
+    tokens = {"prompt": 0, "calls": 0}
+    seen_error = {"value": False}
+
+    class Model:
+        cfg = Config.model_validate({"roles": {"coder": {"model": "m"}, "heavy": {"model": "m"}},
+                                     "sandbox": {"mode": "docker"},
+                                     "context": {"read_cache": read_cache, "smart_truncate": smart_truncate,
+                                                 "edit_hint": edit_hint}})
+
+        def __init__(self):
+            self.step = 0
+
+        def role(self, _name):
+            return self.cfg.roles["coder"]
+
+        def chat(self, role, messages, tools=None, schema=None, **_kwargs):
+            tokens["prompt"] += estimate_tokens(json.dumps(messages, ensure_ascii=False))
+            tokens["calls"] += 1
+            if schema is not None:
+                return ChatResult(role, "m", "{}", parsed=schema.model_validate({"pass": True, "issues": []}))
+            if any(message.get("role") == "tool" and "assert total(3) == 6" in message.get("content", "")
+                   for message in messages):
+                seen_error["value"] = True
+            message = {"role": "assistant", "content": ""}
+            if self.step > 0 and self.step <= len(calls):
+                message["tool_calls"] = [{"function": calls[self.step - 1]}]
+            self.step += 1
+            return ChatResult(role, "m", "", raw={"message": message})
+
+    class Executor(DockerExecutor):
+        def __init__(self, ws):
+            super().__init__(ws, "agentos-sandbox:py")
+
+        def run(self, cmd, timeout_s):
+            # Длинный вывод с ошибкой в середине — только у команды сценария; проверки задачи проходят.
+            if cmd == "pytest -q tests":
+                return ExecResult(1, failing, "")
+            return ExecResult(0, "1 passed", "")
+
+    root = workdir / "project"
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "app.py").write_text("\n".join(f"def helper_{index}(value):\n    return value * 1" for index in range(120))
+                                 + "\n", encoding="utf-8")
+    (root / "test_app.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    service = TaskService(Model(), workdir / "data")
+    task = service.run("Исправь helper_0", executor_factory=Executor, workspace=root, use_memory=False,
+                       max_steps=12, autonomy="autonomous-in-sandbox")
+    return {"status": service.store.task(task)["status"], "prompt_tokens": tokens["prompt"],
+            "model_calls": tokens["calls"], "error_line_visible": seen_error["value"]}
+
+
 # ---------- Отчёт ----------
 
 def render_markdown(rows: list[Measurement], *, title: str, command: str, created: str) -> str:
