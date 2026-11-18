@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 STATES = frozenset(["queued", "running", "awaiting_approval", "pause_requested", "cancel_requested", "paused", "interrupted", "completed", "failed", "cancelled", "done", "gave_up", "verify_failed", "unverified", "stuck", "budget_steps", "budget_time", "context_exhausted", "error"])
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 TRANSITIONS = {
     "queued": {"running", "cancelled"},
     "running": STATES - {"queued"},
@@ -68,6 +68,10 @@ class Store:
               updated TEXT NOT NULL)""",
                 """CREATE TABLE IF NOT EXISTS generated_usage(name TEXT PRIMARY KEY,
               successes INTEGER NOT NULL DEFAULT 0)""",
+                # T19.1: измерения `agentos profile`; T19.8: сводка по задачам.
+                """CREATE TABLE IF NOT EXISTS metrics(id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL,
+              measured_at TEXT NOT NULL, grp TEXT NOT NULL, name TEXT NOT NULL, value REAL, unit TEXT NOT NULL,
+              source TEXT NOT NULL, details TEXT NOT NULL DEFAULT '{}')""",
                 """CREATE TABLE IF NOT EXISTS projects(
               id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
               windows_path TEXT NOT NULL, wsl_path TEXT NOT NULL,

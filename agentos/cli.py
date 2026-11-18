@@ -316,6 +316,25 @@ def cmd_run_report(router, args):
 EVAL_SUITES = {"default": "tasks", "csharp": "csharp", "unity": "unity"}
 
 
+def cmd_profile(router, args) -> int:
+    """Базовые измерения (T19.1): таблица в docs/PERF_BASELINE.md и строки в таблице metrics."""
+    from .perf import run
+    from .state import Store
+
+    data = Path(os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser()
+    store = None if args.dry_run else Store(data / "state.sqlite")
+    output = Path(args.output) if args.output else (
+        router.cfg.root / "docs" / ("PERF_BASELINE.md" if not args.dry_run else "PERF_DRY_RUN.md"))
+    roles = [item for item in (args.roles or "").split(",") if item] or None
+    rows = run(router.cfg, dry_run=args.dry_run, roles=roles, docker_runs=args.docker_runs,
+               output=None if args.no_write else output, store=store)
+    for row in rows:
+        print(f"[{row.group}] {row.name}: {row.cell()} {row.unit} ({row.source}) {row.note}".rstrip())
+    if not args.no_write:
+        print(f"Отчёт: {output}")
+    return 0
+
+
 def cmd_eval(router, args):
     from datetime import datetime
 
@@ -653,6 +672,14 @@ def main(argv: list[str] | None = None) -> int:
     report = sub.add_parser("run-report", help="метрики токенов по ходам запуска")
     report.add_argument("id")
     report.set_defaults(fn=cmd_run_report)
+
+    prof = sub.add_parser("profile", help="базовые измерения производительности (docs/PERF_BASELINE.md)")
+    prof.add_argument("--dry-run", action="store_true", help="подставные Ollama, Docker, ComfyUI; проверка формата")
+    prof.add_argument("--roles", help="роли через запятую (по умолчанию все, кроме embed)")
+    prof.add_argument("--docker-runs", type=int, default=5, help="сколько холодных запусков контейнера (0 — пропустить)")
+    prof.add_argument("--output", help="файл отчёта Markdown")
+    prof.add_argument("--no-write", action="store_true", help="только вывести, не писать отчёт")
+    prof.set_defaults(fn=cmd_profile)
 
     ev = sub.add_parser("eval", help="набор задач и сравнение прогонов")
     ev.add_argument("--tasks", nargs="*")
