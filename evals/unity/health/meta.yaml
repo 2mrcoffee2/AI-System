@@ -1,0 +1,8 @@
+stack: unity
+verify: auto
+hidden_verify: agentos-unity-check
+hidden_dir: Assets/AgentOSChecks
+max_steps: 24
+timeout_s: 2400
+tags: [unity, health]
+difficulty: easy

@@ -313,11 +313,16 @@ def cmd_run_report(router, args):
     return 0
 
 
+EVAL_SUITES = {"default": "tasks", "csharp": "csharp", "unity": "unity"}
+
+
 def cmd_eval(router, args):
     from datetime import datetime
 
     from .evals import (
         compare_eval_results,
+        dry_run,
+        eval_executor,
         load_eval_task,
         run_eval_task,
         save_eval_results,
@@ -329,18 +334,20 @@ def cmd_eval(router, args):
             direction = "улучшение" if row["after"] else "регрессия"
             print(f"{row['id']}: {direction}")
         return 0
-    root = router.cfg.root / "evals" / "tasks"
+    root = router.cfg.root / "evals" / EVAL_SUITES[getattr(args, "suite", "default")]
     tasks = [load_eval_task(path) for path in sorted(root.iterdir()) if path.is_dir()]
     if args.tasks:
         tasks = [task for task in tasks if task.id in args.tasks or set(args.tasks) & set(task.meta.tags)]
+    if getattr(args, "dry_run", False):
+        for line in dry_run(tasks, router.cfg.sandbox.image):
+            print(line)
+        print(f"Задач: {len(tasks)}. Модель и Docker не запускались (--dry-run).")
+        return 0 if tasks else 1
     if args.eval_action == "validate":
-        def executor_factory(ws):
-            sb = router.cfg.sandbox
-            return DockerExecutor(ws, sb.image, sb.memory, sb.cpus, False)
-
         failed = 0
         for task in tasks:
-            reference_ok, empty_fails = validate_reference(task, executor_factory)
+            reference_ok, empty_fails = validate_reference(
+                task, lambda ws, task=task: eval_executor(task, ws, router.cfg.sandbox))
             print(f"{task.id}: эталон={'ok' if reference_ok else 'ошибка'}, "
                   f"пустое решение={'отклонено' if empty_fails else 'принято ошибочно'}")
             failed += not (reference_ok and empty_fails)
@@ -651,6 +658,10 @@ def main(argv: list[str] | None = None) -> int:
     ev.add_argument("--tasks", nargs="*")
     ev.add_argument("--role", default="fast")
     ev.add_argument("--repeat", type=int, default=1)
+    ev.add_argument("--suite", choices=list(EVAL_SUITES), default="default",
+                    help="набор: default (evals/tasks), csharp, unity")
+    ev.add_argument("--dry-run", action="store_true",
+                    help="проверить задачи и показать план без модели и Docker")
     memory = ev.add_mutually_exclusive_group()
     memory.add_argument("--memory", dest="memory", action="store_true", default=True)
     memory.add_argument("--no-memory", dest="memory", action="store_false")

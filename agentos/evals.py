@@ -16,6 +16,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, Field
 
+from . import stacks
 from .engine import TaskService
 from .tools import DockerExecutor, Workspace
 from .tools.sandbox import ExecResult
@@ -29,6 +30,10 @@ class EvalMeta(BaseModel):
     tags: list[str] = Field(default_factory=list)
     difficulty: Literal["easy", "medium", "hard"] = Field(default="medium")
     expected_status: Literal["done", "gave_up"] = Field(default="done")
+    # Стек из реестра: задаёт образ, проверку auto и рецепт задачи.
+    stack: str = Field(default="python", min_length=1, max_length=40)
+    # Куда копируются скрытые проверки: для Unity — внутрь Assets/, чтобы компилироваться вместе со скриптами.
+    hidden_dir: str = Field(default="hidden_tests", pattern=r"^[A-Za-z][\w.-]*(?:/[A-Za-z][\w.-]*)*$")
 
 
 @dataclass(frozen=True)
@@ -68,7 +73,29 @@ def load_eval_task(root: str | Path) -> EvalTask:
     if not prompt:
         raise ValueError(f"Задача {path.name}: пустая формулировка")
     meta = EvalMeta.model_validate(yaml.safe_load((path / "meta.yaml").read_text(encoding="utf-8")))
+    stacks.require(meta.stack)
     return EvalTask(path.name, path, prompt, meta)
+
+
+def eval_executor(task: EvalTask, ws: Workspace, sandbox) -> DockerExecutor:
+    """Песочница скрытой проверки: образ стека задачи, без сети."""
+    image = stacks.get(task.meta.stack).image_or(sandbox.image)
+    return DockerExecutor(ws, image, sandbox.memory, sandbox.cpus, False)
+
+
+def dry_run(tasks: list[EvalTask], default_image: str) -> list[str]:
+    """План прогона без модели и Docker: что и какой командой будет проверено."""
+    lines = []
+    for task in tasks:
+        stack = stacks.require(task.meta.stack)
+        hidden = [item for item in (task.root / "hidden_tests").rglob("*") if item.is_file()]
+        reference = ([item for item in (task.root / "reference").rglob("*") if item.is_file()]
+                     if (task.root / "reference").is_dir() else [])
+        lines.append(f"{task.id}: стек={stack.name} образ={stack.image_or(default_image)} "
+                     f"проверка={task.meta.verify!r} скрытая={task.meta.hidden_verify!r} "
+                     f"скрытых файлов={len(hidden)} → {task.meta.hidden_dir}/ эталон={len(reference)} "
+                     f"шагов≤{task.meta.max_steps}")
+    return lines
 
 
 def _copy_tree(source: Path, ws: Workspace) -> None:
@@ -93,20 +120,20 @@ def stage_eval(task: EvalTask, workspace: str | Path) -> Workspace:
 def verify_hidden(task: EvalTask, ws: Workspace, executor: DockerExecutor) -> ExecResult:
     """После работы агента добавить скрытые тесты и проверить в песочнице."""
     hidden = task.root / "hidden_tests"
-    target = ws.resolve("hidden_tests", writable=True)
-    target.mkdir(exist_ok=True)
+    target = ws.resolve(task.meta.hidden_dir, writable=True)
+    target.mkdir(parents=True, exist_ok=True)
     _copy_tree(hidden, Workspace(target))
     return executor.run(task.meta.hidden_verify, task.meta.timeout_s)
 
 
-def _file_digest(ws: Workspace) -> dict[str, str]:
+def _file_digest(ws: Workspace, hidden_dir: str = "hidden_tests") -> dict[str, str]:
     """Состояние файлов без скрытых проверок и git-метаданных."""
     result = {}
     for path in ws.root.rglob("*"):
         if not path.is_file() or path.is_symlink():
             continue
         rel = path.relative_to(ws.root).as_posix()
-        if rel.startswith("hidden_tests/") or ".git" in path.parts:
+        if rel.startswith(hidden_dir + "/") or ".git" in path.parts:
             continue
         result[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
     return result
@@ -117,24 +144,22 @@ def run_eval_task(task: EvalTask, router, role: str, data_dir: str | Path,
     """Запустить агента, затем скрытые проверки и записать измерения."""
     data = Path(data_dir).resolve()
     ws = stage_eval(task, data / "workspaces" / (task.id + "-" + uuid.uuid4().hex[:8]))
-    original = _file_digest(ws)
+    original = _file_digest(ws, task.meta.hidden_dir)
     service = TaskService(router, data)
     started = time.monotonic()
     task_id = service.run(task.prompt, role=role, max_steps=task.meta.max_steps,
                           timeout_s=task.meta.timeout_s, verify=task.meta.verify,
-                          workspace=ws.root, use_memory=use_memory)
+                          workspace=ws.root, use_memory=use_memory, stack=task.meta.stack)
     elapsed = time.monotonic() - started
     with service.store.connection() as db:
         status = db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()[0]
-    changed = _file_digest(ws) != original
+    changed = _file_digest(ws, task.meta.hidden_dir) != original
     hidden_passed = False
     if task.meta.expected_status == "gave_up":
         success = status == "gave_up"
     else:
         if status == "done" and changed:
-            sb = router.cfg.sandbox
-            executor = DockerExecutor(ws, sb.image, sb.memory, sb.cpus, False)
-            hidden_passed = verify_hidden(task, ws, executor).exit_code == 0
+            hidden_passed = verify_hidden(task, ws, eval_executor(task, ws, router.cfg.sandbox)).exit_code == 0
         success = status == "done" and changed and hidden_passed
     events = service.store.events(task_id, limit=1000)
     metrics = [json.loads(event["payload"]) for event in events

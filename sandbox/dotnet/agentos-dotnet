@@ -4,6 +4,8 @@
 #   agentos-dotnet test [папка]    restore из офлайн-источника, build -warnaserror, test
 #   agentos-dotnet build [папка]   restore и build -warnaserror
 #   agentos-dotnet selftest        то же для эталонного проекта образа
+#   agentos-dotnet test /work hidden_tests/Hidden.Tests.csproj
+#                                  явный проект или решение внутри папки (скрытые тесты evals)
 #
 # Проект копируется в /tmp: рабочая папка задачи может быть смонтирована только
 # для чтения, а bin/obj не должны попадать в папку человека.
@@ -23,9 +25,21 @@ tar -C "$source_dir" --exclude=bin --exclude=obj --exclude=.git --exclude=.vs \
     --exclude=Library --exclude=Temp --exclude=Logs -cf - . | tar -C "$copy" -xf - || exit 2
 cd "$copy" || exit 2
 
-target="$(find . -maxdepth 2 -name '*.sln' | sort | head -n 1)"
-if [ -z "$target" ]; then
-  target="$(find . -maxdepth 3 -name '*.csproj' | sort | head -n 1)"
+explicit="${3:-}"
+if [ -n "$explicit" ]; then
+  case "$explicit" in
+    /*|*..*|*\\*) echo "AGENTOS-DOTNET: error=bad-target Нужен относительный путь без .."; exit 2 ;;
+  esac
+  if [ ! -f "./$explicit" ]; then
+    echo "AGENTOS-DOTNET: error=no-project Не найден $explicit"
+    exit 2
+  fi
+  target="./$explicit"
+else
+  target="$(find . -maxdepth 2 -name '*.sln' | sort | head -n 1)"
+  if [ -z "$target" ]; then
+    target="$(find . -maxdepth 3 -name '*.csproj' | sort | head -n 1)"
+  fi
 fi
 if [ -z "$target" ]; then
   echo "AGENTOS-DOTNET: error=no-project Не найден .sln или .csproj в корне проекта."

@@ -101,3 +101,25 @@ mirror-проекте прошёл до отчёта с тестовым исп�
 `memory.py`, `code_index.py`, `recipes.py` отвечают за поиск и память. `forge.py`, `tool_forge.py`, `generated_registry.py`, `tool_lifecycle.py` — за сгенерированные инструменты. `web_tools.py`, `docs_research.py`, `cloud.py` — за внешний поиск, документы и подтверждаемое облако. `panel.py` и `panel.html` — за локальную панель. `dependencies.py` — за пакеты. `scene_tools.py`, `scene_pipeline.py`, `photo_scene.py` — за 3D. `communications.py`, `drafting.py`, `outbox.py`, `connectors.py` — за контакты и сообщения в отдельной БД.
 
 CLI сейчас содержит `run`, `run-report`, `eval`, `queue`, `skills`, `ping`, `roles`, `chat`, `bench`, `cloud`, `tools`, `tool`, `sandbox`, `panel`, `scene`, `message`. Установка: `pip install -e ".[dev]"` в `.venv` WSL. Эта команда в текущем цикле не выполнялась.
+
+## S18. C# и Unity (ветка sprint-18, 18 ноября 2026)
+
+| Задача S18 | Реализовано | Протестировано | Проверено вживую |
+|---|---|---|---|
+| T18.1 реестр стеков | код | tests/test_stacks.py | нет |
+| T18.2 образ dotnet | код | tests/test_dotnet_image.py, integration_tests/test_dotnet_image.py | 2026-11-18: sandbox build, sandbox check --all |
+| T18.3 стек csharp | код | tests/test_csharp_stack.py, integration_tests/test_csharp_e2e.py | 2026-11-18: подставная модель + настоящий dotnet |
+| T18.4 стек unity | код | tests/test_unity_stack.py, integration_tests/test_unity_compile.py | заглушки: 2026-11-18; каталог Unity: нет |
+| T18.5 правила Unity | код | tests/test_unity_rules.py | нет |
+| T18.6 mirror Unity | код | tests/test_unity_sync.py | нет |
+| T18.7 панель и CLI | код | tests/test_panel_csharp_unity.py, tests/e2e/panel_smoke.cjs | нет |
+| T18.8 evals и docs | код | tests/test_evals_csharp_unity.py, integration_tests/test_evals_csharp_unity.py | dry-run и validate: 2026-11-18; прогон с моделью: нет |
+
+Ручная проверка человеком (Definition of Done S18), отметьте дату и итог:
+
+- [ ] C#-библиотека по описанию из панели с зелёными тестами (живая модель).
+- [ ] Unity-скрипт по описанию компилируется против `unity.managed_path`
+      (строка «Источник ссылок: каталог Unity …» в журнале).
+- [ ] Перенос в Unity-проект Windows через «Применить»; `.meta` не тронуты.
+- [ ] Проект открыт в Unity без ошибок в Console; EditMode-тесты в Test Runner.
+- [ ] Поведение в игре проверено вручную (Agent-OS его не проверяет).

@@ -1,0 +1,1 @@
+В библиотеке `Kata` создайте статический класс `Kata.Intervals` с методом `public static IReadOnlyList<(int Start, int End)> Merge(IEnumerable<(int Start, int End)> items)`: объединяет пересекающиеся и соприкасающиеся отрезки [Start, End], результат отсортирован по Start. Отрезок со Start > End — `ArgumentException`, `null` — `ArgumentNullException`. Добавьте тесты xUnit.

@@ -1,0 +1,1 @@
+В библиотеке `Kata` создайте статический класс `Kata.Temperature`: `double CelsiusToFahrenheit(double celsius)` и `double FahrenheitToCelsius(double fahrenheit)`. Температура ниже абсолютного нуля (−273.15 °C, −459.67 °F) и `NaN` — `ArgumentOutOfRangeException`. Добавьте тесты xUnit.

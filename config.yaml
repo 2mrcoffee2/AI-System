@@ -94,6 +94,15 @@ dependencies:
   python: [fastapi, flask, httpx, pydantic, requests, typer, pytest]
   npm: [typescript, express, zod, vitest]
 
+# Unity (S18): по умолчанию скрипты компилируются по упрощённым заглушкам UnityEngine.
+# Каталог Unity монтируется только для чтения и только по явному разрешению;
+# задавайте его в config.local.yaml (см. docs/UNITY.md), не здесь.
+unity:
+  managed_path: null      # ...\Editor\Data\Managed\UnityEngine
+  allow_mount: false
+  allowed_roots: []       # например ['C:\Program Files\Unity\Hub\Editor']
+  version: "2022.3"
+
 workspace_root: workspace  # рабочие папки задач внутри проекта
 
 audit_log: logs/cloud_audit.jsonl

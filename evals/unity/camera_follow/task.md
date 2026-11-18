@@ -1,0 +1,1 @@
+Создайте `Game.CameraFollow : MonoBehaviour`: цель (`Transform`), смещение и скорость сглаживания в сериализуемых полях; `public void SetTarget(Transform target)`; следование в `LateUpdate` с `Vector3.Lerp` и `Time.deltaTime`, без поиска объектов каждый кадр. Если цели нет, камера стоит на месте. Проверяется компиляция против UnityEngine; поведение в игре не проверяется.
