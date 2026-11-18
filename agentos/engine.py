@@ -432,6 +432,12 @@ class TaskService:
                 verified = result.exit_code == 0 and not result.timed_out
                 if verify == "auto" and stack_spec.tests != "none":
                     verified = verified and tests and passed > 0
+                remarks = stacks.static_issues(stack_spec, ws.root) if verified else []
+                if remarks:
+                    # Статические правила стека (Unity): нарушения — замечания проверки для модели.
+                    verified = False
+                    with self.store.connection() as db:
+                        self.store._event(db, task, "static_check", {"issues": remarks[:50]})
                 if verified:
                     from .critic import review_step
                     from .orchestrator import Spec
@@ -461,6 +467,9 @@ class TaskService:
                     self.store.transition(task, "verify_failed")
                     return task
                 feedback = stacks.failure_feedback(stack_spec, result.stdout + result.stderr)
+                if remarks:
+                    feedback = (feedback or "") + "\nЗамечания правил Unity (исправь каждое):\n" + "\n".join(
+                        "- " + remark for remark in remarks[:30])
                 messages.append({"role": "user", "content": "Проверка НЕ пройдена. Исправь файлы: " + (
                     feedback if feedback is not None else json.dumps(asdict(result), ensure_ascii=False))})
                 self.store.save_checkpoint(task, step, messages)

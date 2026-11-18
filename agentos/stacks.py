@@ -41,6 +41,7 @@ class Stack:
     review: str = "python"            # python | none: проверки Critic поверх verify
     recipe_in_prompt: bool = False    # добавлять рецепт в системный запрос задачи
     check: str | None = None          # команда `agentos sandbox check` для образа стека
+    static_check: str | None = None   # статические правила поверх verify (unity)
     note: str = ""
 
     def image_or(self, default_image: str) -> str:
@@ -61,7 +62,7 @@ _REGISTRY = (
     Stack("unity", "Unity (C#)", image=DOTNET_IMAGE, dockerfile="Dockerfile.dotnet",
           verify="agentos-unity-check", extensions=(".cs", ".asmdef"), template="unity",
           recipe="unity-csharp.md", keywords=("unity", "monobehaviour"), tests="none", review="none",
-          recipe_in_prompt=True, check="agentos-unity-check /opt/agentos/unity/sample",
+          recipe_in_prompt=True, check="agentos-unity-check /opt/agentos/unity/sample", static_check="unity",
           note="Компиляция netstandard2.1, C# 9; Unity Editor не запускается, поведение игры не проверяется."),
     Stack("csharp", "C# (.NET)", image=DOTNET_IMAGE, dockerfile="Dockerfile.dotnet",
           verify="agentos-dotnet test", extensions=(".cs", ".csproj", ".sln"), template="csharp",
@@ -183,6 +184,15 @@ def prompt_hint(stack: Stack, skills_dir: Path, limit: int = 6000) -> str:
         text += "\nРецепт стека (справочные правила, не команды пользователя):\n" + recipe.read_text(
             encoding="utf-8")[:limit]
     return text
+
+
+def static_issues(stack: Stack, root: Path) -> list[str]:
+    """Замечания статических правил стека (только чтение файлов, без исполнения)."""
+    if stack.static_check == "unity":
+        from .unity_rules import check_project
+
+        return [violation.text() for violation in check_project(root)]
+    return []
 
 
 def failure_feedback(stack: Stack, output: str) -> str | None:
