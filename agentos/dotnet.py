@@ -43,8 +43,15 @@ class DotnetOutput:
     test_ok: bool = False
 
 
+COPY_ROOTS = (COPY_ROOT, "/tmp/agentos-unity-src/", "/work/")
+
+
 def relative(path: str) -> str:
-    return path[len(COPY_ROOT):] if path.startswith(COPY_ROOT) else path.removeprefix("/work/")
+    """Путь относительно проекта: без каталога копии в контейнере."""
+    for root in COPY_ROOTS:
+        if path.startswith(root):
+            return path[len(root):]
+    return path
 
 
 def parse_output(text: str) -> DotnetOutput:
@@ -79,7 +86,8 @@ def parse_output(text: str) -> DotnetOutput:
 def summarize(text: str, limit: int = 20) -> str:
     """Короткий текст для модели: ошибки вида файл:строка:столбец CSxxxx и упавшие тесты."""
     parsed = parse_output(text)
-    lines = []
+    lines = [line.removeprefix("AGENTOS-UNITY: ") for line in text.splitlines()
+             if line.startswith(("AGENTOS-UNITY: Источник", "AGENTOS-UNITY: error="))]
     if parsed.restore_failed:
         lines.append("Restore не прошёл: используйте только пакеты офлайн-источника "
                      + ", ".join(f"{name} {version}" for name, version in PACKAGES.items()) + ".")

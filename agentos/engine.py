@@ -228,6 +228,15 @@ class TaskService:
         if (sandbox_image or read_only_workspace) and isinstance(executor, DockerExecutor):
             executor = DockerExecutor(ws, sandbox_image or executor.image, sb.memory, sb.cpus,
                                       sb.allow_network, read_only_workspace=read_only_workspace)
+        if stack_spec.name == "unity":
+            # Источник ссылок задаёт только конфиг человека; модель и API на него не влияют.
+            from .unity import mounts, resolve
+
+            references = resolve(self.router.cfg, self.root)
+            if isinstance(executor, DockerExecutor):
+                executor.readonly_mounts = mounts(references)
+            with self.store.connection() as db:
+                self.store._event(db, task, "unity_check", references.status())
         register_shell_tools(reg, executor, sb.default_timeout_s, sb.max_timeout_s)
         if isinstance(executor, DockerExecutor):
             if not read_only_workspace:

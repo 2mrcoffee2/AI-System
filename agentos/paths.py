@@ -26,12 +26,15 @@ def _parts(raw: str) -> list[str]:
     return parts
 
 
-def _reject_system(drive: str, parts: list[str]) -> None:
+def _reject_system(drive: str, parts: list[str], unity_install: bool = False) -> None:
     lowered = [part.casefold() for part in parts]
     if not parts:
         raise ProjectPathError("Корень диска нельзя выбрать как проект")
     if drive == "c":
-        if lowered[0] in {"windows", "program files", "program files (x86)", "programdata"}:
+        # Единственное исключение — каталог установки Unity для монтирования только на чтение.
+        unity = (unity_install and len(lowered) >= 3 and lowered[0] in {"program files", "program files (x86)"}
+                 and lowered[1] == "unity")
+        if lowered[0] in {"windows", "program files", "program files (x86)", "programdata"} and not unity:
             raise ProjectPathError("Системная папка Windows запрещена")
         if len(lowered) >= 2 and lowered[0] == "users" and (len(lowered) == 2 or "appdata" in lowered[2:]):
             raise ProjectPathError("Домашняя или служебная папка пользователя запрещена")
@@ -48,8 +51,12 @@ def reject_redirects(path: Path) -> None:
 
 
 def to_wsl_path(raw: str, *, repo_root: str | Path | None = None,
-                data_dir: str | Path | None = None) -> Path:
-    """Преобразовать диск Windows или WSL UNC; сетевой UNC отвергнуть."""
+                data_dir: str | Path | None = None, unity_install: bool = False) -> Path:
+    """Преобразовать диск Windows или WSL UNC; сетевой UNC отвергнуть.
+
+    unity_install разрешает только `Program Files\\Unity\\<подпапка>` для ссылочных
+    сборок, которые монтируются только для чтения; остальные проверки как у проектов.
+    """
     if not raw or "\x00" in raw:
         raise ProjectPathError("Пустой или недопустимый путь")
     value = raw.strip()
@@ -57,7 +64,7 @@ def to_wsl_path(raw: str, *, repo_root: str | Path | None = None,
     if match:
         drive = match.group(1).lower()
         parts = _parts(match.group(2))
-        _reject_system(drive, parts)
+        _reject_system(drive, parts, unity_install)
         fallback = Path("/mnt") / drive / Path(*parts)
         try:
             result = subprocess.run(["wslpath", "-u", value], capture_output=True,
@@ -81,7 +88,7 @@ def to_wsl_path(raw: str, *, repo_root: str | Path | None = None,
         if len(parts) < 4 or len(parts[2]) != 1:
             raise ProjectPathError("Нужна папка внутри диска Windows")
         _parts("/".join(parts[3:]))
-        _reject_system(parts[2].lower(), parts[3:])
+        _reject_system(parts[2].lower(), parts[3:], unity_install)
     else:
         raise ProjectPathError("Нужен путь Windows вида D:\\Projects\\shop")
     if not path.is_absolute():

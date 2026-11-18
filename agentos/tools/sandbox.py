@@ -82,9 +82,12 @@ class LocalExecutor(Executor):
 
 class DockerExecutor(Executor):
     def __init__(self, ws: Workspace, image: str, memory: str = "2g", cpus: float = 2.0,
-                 allow_network: bool = False, *, read_only_workspace: bool = False):
+                 allow_network: bool = False, *, read_only_workspace: bool = False,
+                 readonly_mounts: list[tuple[Path, str]] | None = None):
         self.ws, self.image, self.memory, self.cpus, self.allow_network = ws, image, memory, cpus, allow_network
         self.read_only_workspace = read_only_workspace
+        # Дополнительные каталоги только для чтения (ссылочные сборки Unity); задаёт код, не модель.
+        self.readonly_mounts = list(readonly_mounts or [])
 
     def build_command(self, cmd: str, name: str, *,
                       readonly_mounts: list[tuple[Path, str]] | None = None,
@@ -110,7 +113,7 @@ class DockerExecutor(Executor):
                      "-e", "PYTEST_ADDOPTS=-p no:cacheprovider"]
         if not self.allow_network:
             args += ["--network", "none"]
-        for source, target in readonly_mounts or []:
+        for source, target in [*self.readonly_mounts, *(readonly_mounts or [])]:
             args += ["-v", f"{source}:{target}:ro"]
         return args + [self.image, *(executable or ["bash", "-c", cmd])]
 

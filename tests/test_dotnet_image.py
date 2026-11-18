@@ -16,7 +16,7 @@ SANDBOX = Path(__file__).parents[1] / "sandbox"
 def test_dotnet_image_is_in_build_all_and_status():
     assert ("agentos-sandbox:dotnet", "Dockerfile.dotnet") in stacks.build_images("agentos-sandbox:py", True)
     assert "agentos-sandbox:dotnet" in stacks.sandbox_images("agentos-sandbox:py")
-    assert ("agentos-sandbox:dotnet", "dotnet --version && agentos-dotnet selftest") in stacks.image_checks()
+    assert "dotnet --version && agentos-dotnet selftest" in dict(stacks.image_checks())["agentos-sandbox:dotnet"]
 
 
 @pytest.mark.security
@@ -64,7 +64,8 @@ def test_sandbox_check_runs_dotnet_in_closed_container(tmp_path, monkeypatch, ca
                                     image_exists=lambda image: True)
     assert status == 0
     (check_args, check_cmd), (net_args, net_cmd) = commands
-    assert check_cmd == "dotnet --version && agentos-dotnet selftest"
+    assert check_cmd == dict(stacks.image_checks())["agentos-sandbox:dotnet"]
+    assert "agentos-dotnet selftest" in check_cmd and "agentos-unity-check" in check_cmd
     assert net_cmd == stacks.NETWORK_PROBE
     for args in (check_args, net_args):
         assert args[args.index("--network") + 1] == "none"

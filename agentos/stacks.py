@@ -58,6 +58,11 @@ _REGISTRY = (
     Stack("build-tools", "C/C++, Rust (build-tools)", image="agentos-sandbox:build-tools",
           dockerfile="Dockerfile.build-tools", extensions=(".c", ".h", ".rs"),
           keywords=("c++", "c/c++", "cmake", "rust", "build-tools")),
+    Stack("unity", "Unity (C#)", image=DOTNET_IMAGE, dockerfile="Dockerfile.dotnet",
+          verify="agentos-unity-check", extensions=(".cs", ".asmdef"), template="unity",
+          recipe="unity-csharp.md", keywords=("unity", "monobehaviour"), tests="none", review="none",
+          recipe_in_prompt=True, check="agentos-unity-check /opt/agentos/unity/sample",
+          note="Компиляция netstandard2.1, C# 9; Unity Editor не запускается, поведение игры не проверяется."),
     Stack("csharp", "C# (.NET)", image=DOTNET_IMAGE, dockerfile="Dockerfile.dotnet",
           verify="agentos-dotnet test", extensions=(".cs", ".csproj", ".sln"), template="csharp",
           recipe="csharp-dotnet.md", keywords=("c#", "csharp", ".net", "dotnet", "xunit"),
@@ -129,12 +134,11 @@ def build_images(default_image: str, include_all: bool) -> list[tuple[str, str]]
 
 def image_checks() -> list[tuple[str, str]]:
     """(образ, команда) для `agentos sandbox check` сверх проверки Python-образа."""
-    seen, result = set(), []
+    checks: dict[str, list[str]] = {}
     for stack in _REGISTRY:
-        if stack.image and stack.check and stack.image not in seen:
-            seen.add(stack.image)
-            result.append((stack.image, stack.check))
-    return result
+        if stack.image and stack.check and stack.check not in checks.get(stack.image, []):
+            checks.setdefault(stack.image, []).append(stack.check)
+    return [(image, " && ".join(commands)) for image, commands in checks.items()]
 
 
 def sandbox_images(default_image: str) -> list[str]:

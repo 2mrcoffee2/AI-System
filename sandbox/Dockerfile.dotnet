@@ -22,11 +22,14 @@ ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
 COPY dotnet/NuGet.Config /opt/agentos/NuGet.Config
 COPY dotnet/reference/ /opt/agentos/dotnet/reference/
 COPY dotnet/agentos-dotnet /usr/local/bin/agentos-dotnet
+COPY dotnet/agentos-unity-check /usr/local/bin/agentos-unity-check
+COPY dotnet/unity-stubs/ /opt/agentos/unity/stubs-src/
+COPY dotnet/unity-sample/ /opt/agentos/unity/sample/
 
 # Наполнить офлайн-источник пакетами эталонного проекта (xUnit, Test SDK,
 # анализаторы, профиль netstandard2.1) и убедиться, что он собирается.
 RUN set -eux; \
-    chmod 0755 /usr/local/bin/agentos-dotnet; \
+    chmod 0755 /usr/local/bin/agentos-dotnet /usr/local/bin/agentos-unity-check; \
     mkdir -p /opt/agentos/nuget /opt/agentos/cli-home/.nuget/NuGet; \
     cp /opt/agentos/NuGet.Config /opt/agentos/cli-home/.nuget/NuGet/NuGet.Config; \
     cd /opt/agentos/dotnet/reference; \
@@ -35,6 +38,12 @@ RUN set -eux; \
     dotnet build Reference.sln --no-restore -warnaserror -nologo; \
     dotnet test Reference.sln --no-build --nologo; \
     find . \( -name bin -o -name obj \) -prune -exec rm -rf {} +; \
+    # Заглушки UnityEngine Agent-OS (не DLL Unity): собираются здесь в UnityEngine.dll.
+    dotnet build /opt/agentos/unity/stubs-src/UnityEngine.csproj -c Release -nologo \
+        -o /opt/agentos/unity/stubs --source https://api.nuget.org/v3/index.json; \
+    rm -rf /opt/agentos/unity/stubs-src/bin /opt/agentos/unity/stubs-src/obj; \
+    find /opt/agentos/unity/stubs -type f ! -name UnityEngine.dll -delete; \
+    agentos-unity-check /opt/agentos/unity/sample; \
     test -d /opt/agentos/cli-home/.local/share/NuGet/Migrations; \
     rm -rf /tmp/* /tmp/.[!.]* /root/.nuget /root/.local/share/NuGet; \
     chmod -R a+rX /opt/agentos

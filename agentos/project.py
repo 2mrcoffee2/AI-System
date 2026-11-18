@@ -114,13 +114,17 @@ class ProjectRegistry:
                 if mode_sync == "mirror" else str(target))
         target.mkdir(parents=True, exist_ok=True)
         if not any(target.iterdir()):
-            self._create_template(target, template, name.strip())
+            self._create_template(target, template, name.strip(), self.cfg.unity.version)
         settings = target / ".agentos" / "project.yaml"
         reject_redirects(settings)
         settings.parent.mkdir(parents=True, exist_ok=True)
         if not settings.exists():
-            settings.write_text(f"name: {name.strip()!r}\nmode: {mode_sync}\nprivacy: confidential\n",
-                                encoding="utf-8", newline="\n")
+            text = f"name: {name.strip()!r}\nmode: {mode_sync}\nprivacy: confidential\n"
+            if template == "unity":
+                from .unity import project_settings
+
+                text += project_settings(self.cfg.unity.version)
+            settings.write_text(text, encoding="utf-8", newline="\n")
         if mode_sync == "mirror":
             ProjectSync(target, work, self.data_dir / "projects" / identifier,
                         self.cfg.projects.max_sync_file_mb).sync_in()
@@ -135,7 +139,7 @@ class ProjectRegistry:
         return identifier
 
     @staticmethod
-    def _create_template(target: Path, template: str, name: str) -> None:
+    def _create_template(target: Path, template: str, name: str, unity_version: str = "2022.3") -> None:
         """Файлы шаблона; список допустимых шаблонов берётся из реестра стеков."""
         if template == "python":
             (target / "README.md").write_text(f"# {name}\n", encoding="utf-8", newline="\n")
@@ -151,6 +155,10 @@ class ProjectRegistry:
             from .dotnet import csharp_template
 
             ProjectRegistry._write_files(target, csharp_template(name))
+        elif template == "unity":
+            from .unity import template as unity_template
+
+            ProjectRegistry._write_files(target, unity_template(name, unity_version))
 
     @staticmethod
     def _write_files(target: Path, files: dict[str, str]) -> None:

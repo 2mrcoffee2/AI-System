@@ -48,6 +48,17 @@ class ProjectsCfg(BaseModel):
     sensitive_terms: list[str] = Field(default_factory=list)
 
 
+class UnityCfg(BaseModel):
+    """Ссылочные сборки Unity человека. Задаются только в config.local.yaml, не моделью и не API."""
+    # Например C:\Program Files\Unity\Hub\Editor\<версия>\Editor\Data\Managed\UnityEngine
+    managed_path: str | None = None
+    # Явное разрешение монтировать каталог в песочницу (только чтение).
+    allow_mount: bool = False
+    # Где может лежать каталог; путь вне этих корней отклоняется.
+    allowed_roots: list[str] = Field(default_factory=list)
+    version: str = "2022.3"
+
+
 class SandboxCfg(BaseModel):
     mode: Literal["docker", "local"] = "docker"   # local: БЕЗ изоляции, только если вы сами так решили
     image: str = "agentos-sandbox:py"
@@ -89,6 +100,7 @@ class Config(BaseModel):
     sandbox: SandboxCfg = Field(default_factory=SandboxCfg)
     dependencies: DependenciesCfg = Field(default_factory=DependenciesCfg)
     comfyui: ComfyUICfg = Field(default_factory=ComfyUICfg)
+    unity: UnityCfg = Field(default_factory=UnityCfg)
     telegram: TelegramCfg = Field(default_factory=TelegramCfg)
     workspace_root: str = "workspace"
     audit_log: str = "logs/cloud_audit.jsonl"
