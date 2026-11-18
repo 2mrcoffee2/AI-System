@@ -42,10 +42,13 @@ def test_image_selection_matches_legacy(text):
 
 
 def test_old_stacks_keep_verify_review_and_templates():
-    for name in ("python", "node", "build-tools"):
-        stack = stacks.require(name)
-        assert stack.verify == "python -m pytest -q -p no:cacheprovider"
-        assert stack.tests == "pytest" and stack.review == "python"
+    # Python без изменений. node и build-tools до T19.0 ошибочно запускали pytest
+    # (решение владельца после S18): их проверка проверяется в tests/test_verify_detect.py.
+    stack = stacks.require("python")
+    assert stack.verify == "python -m pytest -q -p no:cacheprovider"
+    assert stack.tests == "pytest" and stack.review == "python"
+    for name in ("node", "build-tools"):
+        assert stacks.require(name).verify.startswith("detect:") and stacks.require(name).review == "none"
     assert set(stacks.templates()) >= {"empty", "python", "node"}
     assert stacks.passed_count(stacks.get("python"), "===== 3 passed in 0.1s") == 3
     root = Path("/nonexistent")

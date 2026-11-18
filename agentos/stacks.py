@@ -54,11 +54,12 @@ _REGISTRY = (
           keywords=("3d", "blender", "openscad", "cadquery"), selectable=False,
           note="Используется разделом «3D», а не кодовыми задачами."),
     Stack("node", "Node.js", image="agentos-sandbox:node", dockerfile="Dockerfile.node",
-          extensions=(".js", ".mjs", ".cjs", ".ts"), template="node", recipe="node-typescript.md",
-          keywords=("node", "javascript", "typescript", "react", "express")),
+          verify="detect:node", extensions=(".js", ".mjs", ".cjs", ".ts"), template="node",
+          recipe="node-typescript.md", keywords=("node", "javascript", "typescript", "react", "express"),
+          tests="none", review="none"),
     Stack("build-tools", "C/C++, Rust (build-tools)", image="agentos-sandbox:build-tools",
-          dockerfile="Dockerfile.build-tools", extensions=(".c", ".h", ".rs"),
-          keywords=("c++", "c/c++", "cmake", "rust", "build-tools")),
+          dockerfile="Dockerfile.build-tools", verify="detect:build", extensions=(".c", ".h", ".rs"),
+          keywords=("c++", "c/c++", "cmake", "rust", "build-tools"), tests="none", review="none"),
     Stack("unity", "Unity (C#)", image=DOTNET_IMAGE, dockerfile="Dockerfile.dotnet",
           verify="agentos-unity-check", extensions=(".cs", ".asmdef"), template="unity",
           recipe="unity-csharp.md", keywords=("unity", "monobehaviour"), tests="none", review="none",
@@ -148,6 +149,52 @@ def sandbox_images(default_image: str) -> list[str]:
 
 
 TEST_PACKAGES = re.compile(r"xunit|nunit|Microsoft\.NET\.Test\.Sdk", re.IGNORECASE)
+# Сборка в копии /tmp: рабочая папка задачи может быть только для чтения.
+BUILD_COPY = "rm -rf /tmp/agentos-build && cp -a /work/. /tmp/agentos-build && cd /tmp/agentos-build && "
+NO_VERIFY = {
+    "node": "В package.json нет скрипта test. Добавьте \"scripts\": {\"test\": \"node --test\"} (или свой тест-раннер) "
+            "и тесты; без проверки задача не будет засчитана.",
+    "build": "Нет Makefile, CMakeLists.txt или Cargo.toml. Добавьте сборку (и цель test, если есть тесты); "
+             "без проверки задача не будет засчитана.",
+}
+
+
+def _read_small(path: Path, limit: int = 256_000) -> str | None:
+    if not path.is_file() or path.is_symlink() or path.stat().st_size > limit:
+        return None
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def verify_command(stack: Stack, root: Path) -> str | None:
+    """Команда проверки auto для стека и проекта; None — проверка не задана (не зелёный статус)."""
+    if stack.verify == "detect:node":
+        import json
+
+        text = _read_small(root / "package.json")
+        try:
+            script = (json.loads(text).get("scripts") or {}).get("test") if text else None
+        except (ValueError, AttributeError):
+            script = None
+        if not isinstance(script, str) or not script.strip() or "no test specified" in script:
+            return None
+        return "npm test --silent"
+    if stack.verify == "detect:build":
+        if (root / "CMakeLists.txt").is_file():
+            return ("cmake -S /work -B /tmp/agentos-cmake -DCMAKE_BUILD_TYPE=Debug && cmake --build /tmp/agentos-cmake"
+                    " && ctest --test-dir /tmp/agentos-cmake --output-on-failure")
+        makefile = next((name for name in ("Makefile", "makefile", "GNUmakefile") if (root / name).is_file()), None)
+        if makefile:
+            text = _read_small(root / makefile) or ""
+            test = " && make test" if re.search(r"^test\s*:", text, re.MULTILINE) else ""
+            return BUILD_COPY + "make" + test
+        if (root / "Cargo.toml").is_file():
+            return "CARGO_TARGET_DIR=/tmp/agentos-cargo cargo test --offline"
+        return None
+    return stack.verify
+
+
+def missing_verify_hint(stack: Stack) -> str:
+    return NO_VERIFY.get(stack.verify.removeprefix("detect:"), "Проверка для стека не задана.")
 
 
 def has_tests(stack: Stack, root: Path) -> bool:

@@ -416,10 +416,20 @@ class TaskService:
                                          "В рабочей папке пока нет результата. Создайте файлы инструментами и запустите проверку."})
                         self.store.save_checkpoint(task, step, messages)
                         continue
-                verify_cmd = stack_spec.verify if verify == "auto" else verify
+                verify_cmd = stacks.verify_command(stack_spec, ws.root) if verify == "auto" else verify
                 if cancel_event is not None and cancel_event.is_set():
                     self.store.transition(task, "cancelled")
                     return task
+                if verify_cmd is None:
+                    # Проверки нет: честный статус «проверка не задана», а не зелёный.
+                    verify_attempts += 1
+                    if verify_attempts >= max_verify_attempts:
+                        self.store.transition(task, "unverified")
+                        return task
+                    messages.append({"role": "user", "content": "Проверка не задана. "
+                                     + stacks.missing_verify_hint(stack_spec)})
+                    self.store.save_checkpoint(task, step, messages)
+                    continue
                 action = self.store.begin_action(task, {"stage": "verify", "step": step, "command": verify_cmd})
                 result = executor.run(verify_cmd, min(sb.default_timeout_s, max(1, int(timeout_s - (time.monotonic()-started)))))
                 self.store.finish_action(action, asdict(result))

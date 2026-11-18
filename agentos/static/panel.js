@@ -19,13 +19,13 @@ export function on(name, handler) { bus.addEventListener(name, event => handler(
 export const statusNames = {
   queued: 'В очереди', running: 'Выполняется', awaiting_approval: 'Ждёт вашего решения',
   cancel_requested: 'Отмена запрошена', done: 'Готово', completed: 'Готово', error: 'Ошибка',
-  failed: 'Ошибка', verify_failed: 'Проверка не пройдена', interrupted: 'Прервано',
+  failed: 'Ошибка', verify_failed: 'Проверка не пройдена', unverified: 'Проверка не задана', interrupted: 'Прервано',
   cancelled: 'Отменено', budget_steps: 'Лимит шагов', budget_time: 'Лимит времени',
   context_exhausted: 'Контекст исчерпан', paused: 'Пауза', pause_requested: 'Пауза запрошена',
   stuck: 'Задача зациклилась', gave_up: 'Агент остановился',
 };
 export const ACTIVE = ['queued', 'running', 'awaiting_approval', 'cancel_requested', 'pause_requested'];
-export const FAILED = ['error', 'failed', 'verify_failed', 'interrupted', 'budget_steps', 'budget_time',
+export const FAILED = ['error', 'failed', 'verify_failed', 'unverified', 'interrupted', 'budget_steps', 'budget_time',
   'context_exhausted', 'stuck', 'gave_up'];
 export function statusLabel(value) { return statusNames[value] || value || '—'; }
 

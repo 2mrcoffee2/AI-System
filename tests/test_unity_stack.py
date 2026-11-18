@@ -193,3 +193,36 @@ def test_engine_mounts_configured_unity_dir(tmp_path, monkeypatch):
     service = TaskService(Model(), tmp_path / "data")
     service.run("Скрипт", executor_factory=Executor, stack="unity", use_memory=False, max_steps=6)
     assert any(f"{managed}:/unity-managed:ro" in args for args in runs)
+
+
+@pytest.mark.security
+def test_program_files_exception_only_for_read_only_reference_mount(tmp_path, monkeypatch):
+    """Ответ владельца после S18: исключение только для монтирования сборок Unity, не для проектов."""
+    import re as regex
+    from pathlib import Path
+
+    from agentos.state import Store
+
+    monkeypatch.setattr("agentos.paths.Path.is_mount", lambda self: True)
+    registry = ProjectRegistry(Store(tmp_path / "state.sqlite"), tmp_path, config())
+    for raw in (MANAGED, ROOT, r"C:\Program Files\Unity\Hub\Editor\2022.3\Editor\Data\Managed",
+                r"C:\Program Files\Microsoft Visual Studio\x", r"C:\Program Files (x86)\Steam\games"):
+        with pytest.raises(ProjectPathError):
+            registry.allow_root(raw)
+        with pytest.raises(ProjectPathError):
+            registry.add("x", raw)
+        with pytest.raises(ProjectPathError):
+            to_wsl_path(raw)
+    for raw in (r"C:\Program Files\Microsoft Visual Studio\x", r"C:\Program Files (x86)\Steam\games",
+                r"C:\Program Files\UnityHelper\x", r"C:\Program Files\Unity"):
+        with pytest.raises(ProjectPathError):
+            to_wsl_path(raw, unity_install=True)
+    callers = [str(path.relative_to(Path(stacks.__file__).parent)) for path in Path(stacks.__file__).parent.rglob("*.py")
+               if "unity_install=True" in path.read_text(encoding="utf-8")]
+    assert callers == ["unity.py"]
+    source = Path(unity.__file__).read_text(encoding="utf-8")
+    assert regex.search(r"return \[\(references\.path, MOUNT_TARGET\)\]", source)
+    executor = DockerExecutor(Workspace(tmp_path / "w"), "agentos-sandbox:dotnet",
+                              readonly_mounts=[(tmp_path, unity.MOUNT_TARGET)])
+    args = executor.build_command("x", "n")
+    assert f"{tmp_path}:{unity.MOUNT_TARGET}:ro" in args
