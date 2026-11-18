@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import subprocess
+from contextlib import nullcontext
 from io import BytesIO
 from typing import Literal
 from urllib.parse import urlsplit
@@ -110,6 +111,13 @@ class PanelMedia:
     def workspace(self, task_id):
         return Workspace(self.worker.data_dir / "runs" / task_id / "media")
 
+    def unload_ollama(self) -> list[str] | str:
+        """Выгрузить модели Ollama перед кадром; недоступная Ollama не мешает генерации."""
+        try:
+            return self.worker.gpu.unload_ollama()
+        except (httpx.HTTPError, ValueError) as error:
+            return f"не выгружено: {type(error).__name__}"
+
     @property
     def result_limit(self) -> int:
         """Лимит готового PNG из comfyui.max_result_mb; референсы ограничены MAX_UPLOAD (2 МБ)."""
@@ -152,22 +160,34 @@ class PanelMedia:
             adapter = self.image_provider({**job, "prompt": task["request"]}, project, reference)
             if adapter.external and adapter.destination != job.get("destination"):
                 raise PermissionError("Адрес провайдера изменился. Нужно новое согласие.")
-            stage("generate")
-            action = self.worker.store.begin_action(task_id, {"stage": "image_generate", "provider": job["provider"]})
-            if adapter.external:
-                self.event(task_id, "image_transfer", {
-                    "provider": job["provider"], "prompt_sha256": hashlib.sha256(task["request"].encode()).hexdigest(),
-                    "has_reference": reference is not None,
-                })
-            if hasattr(adapter, "generate_job"):
-                validate_art_request(task["request"], job.get("adult_fictional", False))
-                generated, mime = adapter.generate_job(
-                    task["request"], reference, job.get("options", {}), cancel, self.worker.stop_event,
-                    lambda component, payload: self.event(task_id, component, payload))
-            else:
-                generated, mime = adapter.generate(task["request"], reference,
-                                                   os.getenv(adapter.key_env) if adapter.key_env else None)
-            self.worker.store.finish_action(action, {"ok": True})
+            local = not adapter.external
+            # Локальный генератор занимает видеопамять: ждём задачи с моделью Ollama и выгружаем её модели.
+            gpu = (self.worker.gpu.image_work(
+                on_wait=lambda reason: self.event(task_id, "stage", {"stage": "gpu_wait", "reason": reason}),
+                cancel=cancel) if local else nullcontext())
+            with gpu:
+                if local:
+                    self.event(task_id, "gpu_prepare", {"ollama_unloaded": self.unload_ollama()})
+                stage("generate")
+                action = self.worker.store.begin_action(task_id, {"stage": "image_generate", "provider": job["provider"]})
+                if adapter.external:
+                    self.event(task_id, "image_transfer", {
+                        "provider": job["provider"], "prompt_sha256": hashlib.sha256(task["request"].encode()).hexdigest(),
+                        "has_reference": reference is not None,
+                    })
+                try:
+                    if hasattr(adapter, "generate_job"):
+                        validate_art_request(task["request"], job.get("adult_fictional", False))
+                        generated, mime = adapter.generate_job(
+                            task["request"], reference, job.get("options", {}), cancel, self.worker.stop_event,
+                            lambda component, payload: self.event(task_id, component, payload))
+                    else:
+                        generated, mime = adapter.generate(task["request"], reference,
+                                                           os.getenv(adapter.key_env) if adapter.key_env else None)
+                finally:
+                    if local and hasattr(adapter, "free"):
+                        self.event(task_id, "gpu_release", {"comfyui_freed": adapter.free()})
+                self.worker.store.finish_action(action, {"ok": True})
             stage("prepare_result")
             png = decode_bitmap(generated, mime, max_bytes=self.result_limit)
             with Image.open(BytesIO(png), formats=["PNG"]) as image:
@@ -187,7 +207,10 @@ class PanelMedia:
             raise RuntimeError("Требуются локальная Ollama и Docker-образ 3D")
         cfg = router.cfg.model_copy(deep=True)
         cfg.cloud.enabled = False
-        with httpx.Client(trust_env=False) as client:
+        def on_wait(reason):
+            self.event(task["id"], "stage", {"stage": "gpu_wait", "reason": reason})
+
+        with self.worker.gpu.model_work(on_wait=on_wait, cancel=cancel), httpx.Client(trust_env=False) as client:
             return self.render_scene(task, job, reference, artifacts, stage, cancel, Router(cfg, client))
 
     def render_scene(self, task, job, reference, artifacts, stage, cancel, router):

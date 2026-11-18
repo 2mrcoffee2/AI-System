@@ -33,6 +33,7 @@ from pydantic import BaseModel, Field
 from . import stacks
 from .conversations import History, fingerprint
 from .engine import HANDLED_ERRORS, ApprovalPending, TaskService
+from .gpu import GpuCoordinator
 from .panel_history import history_routes
 from .panel_media import PanelMedia, installed_roles, local_ollama, media_routes
 from .panel_system import system_routes
@@ -152,6 +153,7 @@ class PanelWorker:
         self.last_poll_at: str | None = None
         self.claim_error = False
         self.active_task_id: str | None = None
+        self.gpu = GpuCoordinator(data_dir, router.cfg.ollama.base_url)
         self.media = PanelMedia(self, image_providers)
 
     def start(self) -> None:
@@ -452,10 +454,12 @@ class PanelWorker:
             messages = [{"role": "system", "content": "Ответь пользователю. Не раскрывай скрытые рассуждения."}]
             messages += ProjectMemory(self.store).context(row["project_id"], row["chat_id"], row["request"])
             messages += history.context(row["chat_id"], through_task=task_id)
-            action = self.store.begin_action(task_id, {"stage": "model", "role": job["role"]})
-            reply = TaskService(self.router, self.data_dir)._observed_chat(
-                task_id, job["role"], messages, num_predict=2048)
-            self.store.finish_action(action, {"message": {"role": "assistant", "content": reply.content}})
+            with self.gpu.model_work(on_wait=lambda reason: self.media.event(
+                    task_id, "stage", {"stage": "gpu_wait", "reason": reason}), cancel=cancel):
+                action = self.store.begin_action(task_id, {"stage": "model", "role": job["role"]})
+                reply = TaskService(self.router, self.data_dir)._observed_chat(
+                    task_id, job["role"], messages, num_predict=2048)
+                self.store.finish_action(action, {"message": {"role": "assistant", "content": reply.content}})
             if cancel.is_set() or self.stop_event.is_set():
                 return
             self.store.transition(task_id, "done", expected={"running"})

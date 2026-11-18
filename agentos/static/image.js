@@ -308,7 +308,10 @@ function tile(item) {
       }).catch(() => frame.replaceChildren(el('span', {class: 'hint', text: 'нет файла'})));
     }
   } else if (ACTIVE.includes(item.status)) {
-    caption = item.status === 'queued' ? 'в очереди' : 'идёт · ' + (item.current_action?.stage === 'prepare_result' ? 'сохранение' : 'генерация');
+    const stage = item.current_action?.stage;
+    caption = item.status === 'queued' ? 'в очереди'
+      : stage === 'gpu_wait' ? 'ждёт GPU · ' + (item.current_action.reason || 'видеопамять занята')
+        : 'идёт · ' + (stage === 'prepare_result' ? 'сохранение' : 'генерация');
     frame.append(el('span', {class: 'hint', text: statusLabel(item.status)}), el('div', {class: 'progress', 'aria-hidden': 'true'}, el('span')));
   } else {
     caption = FAILED.includes(item.status) ? 'ошибка' + (item.error_type ? ' · ' + item.error_type : '') : statusLabel(item.status);

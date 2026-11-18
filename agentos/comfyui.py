@@ -229,6 +229,15 @@ class ComfyUIProvider:
     def save_node(graph) -> str:
         return next(key for key, node in graph.items() if node["class_type"] == "SaveImage")
 
+    def free(self) -> bool:
+        """Попросить ComfyUI выгрузить модели и освободить видеопамять после кадра."""
+        try:
+            with self.client() as client:
+                response = client.post("/free", json={"unload_models": True, "free_memory": True})
+                return response.status_code < 400
+        except httpx.HTTPError:
+            return False
+
     def cancel(self, client, identifier):
         # Современный API атомарно отменяет указанный ID. На старых серверах
         # удаляем только pending ID, глобальный interrupt затронул бы чужую работу.

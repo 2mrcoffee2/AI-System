@@ -136,7 +136,22 @@ class TaskService:
         self.root = Path(data_dir or os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser().resolve()
         self.store = Store(self.root / "state.sqlite")
 
-    def run(self, request="", criteria="", role="coder", max_steps=24, timeout_s=1800,
+    def run(self, *args, **kwargs):
+        """Выполнить задачу, удерживая разделяемую блокировку GPU (генерация ComfyUI ждёт её конца)."""
+        from .gpu import GpuCoordinator
+
+        ollama = getattr(getattr(getattr(self.router, "cfg", None), "ollama", None), "base_url", None)
+        resume = kwargs.get("resume")
+
+        def waiting(reason):
+            if resume:
+                with self.store.connection() as db:
+                    self.store._event(db, resume, "gpu_wait", {"reason": reason})
+
+        with GpuCoordinator(self.root, ollama).model_work(on_wait=waiting, cancel=kwargs.get("cancel_event")):
+            return self._run(*args, **kwargs)
+
+    def _run(self, request="", criteria="", role="coder", max_steps=24, timeout_s=1800,
             executor_factory=None, verify="auto", max_verify_attempts=3, resume=None,
             autonomy="autonomous-in-sandbox", confirm=None, workspace=None, think=None,
             use_memory=True, web_client=None, cancel_event=None, interrupt_event=None,
