@@ -8,7 +8,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 STATES = frozenset(["queued", "running", "awaiting_approval", "pause_requested", "cancel_requested", "paused", "interrupted", "completed", "failed", "cancelled", "done", "gave_up", "verify_failed", "unverified", "stuck", "budget_steps", "budget_time", "context_exhausted", "error"])
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
+_CHANGES: dict[str, int] = {}
+INDEXES = (
+    "CREATE INDEX IF NOT EXISTS actions_task ON actions(task_id,status)",
+    "CREATE INDEX IF NOT EXISTS tasks_project_created ON tasks(project_id,created)",
+    "CREATE INDEX IF NOT EXISTS tasks_status_created ON tasks(status,created)",
+    "CREATE INDEX IF NOT EXISTS tasks_created ON tasks(created)",
+    "CREATE INDEX IF NOT EXISTS project_audit_project ON project_audit(project_id,id)",
+)
 TRANSITIONS = {
     "queued": {"running", "cancelled"},
     "running": STATES - {"queued"},
@@ -129,6 +137,9 @@ class Store:
             if "options" not in panel_columns:
                 db.execute("ALTER TABLE panel_jobs ADD COLUMN options TEXT NOT NULL DEFAULT '{}'")
             db.execute("CREATE INDEX IF NOT EXISTS events_task_sequence ON events(task_id,sequence)")
+            # T19.6 (схема 13): карточка и журнал задачи искали действия полным просмотром таблицы.
+            for statement in INDEXES:
+                db.execute(statement)
             from .conversations import migrate
             migrate(db)
             db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
@@ -142,8 +153,15 @@ class Store:
         try:
             with db:
                 yield db
+            if db.total_changes:
+                # T19.6: после фиксации записи — сигнал SSE этого процесса, что пора читать базу.
+                _CHANGES[str(self.path)] = _CHANGES.get(str(self.path), 0) + 1
         finally:
             db.close()
+
+    def change_tick(self) -> int:
+        """Счётчик записей в базу этим процессом; другие процессы его не меняют."""
+        return _CHANGES.get(str(self.path), 0)
 
     @staticmethod
     def now():

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import gzip
 import hashlib
 import hmac
 import json
@@ -14,6 +15,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
@@ -23,9 +25,9 @@ from urllib.parse import urlsplit
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import (
-    FileResponse,
     HTMLResponse,
     JSONResponse,
+    Response,
     StreamingResponse,
 )
 from pydantic import BaseModel, Field
@@ -57,6 +59,35 @@ PAGE_POLICY = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src
 
 
 APPROVAL_MAX_AGE_S = 24 * 3600
+SSE_PAGE, SSE_TICK_S, SSE_FALLBACK_S = 100, 0.05, 0.5
+GZIP_MIN_BYTES = 1024
+_STATIC_CACHE: dict[str, tuple[tuple[int, int], str, bytes, bytes]] = {}
+
+
+def _static_entry(path: Path) -> tuple[str, bytes, bytes]:
+    """Содержимое, ETag и gzip файла панели; пересчёт только при смене размера или mtime."""
+    stat = path.stat()
+    key = (stat.st_mtime_ns, stat.st_size)
+    cached = _STATIC_CACHE.get(str(path))
+    if cached is None or cached[0] != key:
+        raw = path.read_bytes()
+        etag = '"' + hashlib.sha256(raw).hexdigest()[:32] + '"'
+        cached = (key, etag, raw, gzip.compress(raw, 6, mtime=0))
+        _STATIC_CACHE[str(path)] = cached
+    return cached[1], cached[2], cached[3]
+
+
+def static_response(request: Request, path: Path, media_type: str, headers: dict[str, str]) -> Response:
+    """T19.6: ETag и If-None-Match (304) плюс gzip, если клиент его принимает. Cache-Control: no-cache
+    остаётся: браузер каждый раз сверяется с сервером, но тело получает только после изменения файла."""
+    etag, raw, packed = _static_entry(path)
+    headers = {**headers, "ETag": etag, "Vary": "Accept-Encoding"}
+    if etag in {item.strip() for item in request.headers.get("if-none-match", "").split(",")}:
+        return Response(status_code=304, headers=headers)
+    accepts = "gzip" in request.headers.get("accept-encoding", "").lower()
+    if accepts and len(raw) >= GZIP_MIN_BYTES:
+        return Response(packed, media_type=media_type, headers={**headers, "Content-Encoding": "gzip"})
+    return Response(raw, media_type=media_type, headers=headers)
 
 
 STALE_MESSAGES = {
@@ -582,20 +613,20 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
     app.include_router(system_routes(worker, authorize))
 
     @app.get("/", response_class=HTMLResponse)
-    def page() -> HTMLResponse:
-        return HTMLResponse((Path(__file__).parent / "panel.html").read_text(encoding="utf-8"),
-                            headers={"Content-Security-Policy": PAGE_POLICY, "Cache-Control": "no-cache",
-                                     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"})
+    def page(request: Request) -> Response:
+        return static_response(request, Path(__file__).parent / "panel.html", "text/html; charset=utf-8",
+                               {"Content-Security-Policy": PAGE_POLICY, "Cache-Control": "no-cache",
+                                "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"})
 
     @app.get("/static/{name:path}", include_in_schema=False)
-    def static_file(name: str):
+    def static_file(name: str, request: Request):
         """Отдать файл статики панели по белому списку имён, без выхода из каталога."""
         match = STATIC_NAME.fullmatch(name)
         target = STATIC_DIR / name
         if not match or target.is_symlink() or not target.is_file():
             raise HTTPException(404, "Файл не найден")
-        return FileResponse(target, media_type=STATIC_TYPES[match.group(1)],
-                            headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
+        return static_response(request, target, STATIC_TYPES[match.group(1)],
+                               {"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
 
     @app.get("/stacks", dependencies=[Depends(authorize)])
     def stack_list() -> dict:
@@ -827,13 +858,23 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             raise HTTPException(404, "Задача не найдена") from error
 
         async def stream():
-            cursor = max(after, 0)
+            # T19.6: база читается сразу после записи этим процессом (счётчик в памяти, проверка
+            # раз в 50 мс) и не реже раза в 0.5 с — для записей других процессов, как раньше.
+            # Накопившиеся события уходят страницами по 100 одним блоком, без паузы между страницами.
+            cursor, seen, last_read = max(after, 0), None, 0.0
             while not worker.stop_event.is_set() and not await request.is_disconnected():
-                rows = worker.store.events(task_id, after=cursor, limit=100)
-                for row in rows:
-                    cursor = row["sequence"]
-                    yield f"id: {cursor}\nevent: update\ndata: {json.dumps(row, ensure_ascii=False)}\n\n"
-                await asyncio.sleep(0.5)
+                tick = worker.store.change_tick()
+                if tick != seen or time.monotonic() - last_read >= SSE_FALLBACK_S:
+                    seen, last_read = tick, time.monotonic()
+                    rows = worker.store.events(task_id, after=cursor, limit=SSE_PAGE)
+                    if rows:
+                        cursor = rows[-1]["sequence"]
+                        yield "".join(f"id: {row['sequence']}\nevent: update\n"
+                                      f"data: {json.dumps(row, ensure_ascii=False)}\n\n" for row in rows)
+                        if len(rows) == SSE_PAGE:
+                            seen = None  # следующая страница — сразу
+                            continue
+                await asyncio.sleep(SSE_TICK_S)
 
         return StreamingResponse(stream(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store"})

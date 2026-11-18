@@ -48,7 +48,8 @@ def test_panel_task_cancel_and_journal_survive_restart(tmp_path):
         await response.body_iterator.aclose()
         return event
 
-    event = asyncio.run(first_event())
+    # T19.6: один блок потока может нести несколько сообщений SSE; берём первое.
+    event = asyncio.run(first_event()).split("\n\n", 1)[0]
     payload = json.loads(event.split("data: ", 1)[1])
     assert json.loads(payload["payload"])["status"] == "queued"
 

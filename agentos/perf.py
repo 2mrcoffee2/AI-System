@@ -273,6 +273,47 @@ def sqlite_ops(*, source: str, count: int = 1000) -> list[Measurement]:
             Measurement("sqlite", "чтение задачи", _ms(read), "мс", source)]
 
 
+# Запросы панели на большой базе (T19.6): список задач проекта, карточка задачи, журнал действий.
+PANEL_QUERIES = {
+    "список задач проекта (50 новых)": (
+        ("SELECT id,request,status,created,project_id,kind,chat_id,archived FROM tasks "
+         "WHERE project_id=? AND kind='code' AND archived=0 ORDER BY created DESC, rowid DESC LIMIT 50"), "project"),
+    "карточка задачи: план и активное действие": (
+        ("SELECT (SELECT result FROM actions WHERE task_id=?1 AND status='finished' "
+         "AND json_extract(payload,'$.stage')='plan' ORDER BY rowid DESC LIMIT 1), "
+         "(SELECT payload FROM actions WHERE task_id=?1 AND status='running' ORDER BY rowid DESC LIMIT 1)"), "task"),
+    "журнал действий задачи (200)": (
+        "SELECT id,payload,status FROM actions WHERE task_id=? ORDER BY rowid DESC LIMIT 200", "task"),
+    "занят ли проект (активная задача)": (
+        "SELECT 1 FROM tasks WHERE project_id=? AND status IN ('running','awaiting_approval') LIMIT 1", "project"),
+}
+
+
+def sqlite_queries(*, source: str, tasks: int = 3000, actions_per_task: int = 30, repeats: int = 200,
+                   path: Path | None = None) -> list[Measurement]:
+    """Время запросов панели на синтетической базе: tasks задач в 10 проектах, actions_per_task действий."""
+    from .state import Store
+
+    with tempfile.TemporaryDirectory(prefix="agentos-perf-") as directory:
+        store = Store(path or Path(directory) / "state.sqlite")
+        with store.connection() as db:
+            db.executemany("INSERT INTO tasks(id,request,criteria,status,created,project_id,kind) VALUES(?,?,?,?,?,?,?)",
+                           [(f"t{index}", "x", "", "done", f"2026-01-01T00:{index // 60 % 60:02d}:{index % 60:02d}.{index:06d}",
+                             f"p{index % 10}", "code") for index in range(tasks)])
+            db.executemany("INSERT INTO actions(id,task_id,payload,status,result) VALUES(?,?,?,?,?)",
+                           [(f"a{task}-{index}", f"t{task}", '{"stage": "model"}' if index else '{"stage": "plan"}',
+                             "finished", '{"plan": "p"}') for task in range(tasks) for index in range(actions_per_task)])
+        rows = []
+        with store.connection() as db:
+            for name, (sql, kind) in PANEL_QUERIES.items():
+                started = time.perf_counter()
+                for index in range(repeats):
+                    db.execute(sql, (f"p{index % 10}" if kind == "project" else f"t{(index * 37) % tasks}",)).fetchall()
+                rows.append(Measurement("sqlite", f"{name}, база {tasks} задач / {tasks * actions_per_task} действий",
+                                        round((time.perf_counter() - started) / repeats * 1000, 3), "мс", source))
+    return rows
+
+
 def panel_load(*, source: str, requests: int = 20) -> list[Measurement]:
     """Размер страницы и статики (как есть и gzip) и время ответа API без сети."""
     from fastapi.testclient import TestClient
@@ -298,7 +339,15 @@ def panel_load(*, source: str, requests: int = 20) -> list[Measurement]:
                 response = client.get(path, headers={**headers, "Accept-Encoding": "gzip"})
                 transferred += int(response.headers.get("content-length") or len(response.content))
         per_page = (time.perf_counter() - started) / requests
-    return [Measurement("панель", "своя статика (html, css, js) без сжатия", round(own / 1024, 1), "КБ", source),
+        # Повторная загрузка: браузер присылает ETag; неизменённые файлы — 304 без тела.
+        tags = {path: client.get(path, headers=headers).headers.get("etag") for path in paths}
+        repeat = 0
+        for path in paths:
+            response = client.get(path, headers={**headers, "Accept-Encoding": "gzip",
+                                                 **({"If-None-Match": tags[path]} if tags[path] else {})})
+            repeat += len(response.content)
+    return [Measurement("панель", "повторная загрузка страницы (тела ответов)", round(repeat / 1024, 1), "КБ", source),
+Measurement("панель", "своя статика (html, css, js) без сжатия", round(own / 1024, 1), "КБ", source),
             Measurement("панель", "своя статика, gzip", round(own_gz / 1024, 1), "КБ", source),
             Measurement("панель", "передано при загрузке страницы (без Three.js)", round(transferred / requests / 1024, 1), "КБ", source),
             Measurement("панель", "Three.js без сжатия / gzip", round(vendor_size / 1024, 1), "КБ", source,
