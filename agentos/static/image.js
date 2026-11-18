@@ -227,18 +227,15 @@ async function enqueueSeries(current, prompt, base, count, firstSeed) {
   if (current.external && !confirm('Передать запрос во внешний сервис ' + current.destination + '?\n\n' + prompt)) return;
   ui.submit.disabled = true;
   const project = state.projectId;
-  let created = 0;
   try {
-    for (let index = 0; index < count; index++) {
-      const options = current.id === 'comfyui' ? {...base, seed: firstSeed === null ? randomSeed() : firstSeed + index} : {};
-      await postJson('/images/tasks', {provider: current.id, confirmed: Boolean(current.external), prompt, options,
-        project_id: project, adult_fictional: current.id === 'comfyui' && ui.adult.checked});
-      created++;
-    }
+    // Серия ставится одним запросом: backend сохраняет seed каждого кадра (seed первого + i).
+    const options = current.id === 'comfyui' ? {...base, seed: firstSeed === null ? randomSeed() : firstSeed} : {};
+    await postJson('/images/tasks', {provider: current.id, confirmed: Boolean(current.external), prompt, options,
+      project_id: project, series: current.id === 'comfyui' ? count : 1,
+      adult_fictional: current.id === 'comfyui' && ui.adult.checked});
     toast(count > 1 ? 'Серия из ' + count + ' кадров поставлена в очередь' : 'Кадр поставлен в очередь');
   } catch (error) {
     showError(error);
-    if (created) toast('Поставлено ' + created + ' из ' + count + ' кадров', 'error');
   } finally { ui.submit.disabled = false; }
   refreshQueue();
   if (project === state.projectId) loadGallery();
@@ -282,8 +279,15 @@ function renderGallery() {
   const current = gallery.find(item => item.id === selected);
   const can = current && hasImage(current);
   const mirror = currentProject()?.mode_sync === 'mirror' && current?.project_id === state.projectId;
-  ui.gallery.replaceChildren(head, grid, el('div', {class: 'actions'},
-    el('button', {type: 'button', class: 'btn btn-outline', text: 'Повторить с тем же seed', disabled: !can || !current.media_result?.parameters?.seed, onclick: () => repeat(current, true)}),
+  const series = current?.series;
+  const seriesActive = series && gallery.some(item => item.series?.id === series.id && ACTIVE.includes(item.status));
+  const params = current?.media_result?.parameters;
+  ui.gallery.replaceChildren(head, grid,
+    params ? el('details', {class: 'more'}, el('summary', {text: 'Параметры кадра' + (series ? ' · кадр ' + (series.index + 1) + ' из ' + series.size : '')}),
+      el('pre', {text: JSON.stringify(params, null, 2)})) : null,
+    el('div', {class: 'actions'},
+    seriesActive ? el('button', {type: 'button', class: 'btn btn-danger', text: 'Отменить серию', onclick: () => cancelSeries(series.id)}) : null,
+    el('button', {type: 'button', class: 'btn btn-outline', text: 'Повторить с тем же seed', disabled: !can || params?.seed == null, onclick: () => repeat(current, true)}),
     el('button', {type: 'button', class: 'btn btn-outline', text: 'Вариации', disabled: !can, onclick: () => repeat(current, false)}),
     el('button', {type: 'button', class: 'btn btn-outline', text: 'Скачать', disabled: !can, onclick: () => download(current)}),
     el('button', {type: 'button', class: 'btn btn-danger', text: 'Удалить', disabled: !can, onclick: () => remove(current)}),
@@ -309,10 +313,17 @@ function tile(item) {
     }
   } else if (ACTIVE.includes(item.status)) {
     const stage = item.current_action?.stage;
+    const steps = item.progress && item.progress.max ? item.progress : null;
     caption = item.status === 'queued' ? 'в очереди'
       : stage === 'gpu_wait' ? 'ждёт GPU · ' + (item.current_action.reason || 'видеопамять занята')
-        : 'идёт · ' + (stage === 'prepare_result' ? 'сохранение' : 'генерация');
-    frame.append(el('span', {class: 'hint', text: statusLabel(item.status)}), el('div', {class: 'progress', 'aria-hidden': 'true'}, el('span')));
+        : stage === 'prepare_result' ? 'идёт · сохранение'
+          : steps ? 'идёт · ' + steps.value + ' из ' + steps.max + ' шагов' : 'идёт · генерация';
+    const bar = el('span');
+    const progress = el('div', {class: 'progress' + (steps ? ' determinate' : ''), role: steps ? 'progressbar' : null,
+      'aria-valuemin': steps ? '0' : null, 'aria-valuemax': steps ? String(steps.max) : null,
+      'aria-valuenow': steps ? String(steps.value) : null, 'aria-hidden': steps ? null : 'true'}, bar);
+    if (steps) bar.style.width = Math.round(100 * steps.value / steps.max) + '%';
+    frame.append(el('span', {class: 'hint', text: statusLabel(item.status)}), progress);
   } else {
     caption = FAILED.includes(item.status) ? 'ошибка' + (item.error_type ? ' · ' + item.error_type : '') : statusLabel(item.status);
     frame.append(el('span', {class: 'hint', text: item.status === 'done' ? 'файл удалён' : statusLabel(item.status)}));
@@ -330,6 +341,16 @@ async function repeat(item, sameSeed) {
   if (current.id === 'comfyui' && !ui.adult.checked) { ui.adult.focus(); toast('Подтвердите условие о персонажах в форме', 'error'); return; }
   const count = sameSeed ? 1 : Math.min(8, Math.max(1, Number(ui.series.value) || 4));
   await enqueueSeries(current, item.request, options, count, sameSeed ? seed : null);
+}
+
+async function cancelSeries(seriesId) {
+  if (!confirm('Отменить оставшиеся кадры серии? Готовые кадры сохранятся.')) return;
+  try {
+    const result = await postJson('/images/series/' + encodeURIComponent(seriesId) + '/cancel', {});
+    toast('Отменено кадров: ' + result.cancelled.length);
+    refreshQueue();
+    loadGallery();
+  } catch (error) { showError(error); }
 }
 
 async function download(item) {

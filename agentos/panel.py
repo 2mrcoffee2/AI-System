@@ -753,8 +753,10 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
         if task["kind"] != "code":
             media_stage = worker.media.latest(task_id, "stage") if task["status"] in {
                 "running", "cancel_requested", "awaiting_approval"} else None
+            progress = worker.media.latest(task_id, "comfy_progress") if media_stage else None
             return {**task, "approvals": [], "current_action": media_stage, "report": None,
-                    "media_result": worker.media.result(task_id),
+                    "media_result": worker.media.result(task_id), "progress": progress,
+                    "series": worker.media.series(task_id),
                     "backend_cancellation": worker.media.latest(task_id, "comfy_cancel")}
         root = worker.data_dir / "projects" / task_id
         report = None

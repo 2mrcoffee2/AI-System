@@ -6,6 +6,7 @@ import json
 import re
 import secrets
 import time
+from contextlib import nullcontext
 from typing import Literal
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -229,6 +230,14 @@ class ComfyUIProvider:
     def save_node(graph) -> str:
         return next(key for key, node in graph.items() if node["class_type"] == "SaveImage")
 
+    def progress_listener(self, client_id, on_event):
+        """Прогресс по WebSocket; при подставном транспорте (тесты) — без сети."""
+        if self.transport is not None:
+            return nullcontext()
+        from .comfy_ws import ProgressListener
+
+        return ProgressListener(self.endpoint, client_id, on_event)
+
     def free(self) -> bool:
         """Попросить ComfyUI выгрузить модели и освободить видеопамять после кадра."""
         try:
@@ -257,12 +266,26 @@ class ComfyUIProvider:
         preset = next((item for item in self.presets if item.name == selected.preset), None)
         graph = self.workflow(prompt_with_prefix(prompt, preset), selected, prefix)
         save = self.save_node(graph)
-        with self.client() as client:
+        client_id = secrets.token_hex(16)
+        own = {"prompt_id": None, "last": None}
+
+        def progress(event):
+            # Только свой prompt и только смена шага: не больше одной записи на шаг.
+            data = event.get("data") if event.get("type") == "progress" else None
+            if not isinstance(data, dict) or data.get("prompt_id") not in (None, own["prompt_id"]):
+                return
+            value, total = data.get("value"), data.get("max")
+            if isinstance(value, int) and isinstance(total, int) and 0 < total <= 1000 and value != own["last"]:
+                own["last"] = value
+                emit("comfy_progress", {"value": value, "max": total})
+
+        with self.client() as client, self.progress_listener(client_id, progress):
             if cancel.is_set() or stopped.is_set():
                 raise ImageCancelled()
             # Запрос не повторяется после неоднозначного HTTP-результата.
-            result = self.json(client, "POST", "/prompt", json={"prompt": graph})
+            result = self.json(client, "POST", "/prompt", json={"prompt": graph, "client_id": client_id})
             identifier = str(UUID(result["prompt_id"]))
+            own["prompt_id"] = identifier
             emit("comfy_submission", {"prompt_id": identifier})
             deadline = time.monotonic() + self.timeout_s
             while True:

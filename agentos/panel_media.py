@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import subprocess
+import uuid
 from contextlib import nullcontext
 from io import BytesIO
 from typing import Literal
@@ -53,6 +54,8 @@ class ImageInput(MediaInput):
     confirmed: bool = False
     options: dict = Field(default_factory=dict)
     adult_fictional: bool = False
+    # Серия из N кадров (1–8): seed кадра i = seed первого кадра + i.
+    series: int = Field(default=1, ge=1, le=8)
 
 
 class SaveImage(BaseModel):
@@ -252,6 +255,16 @@ class PanelMedia:
     def result(self, task_id):
         return self.latest(task_id, "media_result")
 
+    def series(self, task_id) -> dict | None:
+        """Серия кадра и его параметры (seed) из сохранённого задания."""
+        with self.worker.store.connection() as db:
+            row = db.execute("SELECT options FROM panel_jobs WHERE task_id=?", (task_id,)).fetchone()
+        options = json.loads(row["options"]) if row else {}
+        if not options.get("series_id"):
+            return None
+        return {"id": options["series_id"], "index": options.get("series_index", 0),
+                "size": options.get("series_size", 1), "seed": options.get("options", {}).get("seed")}
+
     def latest(self, task_id, component):
         with self.worker.store.connection() as db:
             row = db.execute("SELECT payload FROM events WHERE task_id=? AND component=? "
@@ -346,7 +359,30 @@ def media_routes(worker, authorize):
             raise HTTPException(403, str(error)) from error
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
-        return enqueue("image", value, reference, destination=adapter.destination)
+        if value.series == 1:
+            return enqueue("image", value, reference, destination=adapter.destination)
+        if "seed" not in value.options:
+            raise HTTPException(422, "Серия поддерживается только для провайдера с seed (ComfyUI)")
+        series_id, base, ids = uuid.uuid4().hex, int(value.options["seed"]), []
+        for index in range(value.series):
+            frame = value.model_copy(deep=True)
+            frame.options = {**value.options, "seed": (base + index) % (2**53)}
+            frame_options = {"series_id": series_id, "series_index": index, "series_size": value.series}
+            options = frame.model_dump(exclude={"prompt", "project_id", "reference", "mime"})
+            options.update(frame_options, destination=adapter.destination)
+            ids.append(worker.enqueue(frame.prompt, "", frame.project_id, "image", options, reference))
+        return {"id": ids[0], "ids": ids, "series_id": series_id}
+
+    @routes.post("/images/series/{series_id}/cancel")
+    def cancel_series(series_id: str):
+        """Отменить все ещё не завершённые кадры серии."""
+        with worker.store.connection() as db:
+            rows = db.execute("SELECT tasks.id FROM tasks JOIN panel_jobs ON panel_jobs.task_id=tasks.id "
+                              "WHERE json_extract(panel_jobs.options,'$.series_id')=? AND tasks.status IN "
+                              "('queued','running','awaiting_approval')", (series_id,)).fetchall()
+        for row in rows:
+            worker.cancel(row["id"])
+        return {"cancelled": [row["id"] for row in rows]}
 
     @routes.get("/media/{task_id}/{name}")
     def download(task_id: str, name: str):
