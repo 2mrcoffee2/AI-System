@@ -110,13 +110,16 @@ def local_ollama(router) -> bool:
     return endpoint.scheme in {"http", "https"} and endpoint.hostname in {"localhost", "127.0.0.1", "::1"}
 
 
-def installed_roles(router) -> dict[str, bool]:
+def installed_roles(router, *, timeout=2) -> dict[str, bool]:
     if not local_ollama(router):
         return dict.fromkeys(router.cfg.roles, False)
     with httpx.Client(trust_env=False) as client:
-        response = client.get(router.cfg.ollama.base_url.rstrip("/") + "/api/tags", timeout=2)
+        response = client.get(router.cfg.ollama.base_url.rstrip("/") + "/api/tags", timeout=timeout)
         response.raise_for_status()
-    models = {item["name"] for item in response.json().get("models", [])}
+        inventory = response.json()["models"]
+    if not isinstance(inventory, list) or any(not isinstance(item["name"], str) for item in inventory):
+        raise ValueError("Некорректный список моделей")
+    models = {item["name"] for item in inventory}
     return {role: spec.model in models or f"{spec.model}:latest" in models
             for role, spec in router.cfg.roles.items()}
 

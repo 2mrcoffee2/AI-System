@@ -5,11 +5,10 @@ from __future__ import annotations
 import json
 import subprocess
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from . import stacks
-from .panel_media import SCENE_IMAGE, local_ollama
+from .panel_media import SCENE_IMAGE, installed_roles, local_ollama
 from .status_monitor import StatusMonitor, unknown
 
 BUILD_COMMAND = "cd ~/agent-os && source .venv/bin/activate && agentos sandbox build --all"
@@ -40,16 +39,6 @@ def docker_command(args, timeout):
     return result.stdout
 
 
-def ollama_models(cfg, timeout):
-    with httpx.Client(trust_env=False) as client:
-        response = client.get(cfg.ollama.base_url.rstrip("/") + "/api/tags", timeout=timeout)
-        response.raise_for_status()
-        models = response.json()["models"]
-    if not isinstance(models, list) or any(not isinstance(item["name"], str) for item in models):
-        raise ValueError("Некорректный список моделей")
-    return {item["name"] for item in models}
-
-
 def status_probes(worker):
     router, cfg = worker.router, worker.router.cfg
     timeout = cfg.status.timeout_s
@@ -57,9 +46,8 @@ def status_probes(worker):
     def ollama():
         if not local_ollama(router):
             return dict.fromkeys(("ollama", "vision"), unknown("disabled"))
-        names = ollama_models(cfg, timeout)
-        missing = [role for role, spec in cfg.roles.items()
-                   if spec.model not in names and spec.model + ":latest" not in names]
+        roles = installed_roles(router, timeout=timeout)
+        missing = [role for role, installed in roles.items() if not installed]
         general = next((role for role in missing if role != "vision"), None)
         def absent(role):
             return service("failed", "model_missing", "модель не установлена",

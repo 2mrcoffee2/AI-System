@@ -109,13 +109,13 @@ def fake_services(monkeypatch, *, ollama=True, docker="ok", images=(), roles=Non
             raise FileNotFoundError
         return "\n".join(images) if args[0] == "image" else "29.0"
 
-    def models(cfg, timeout):
+    def models(router, *, timeout):
         if not ollama:
             raise httpx.ConnectError("offline")
-        return {spec.model for role, spec in cfg.roles.items() if (roles or {}).get(role)}
+        return {role: bool((roles or {}).get(role)) for role in router.cfg.roles}
 
     monkeypatch.setattr(panel_system, "docker_command", docker_response)
-    monkeypatch.setattr(panel_system, "ollama_models", models)
+    monkeypatch.setattr(panel_system, "installed_roles", models)
 
 
 def settled_status(client, headers):
