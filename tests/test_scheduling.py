@@ -113,5 +113,11 @@ def test_prewarm_only_when_memory_suffices():
     assert off.decide("fast") == (False, "прогрев выключен или роль неизвестна")
 
 
+def test_equal_free_memory_does_not_prewarm():
+    candidate = planner(2048, {"small": 2 * 2**30})
+    candidate.cfg.scheduling.prewarm_margin_mib = 0
+    assert not candidate.decide("fast")[0]
+
+
 def test_prewarm_disabled_by_default():
     assert Config.model_validate({"roles": {"coder": {"model": "x"}}}).scheduling.prewarm is False

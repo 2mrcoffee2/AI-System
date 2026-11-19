@@ -53,7 +53,7 @@ class ModelPlanner:
         if size is None:
             return False, "размер модели неизвестен"
         needed = size + self.cfg.scheduling.prewarm_margin_mib
-        if free < needed:
+        if free < needed or free <= size:
             return False, f"мало видеопамяти: свободно {free:.0f} МиБ, нужно {needed:.0f} МиБ"
         return True, f"свободно {free:.0f} МиБ, модель {size:.0f} МиБ"
 

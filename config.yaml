@@ -100,7 +100,7 @@ dependencies:
 scheduling:
   group_by_model: true
   max_wait_s: 600
-  prewarm: true
+  prewarm: false
   prewarm_margin_mib: 512
 
 # ComfyUI (S17): выключен по умолчанию, включается в config.local.yaml (docs/COMFYUI.md).
