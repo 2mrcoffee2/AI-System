@@ -105,6 +105,12 @@ scheduling:
 
 # ComfyUI (S17): выключен по умолчанию, включается в config.local.yaml (docs/COMFYUI.md).
 # Пресеты по checkpoint только меняют параметры фиксированного графа, узлов не добавляют.
+telegram:
+  enabled: false
+  polling: false
+  owner_id: null
+  allowed_ids: []
+
 images:
   prompt_writer_role: fast
 

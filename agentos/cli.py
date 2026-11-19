@@ -613,9 +613,10 @@ def cmd_scene(router, args) -> int:
 def cmd_message(router, args) -> int:
     """Управлять контактами и черновиками; отправка требует интерактивного подтверждения."""
     from .communications import CommStore
-    from .connectors import sync_email_unsubscribes
+    from .connectors import TelegramTransport, sync_email_unsubscribes
     from .drafting import generate_draft
     from .outbox import Outbox
+    from .telegram_bot import resolve_recipient
 
     data_dir = Path(os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser()
     store = CommStore(data_dir / "communications.sqlite")
@@ -631,7 +632,8 @@ def cmd_message(router, args) -> int:
     elif args.message_action == "preview":
         print(Outbox(store).preview(args.draft_id))
     elif args.message_action == "send":
-        outbox = Outbox(store)
+        outbox = Outbox(store, telegram=TelegramTransport(
+            resolve_address=lambda address: resolve_recipient(router.cfg.telegram, address)))
         if args.live:
             if not sys.stdin.isatty():
                 raise ValueError("Живая отправка требует интерактивного терминала")

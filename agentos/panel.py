@@ -581,10 +581,18 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
     @asynccontextmanager
     async def lifespan(_app):
         worker.start()
+        telegram_thread = None
+        if router.cfg.telegram.enabled and router.cfg.telegram.polling and os.getenv("TELEGRAM_BOT_TOKEN"):
+            from .telegram_bot import TelegramBot
+
+            telegram_thread = threading.Thread(target=TelegramBot(worker).poll_loop, daemon=True)
+            telegram_thread.start()
         try:
             yield
         finally:
             worker.stop()
+            if telegram_thread:
+                await asyncio.to_thread(telegram_thread.join, 11)
 
     app = FastAPI(title="Agent-OS", lifespan=lifespan)
     app.state.worker = worker

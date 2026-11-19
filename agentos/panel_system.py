@@ -141,6 +141,10 @@ def collect_status(worker) -> dict:
         services.append(service("vision", "Vision-модель", "warn", "не установлена",
                                 "Загрузите модель для фото и визуальной проверки 3D",
                                 f"ollama pull {vision.model}"))
+    telegram = router.cfg.telegram
+    suffix = str(telegram.owner_id)[-3:] if telegram.owner_id and telegram.owner_id >= 1000 else ""
+    detail = "владелец задан" + (f" · …{suffix}" if suffix else "") if telegram.owner_id else "владелец не задан"
+    services.append(service("telegram", "Telegram", "ok" if telegram.enabled and telegram.owner_id else "warn", detail))
     return {"services": services, "checked_at": worker.store.now()}
 
 

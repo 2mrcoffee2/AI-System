@@ -32,10 +32,18 @@ logging.getLogger("httpx").addFilter(TelegramLogFilter())
 
 
 class TelegramTransport:
-    def __init__(self, client: httpx.Client | None = None):
+    def __init__(self, client: httpx.Client | None = None, resolve_address=None):
         self.client = client
+        self.resolve_address = resolve_address
 
-    def _send(self, address: str, body: str, permit: object) -> None:
+    def address(self, value):
+        if not value.startswith("bot:"):
+            return value
+        if self.resolve_address is None or (address := self.resolve_address(value)) is None:
+            raise PermissionError("Получатель бота больше не разрешён")
+        return str(address)
+
+    def _send(self, address: str, body: str, permit: object, *, callback: str | None = None) -> None:
         if permit is not _PERMIT:
             raise PermissionError("Отправка возможна только через Outbox")
         token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
@@ -43,9 +51,10 @@ class TelegramTransport:
             raise ValueError("Не задан TELEGRAM_BOT_TOKEN в .env")
         client = self.client or httpx.Client(trust_env=False, follow_redirects=False)
         try:
-            response = client.post(
-                f"https://api.telegram.org/bot{token}/sendMessage",
-                json={"chat_id": address, "text": body}, timeout=20)
+            payload = {"chat_id": self.address(address), "text": body}
+            if callback:
+                payload["reply_markup"] = {"inline_keyboard": [[{"text": "Подтвердить решение", "callback_data": callback}]]}
+            response = client.post(f"https://api.telegram.org/bot{token}/sendMessage", json=payload, timeout=20)
             if response.status_code >= 400 or not response.json().get("ok"):
                 raise RuntimeError(f"Telegram вернул HTTP {response.status_code}")
         except httpx.HTTPError as error:
@@ -63,7 +72,7 @@ class TelegramTransport:
         client = self.client or httpx.Client(trust_env=False, follow_redirects=False)
         try:
             response = client.post(f"https://api.telegram.org/bot{token}/sendPhoto",
-                                   data={"chat_id": address, "caption": caption},
+                                   data={"chat_id": self.address(address), "caption": caption},
                                    files={"photo": ("image.png", image, "image/png")}, timeout=30)
             if response.status_code >= 400 or not response.json().get("ok"):
                 raise RuntimeError(f"Telegram вернул HTTP {response.status_code}")

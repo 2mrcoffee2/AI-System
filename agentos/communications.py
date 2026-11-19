@@ -40,6 +40,9 @@ class CommStore:
                 CREATE TABLE IF NOT EXISTS draft_media(
                     draft_id TEXT PRIMARY KEY REFERENCES drafts(id) ON DELETE CASCADE,
                     png BLOB NOT NULL);
+                CREATE TABLE IF NOT EXISTS draft_buttons(
+                    draft_id TEXT PRIMARY KEY REFERENCES drafts(id) ON DELETE CASCADE,
+                    callback TEXT NOT NULL);
             """)
 
     @contextmanager
@@ -61,7 +64,7 @@ class CommStore:
             raise ValueError("Поддерживаются email и telegram")
         if channel == "email" and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", address):
             raise ValueError("Некорректный email")
-        if channel == "telegram" and not re.fullmatch(r"-?[0-9]{4,20}", address):
+        if channel == "telegram" and not re.fullmatch(r"(?:-?[0-9]{4,20}|bot:[0-9a-f]{64})", address):
             raise ValueError("Telegram требует числовой chat_id")
         try:
             datetime.fromisoformat(consented_at)
@@ -121,7 +124,7 @@ class CommStore:
             raise KeyError(name)
         return row["body"]
 
-    def draft(self, contact_id: str, body: str) -> str:
+    def draft(self, contact_id: str, body: str, *, callback: str | None = None) -> str:
         contact = self.contact(contact_id)
         if contact["unsubscribed_at"]:
             raise ValueError("Получатель отписался")
@@ -131,6 +134,8 @@ class CommStore:
         with self.connection() as db:
             db.execute("INSERT INTO drafts VALUES(?,?,?,?,?)",
                        (identifier, contact_id, body, "draft", _now()))
+            if callback is not None:
+                db.execute("INSERT INTO draft_buttons VALUES(?,?)", (identifier, callback))
         return identifier
 
     def get_draft(self, identifier: str) -> dict:

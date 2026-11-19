@@ -41,14 +41,23 @@ class Outbox:
     def preview(self, draft_id: str) -> str:
         draft = self.store.get_draft(draft_id)
         contact = self.store.contact(draft["contact_id"])
-        return self._preview(draft, contact, self._media(draft_id))
+        return self._preview(draft, contact, self._media(draft_id), self._callback(draft_id))
 
     @classmethod
-    def _preview(cls, draft, contact, media):
+    def _preview(cls, draft, contact, media, callback=None):
         text = cls._format_preview(draft, contact)
         if media is not None:
             text += "\n\nВложение image.png: " + str(len(media)) + " байт; SHA256 " + hashlib.sha256(media).hexdigest()
+        if callback:
+            text += "\n\nКнопка «Подтвердить решение»: " + callback
         return text
+
+    def _callback(self, draft_id, db=None):
+        if db is None:
+            with self.store.connection() as connection:
+                return self._callback(draft_id, connection)
+        row = db.execute("SELECT callback FROM draft_buttons WHERE draft_id=?", (draft_id,)).fetchone()
+        return row[0] if row else None
 
     def _media(self, draft_id, db=None):
         if db is None:
@@ -85,7 +94,8 @@ class Outbox:
             raise ValueError("Черновик уже обработан или получатель отписался")
         _require_consent(contact)
         media = self._media(draft_id)
-        text = self._preview(draft, contact, media)
+        callback = self._callback(draft_id)
+        text = self._preview(draft, contact, media, callback)
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         if dry_run:
             self._record(draft_id, contact["id"], digest, "dry_run")
@@ -106,7 +116,7 @@ class Outbox:
                 raise ValueError("Черновик изменился или получатель отписался")
             _require_consent(dict(latest))
             current_media = self._media(draft_id, db)
-            current_text = self._preview(dict(current), dict(latest), current_media)
+            current_text = self._preview(dict(current), dict(latest), current_media, self._callback(draft_id, db))
             if hashlib.sha256(current_text.encode("utf-8")).hexdigest() != digest:
                 raise ValueError("Текст или получатель изменился после подтверждения")
             self._check_limits(db, contact["id"])
@@ -117,6 +127,8 @@ class Outbox:
             transport = self.telegram if contact["channel"] == "telegram" else self.email
             if media is not None:
                 transport._send_photo(contact["address"], media, draft["body"], _PERMIT)
+            elif callback and contact["channel"] == "telegram":
+                transport._send(contact["address"], draft["body"], _PERMIT, callback=callback)
             else:
                 transport._send(contact["address"], draft["body"], _PERMIT)
         except Exception as error:

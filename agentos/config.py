@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt, model_validator
 
 
 class OllamaCfg(BaseModel):
@@ -157,6 +157,16 @@ class ImagesCfg(BaseModel):
 
 class TelegramCfg(BaseModel):
     enabled: bool = False
+    polling: bool = False
+    owner_id: StrictInt | None = Field(default=None, gt=0)
+    allowed_ids: list[StrictInt] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def include_owner(self):
+        if self.owner_id is not None and self.owner_id not in self.allowed_ids:
+            self.allowed_ids.append(self.owner_id)
+        return self
+
     allowed_users: list[int] = Field(default_factory=list)
     allowed_chats: list[int] = Field(default_factory=list)
     project_id: str | None = None
@@ -217,6 +227,11 @@ def find_config(explicit: str | os.PathLike | None = None) -> Path:
 def load_config(path: str | os.PathLike | None = None) -> Config:
     cfg_path = find_config(path)
     data = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+    local_path = cfg_path.with_name("config.local.yaml")
+    if path is None and not os.environ.get("AGENTOS_CONFIG") and cfg_path != local_path and local_path.is_file():
+        local = yaml.safe_load(local_path.read_text(encoding="utf-8")) or {}
+        if "telegram" in local:
+            data["telegram"] = local["telegram"]
     cfg = Config.model_validate(data)
     cfg.root = cfg_path.parent
     _load_dotenv(cfg.root / ".env")
