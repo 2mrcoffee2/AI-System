@@ -112,6 +112,10 @@ telegram:
   owner_id: null
   allowed_ids: []
 
+status:
+  timeout_s: 8
+  ttl_s: 60
+
 images:
   prompt_writer_role: fast
 

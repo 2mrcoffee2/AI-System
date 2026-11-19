@@ -1,8 +1,10 @@
 """Статика панели 2.0, сводный статус сервисов и лента шагов."""
 
 import re
+import time
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -98,24 +100,46 @@ def test_page_references_every_module():
 
 
 def fake_services(monkeypatch, *, ollama=True, docker="ok", images=(), roles=None):
-    monkeypatch.setattr(panel_system, "ollama_ready", lambda router: ollama)
-    monkeypatch.setattr(panel_system, "docker_ready", lambda: docker)
-    monkeypatch.setattr(panel_system, "image_present", lambda name: name in images)
-    monkeypatch.setattr(panel_system, "installed_roles", lambda router: roles or {})
+    def docker_response(args, timeout):
+        if docker == "missing":
+            raise FileNotFoundError
+        return "\n".join(images) if args[0] == "image" else "29.0"
+
+    def models(cfg, timeout):
+        if not ollama:
+            raise httpx.ConnectError("offline")
+        return {spec.model for role, spec in cfg.roles.items() if (roles or {}).get(role)}
+
+    monkeypatch.setattr(panel_system, "docker_command", docker_response)
+    monkeypatch.setattr(panel_system, "ollama_models", models)
+
+
+def settled_status(client, headers):
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline:
+        response = client.get("/system/status", headers=headers)
+        assert response.status_code == 200
+        body = response.json()
+        if all(not item["pending"] for item in body["services"]):
+            return body
+        time.sleep(0.01)
+    pytest.fail("Проверки статуса не завершились")
 
 
 def test_system_status_reports_problems_with_commands(client, monkeypatch):
     test_client, _ = client
     fake_services(monkeypatch, roles={"coder": True, "vision": False})
     assert test_client.get("/system/status", headers={"Host": "localhost"}).status_code == 401
-    services = {item["id"]: item for item in test_client.get("/system/status", headers=HEADERS).json()["services"]}
+    services = {item["id"]: item for item in settled_status(test_client, HEADERS)["services"]}
     assert services["ollama"]["state"] == "ok"
     assert services["docker"]["state"] == "ok"
-    assert services["image_3d"]["state"] == "error"
+    assert services["image_3d"]["state"] == "failed"
+    assert services["image_3d"]["reason"] == "no_image"
     assert "agentos sandbox build --all" in services["image_3d"]["command"]
-    assert services["sandbox"]["state"] == "error"
+    assert services["sandbox"]["state"] == "failed"
     assert services["vision"]["command"] == "ollama pull qwen3-vl:4b"
-    assert services["comfyui"]["state"] == "warn" and services["comfyui"]["detail"] == "выключен"
+    assert services["comfyui"]["state"] == "unknown" and services["comfyui"]["detail"] == "выключен"
+    assert all(item["checked_at"] and item["latency_ms"] >= 0 for item in services.values())
 
 
 def test_system_status_all_ready_and_no_paths(client, monkeypatch, tmp_path):
@@ -123,10 +147,10 @@ def test_system_status_all_ready_and_no_paths(client, monkeypatch, tmp_path):
     images = ("agentos-sandbox:py", "agentos-sandbox:node", "agentos-sandbox:build-tools", "agentos-sandbox:3d",
               "agentos-sandbox:dotnet")
     fake_services(monkeypatch, images=images, roles={"coder": True, "vision": True})
-    body = test_client.get("/system/status", headers=HEADERS).json()
+    body = settled_status(test_client, HEADERS)
     states = {item["id"]: item["state"] for item in body["services"]}
     assert states == {"ollama": "ok", "docker": "ok", "sandbox": "ok", "image_3d": "ok",
-                      "comfyui": "warn", "unity_refs": "warn", "vision": "ok", "telegram": "warn"}
+                      "comfyui": "unknown", "unity_refs": "unknown", "vision": "ok", "telegram": "unknown"}
     text = str(body)
     assert str(tmp_path) not in text and "/home/" not in text and "token" not in text.casefold()
 
@@ -134,10 +158,12 @@ def test_system_status_all_ready_and_no_paths(client, monkeypatch, tmp_path):
 def test_system_status_when_services_down(client, monkeypatch):
     test_client, _ = client
     fake_services(monkeypatch, ollama=False, docker="missing")
-    services = {item["id"]: item for item in test_client.get("/system/status", headers=HEADERS).json()["services"]}
-    assert services["ollama"]["state"] == "error" and services["ollama"]["command"] == "ollama serve"
+    services = {item["id"]: item for item in settled_status(test_client, HEADERS)["services"]}
+    assert services["ollama"]["state"] == "unknown" and services["ollama"]["reason"] == "offline"
+    assert not services["ollama"].get("command")
     assert services["docker"]["detail"] == "не установлен"
-    assert services["vision"]["state"] == "warn"
+    assert services["vision"]["state"] == "unknown"
+    assert services["image_3d"]["reason"] == "offline"
 
 
 def test_hint_commands_exist_in_cli():

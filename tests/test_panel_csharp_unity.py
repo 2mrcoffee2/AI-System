@@ -5,10 +5,11 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from agentos import cli, panel_system
+from agentos import cli
 from agentos.config import Config
 from agentos.panel import create_app
 from agentos.paths import ProjectPathError
+from tests.test_panel_static import fake_services, settled_status
 
 HEADERS = {"Authorization": "Bearer test-token", "Host": "localhost"}
 
@@ -48,13 +49,10 @@ def test_tasks_accept_new_stacks_and_validate_unity_version(app):
 
 
 def test_system_section_shows_unity_reference_source(app, monkeypatch):
-    monkeypatch.setattr(panel_system, "ollama_ready", lambda router: True)
-    monkeypatch.setattr(panel_system, "docker_ready", lambda: "ok")
-    monkeypatch.setattr(panel_system, "image_present", lambda name: True)
-    monkeypatch.setattr(panel_system, "installed_roles", lambda router: {"coder": True})
-    services = {item["id"]: item for item in TestClient(app).get("/system/status", headers=HEADERS).json()["services"]}
+    fake_services(monkeypatch, roles={"coder": True})
+    services = {item["id"]: item for item in settled_status(TestClient(app), HEADERS)["services"]}
     refs = services["unity_refs"]
-    assert refs["state"] == "warn" and refs["detail"].startswith("заглушки:")
+    assert refs["state"] == "unknown" and refs["detail"].startswith("заглушки:")
     assert "unity.managed_path" in refs["fix"] and "allow_mount" in refs["fix"]
 
 

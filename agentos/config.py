@@ -176,7 +176,13 @@ class TelegramCfg(BaseModel):
     image_workflow: Literal["basic-v1", "sdxl-pony-v1", "pony-v6-xl"] = "basic-v1"
 
 
+class StatusCfg(BaseModel):
+    timeout_s: float = Field(default=8, gt=0, le=60)
+    ttl_s: float = Field(default=60, gt=0, le=600)
+
+
 class Config(BaseModel):
+    status: StatusCfg = Field(default_factory=StatusCfg)
     ollama: OllamaCfg = Field(default_factory=OllamaCfg)
     roles: dict[str, RoleCfg]
     cloud: CloudCfg = Field(default_factory=CloudCfg)

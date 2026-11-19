@@ -7,7 +7,14 @@ import {confirmAction} from './dialog.js';
 
 const RAIL = ['ollama', 'docker', 'comfyui', 'image_3d', 'vision'];
 const STATE_TEXT = {ok: 'работает', warn: 'требует внимания', error: 'не готов', unknown: 'недоступно'};
-let root = null, rail = null, focusId = null, loading = null;
+let root = null, rail = null, focusId = null, loading = null, statusTimer = null;
+const dot = item => ({unknown: 'idle', failed: 'error'}[item.state] || item.state);
+const statusText = item => item.state === 'unknown' && item.last_known
+  ? item.detail + ' · ранее: ' + item.last_known.detail + ' (' + fmtTime(item.last_known.checked_at) + ')'
+  : item.detail || STATE_TEXT[item.state];
+const reasons = {checking: 'проверка начата', timeout: 'истекло время ожидания', offline: 'нет ответа от сервиса',
+  disabled: 'выключено или не настроено', ready: 'подтверждено', no_image: 'нет нужного тега', model_missing: 'нет модели',
+  no_image_unconfirmed: 'проверяем отсутствие образа', model_missing_unconfirmed: 'проверяем отсутствие модели'};
 
 export function mount(viewRoot, railRoot) {
   root = viewRoot; rail = railRoot;
@@ -17,11 +24,13 @@ export function mount(viewRoot, railRoot) {
 }
 
 /** Получить сводный статус; без эндпоинта показать «недоступно». */
-export function refreshSystem() {
+export function refreshSystem(force = false) {
   if (loading) return loading;
   loading = (async () => {
     try {
-      state.system = await api('/system/status');
+      state.system = await api('/system/status' + (force ? '?refresh=true' : ''));
+      clearTimeout(statusTimer);
+      if (state.system.services.some(item => item.pending)) statusTimer = setTimeout(() => refreshSystem(), 1000);
     } catch (error) {
       state.system = {services: RAIL.map(id => ({id, name: railName(id), state: 'unknown', detail: 'недоступно',
         fix: error.status === 404 ? 'Обновите backend панели: нет GET /system/status' : error.message, command: null}))};
@@ -39,7 +48,7 @@ export function service(id) { return state.system?.services.find(item => item.id
 /** Блок «что не готово и как исправить» для форм разделов. */
 export function fixBlock(ids) {
   const items = ids.map(service).filter(item => item && item.state !== 'ok');
-  return items.map(item => el('div', {class: 'explain warn'},
+  return items.map(item => el('div', {class: item.state === 'unknown' ? 'explain' : 'explain warn'},
     el('b', {text: item.name + ': ' + item.detail}),
     item.fix ? el('span', {text: item.fix}) : null,
     item.command ? commandLine(item.command) : null));
@@ -58,9 +67,9 @@ function renderRail() {
     el('button', {type: 'button', class: 'system-row',
       'aria-label': item.name + ': ' + item.detail + (item.state === 'ok' ? '' : '. Открыть раздел «Система»'),
       onclick: () => openSystem(item.id)},
-    el('span', {class: 'dot ' + (item.state === 'unknown' ? 'idle' : item.state)}),
+    el('span', {class: 'dot ' + dot(item)}),
     el('span', {class: 'name', text: item.name}),
-    el('span', {class: 'state', text: item.detail}))));
+    el('span', {class: 'state', text: statusText(item)}))));
 }
 
 export function openSystem(id = null) {
@@ -78,8 +87,12 @@ function renderView() {
   const services = state.system?.services || [];
   const rows = services.map(item => el('tr', {id: 'svc-' + item.id},
     el('td', {}, el('div', {text: item.name}), focusId === item.id ? el('span', {class: 'hint', text: 'выбрано'}) : null),
-    el('td', {class: 'state'}, el('span', {class: 'dot ' + (item.state === 'unknown' ? 'idle' : item.state)}), ' ',
-      el('span', {text: item.detail || STATE_TEXT[item.state]})),
+    el('td', {class: 'state'}, el('span', {class: 'dot ' + dot(item)}), ' ',
+      statusText(item),
+      el('details', {open: focusId === item.id}, el('summary', {text: 'Подробности'}),
+        el('span', {class: 'hint', text: [reasons[item.reason] || item.reason,
+          item.checked_at ? 'проверено ' + fmtTime(item.checked_at) : null,
+          item.latency_ms == null ? null : item.latency_ms + ' мс'].filter(Boolean).join(' · ')}))),
     el('td', {}, item.state === 'ok' && !item.fix ? el('span', {class: 'muted', text: 'ничего'}) :
       [item.fix ? el('div', {text: item.fix}) : null, item.command ? commandLine(item.command) : null])));
   const card = el('section', {class: 'card', 'aria-labelledby': 'system-title'},
@@ -87,7 +100,7 @@ function renderView() {
       el('h2', {class: 'card-title', id: 'system-title', tabindex: '-1', text: 'Система'}),
       el('div', {class: 'actions'},
         el('span', {class: 'card-sub', text: state.system?.checked_at ? 'проверено ' + fmtTime(state.system.checked_at) : ''}),
-        el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Проверить снова', onclick: () => refreshSystem()}),
+        el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Проверить снова', onclick: () => refreshSystem(true)}),
         el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Вернуться к разделу', onclick: closeSystemView}))),
     services.length ? el('div', {class: 'table-wrap'}, el('table', {class: 'status'},
       el('thead', {}, el('tr', {}, el('th', {text: 'Сервис'}), el('th', {text: 'Состояние'}), el('th', {text: 'Что делать'}))),

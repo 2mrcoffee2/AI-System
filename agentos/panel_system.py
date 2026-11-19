@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import json
 import subprocess
-from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from . import stacks
-from .panel_media import SCENE_IMAGE, installed_roles, local_ollama
+from .panel_media import SCENE_IMAGE, local_ollama
+from .status_monitor import StatusMonitor, unknown
 
 BUILD_COMMAND = "cd ~/agent-os && source .venv/bin/activate && agentos sandbox build --all"
 COMFY_HINT = ("Запустите ComfyUI на 127.0.0.1:8188 (portable: run_nvidia_gpu.bat --lowvram) "
@@ -29,123 +29,94 @@ STAGE_TITLES = {
 }
 
 
-def docker_ready() -> str:
-    """Вернуть ok, stopped или missing без вывода деталей окружения."""
-    try:
-        result = subprocess.run(["docker", "version", "--format", "{{.Server.Version}}"],
-                                capture_output=True, timeout=5, check=False)
-    except FileNotFoundError:
-        return "missing"
-    except (OSError, subprocess.TimeoutExpired):
-        return "stopped"
-    return "ok" if result.returncode == 0 else "stopped"
+def service(state, reason, detail, fix=None, command=None):
+    return {"state": state, "reason": reason, "detail": detail, "fix": fix, "command": command}
 
 
-def image_present(name: str) -> bool:
-    try:
-        return subprocess.run(["docker", "image", "inspect", name], timeout=5,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                              check=False).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+def docker_command(args, timeout):
+    result = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, check=False)
+    if result.returncode:
+        raise OSError("Docker недоступен")
+    return result.stdout
 
 
-def ollama_ready(router) -> bool:
-    if not local_ollama(router):
-        return False
-    try:
-        with httpx.Client(trust_env=False) as client:
-            client.get(router.cfg.ollama.base_url.rstrip("/") + "/api/tags", timeout=2).raise_for_status()
-    except (httpx.HTTPError, ValueError):
-        return False
-    return True
+def ollama_models(cfg, timeout):
+    with httpx.Client(trust_env=False) as client:
+        response = client.get(cfg.ollama.base_url.rstrip("/") + "/api/tags", timeout=timeout)
+        response.raise_for_status()
+        models = response.json()["models"]
+    if not isinstance(models, list) or any(not isinstance(item["name"], str) for item in models):
+        raise ValueError("Некорректный список моделей")
+    return {item["name"] for item in models}
 
 
-def service(identifier, name, state, detail, fix=None, command=None):
-    return {"id": identifier, "name": name, "state": state, "detail": detail,
-            "fix": fix, "command": command}
+def status_probes(worker):
+    router, cfg = worker.router, worker.router.cfg
+    timeout = cfg.status.timeout_s
 
+    def ollama():
+        if not local_ollama(router):
+            return dict.fromkeys(("ollama", "vision"), unknown("disabled"))
+        names = ollama_models(cfg, timeout)
+        missing = [role for role, spec in cfg.roles.items()
+                   if spec.model not in names and spec.model + ":latest" not in names]
+        general = next((role for role in missing if role != "vision"), None)
+        def absent(role):
+            return service("failed", "model_missing", "модель не установлена",
+                           "Загрузите недостающую модель", "ollama pull " + cfg.roles[role].model)
+        return {"ollama": absent(general) if general else service("ok", "ready", "работает"),
+                "vision": (unknown("disabled") if "vision" not in cfg.roles else
+                           absent("vision") if "vision" in missing else service("ok", "ready", "установлена"))}
 
-def collect_status(worker) -> dict:
-    """Собрать только имена и состояния: без путей, адресов и секретов."""
-    router = worker.router
-    images = stacks.sandbox_images(router.cfg.sandbox.image)
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        ollama_future = pool.submit(ollama_ready, router)
-        docker_future = pool.submit(docker_ready)
-        image_futures = {name: pool.submit(image_present, name) for name in images}
-        comfy = worker.media.providers.get("comfyui")
-        comfy_future = pool.submit(comfy.capabilities) if comfy is not None and hasattr(comfy, "capabilities") else None
-        ollama = ollama_future.result()
-        docker = docker_future.result()
-        present = {name: future.result() for name, future in image_futures.items()}
-        capabilities = comfy_future.result() if comfy_future else None
-    roles: dict[str, bool] = {}
-    if ollama:
+    def docker():
         try:
-            roles = installed_roles(router)
-        except (httpx.HTTPError, ValueError, KeyError, TypeError):
-            roles = {}
-    services = []
-    missing_roles = [name for name, ready in roles.items() if not ready and name != "vision"]
-    if not ollama:
-        services.append(service("ollama", "Ollama", "error", "не отвечает",
-                                "Запустите Ollama в Windows и проверьте связь из WSL", "ollama serve"))
-    elif missing_roles:
-        model = router.cfg.roles[missing_roles[0]].model
-        services.append(service("ollama", "Ollama", "warn", f"нет ролей: {', '.join(missing_roles)}",
-                                "Загрузите недостающую модель", f"ollama pull {model}"))
-    else:
-        services.append(service("ollama", "Ollama", "ok", "работает"))
-    if docker == "ok":
-        services.append(service("docker", "Docker", "ok", "работает"))
-    else:
-        services.append(service("docker", "Docker", "error" if docker == "missing" else "warn",
-                                "не установлен" if docker == "missing" else "выключен",
-                                "Запустите Docker Desktop с интеграцией WSL и проверьте", "docker info"))
-    sandbox = [name for name in images if name != SCENE_IMAGE and not present[name]]
-    services.append(service("sandbox", "Образы песочницы", "ok" if not sandbox else "error",
-                            "собраны" if not sandbox else "не собраны: " + ", ".join(sandbox),
-                            None if not sandbox else "Соберите образы песочницы",
-                            None if not sandbox else BUILD_COMMAND))
-    services.append(service("image_3d", "Образ 3D", "ok" if present[SCENE_IMAGE] else "error",
-                            "собран" if present[SCENE_IMAGE] else "не собран",
-                            None if present[SCENE_IMAGE] else "Соберите образы, включая agentos-sandbox:3d",
-                            None if present[SCENE_IMAGE] else BUILD_COMMAND))
-    if not router.cfg.comfyui.enabled or capabilities is None:
-        services.append(service("comfyui", "ComfyUI", "warn", "выключен", COMFY_HINT, None))
-    elif not capabilities.get("online"):
-        services.append(service("comfyui", "ComfyUI", "error", "не отвечает", COMFY_HINT, None))
-    elif not capabilities.get("checkpoints"):
-        services.append(service("comfyui", "ComfyUI", "warn", "нет checkpoints",
-                                "Положите checkpoint .safetensors в ComfyUI/models/checkpoints", None))
-    else:
-        services.append(service("comfyui", "ComfyUI", "ok", "работает"))
-    from .unity import resolve as unity_references
+            docker_command(["version", "--format", "{{.Server.Version}}"], timeout)
+        except FileNotFoundError:
+            return {"docker": service("failed", "docker_missing", "не установлен")}
+        return {"docker": service("ok", "ready", "работает")}
 
-    references = unity_references(router.cfg, worker.data_dir)
-    if references.source == "unity":
-        services.append(service("unity_refs", "Ссылки Unity", "ok", "каталог Unity (только чтение)"))
-    else:
-        services.append(service(
-            "unity_refs", "Ссылки Unity", "warn", "заглушки: " + references.detail,
-            "Скрипты Unity проверяются по упрощённым заглушкам. Для настоящих сборок задайте в config.local.yaml "
-            "unity.managed_path, unity.allowed_roots и unity.allow_mount: true (docs/UNITY.md)", None))
-    vision = router.cfg.roles.get("vision")
-    if vision is None:
-        services.append(service("vision", "Vision-модель", "warn", "не настроена",
-                                "Добавьте роль vision в config.yaml", None))
-    elif roles.get("vision"):
-        services.append(service("vision", "Vision-модель", "ok", "установлена"))
-    else:
-        services.append(service("vision", "Vision-модель", "warn", "не установлена",
-                                "Загрузите модель для фото и визуальной проверки 3D",
-                                f"ollama pull {vision.model}"))
-    telegram = router.cfg.telegram
-    suffix = str(telegram.owner_id)[-3:] if telegram.owner_id and telegram.owner_id >= 1000 else ""
-    detail = "владелец задан" + (f" · …{suffix}" if suffix else "") if telegram.owner_id else "владелец не задан"
-    services.append(service("telegram", "Telegram", "ok" if telegram.enabled and telegram.owner_id else "warn", detail))
-    return {"services": services, "checked_at": worker.store.now()}
+    def images():
+        tags = set(docker_command(["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"], timeout).splitlines())
+        required = set(stacks.sandbox_images(cfg.sandbox.image)) - {SCENE_IMAGE}
+        def check(missing):
+            return (service("failed", "no_image", "не собран: " + ", ".join(sorted(missing)),
+                            "Соберите образы песочницы", BUILD_COMMAND) if missing else service("ok", "ready", "собран"))
+        return {"sandbox": check(required - tags), "image_3d": check({SCENE_IMAGE} - tags)}
+
+    def comfyui():
+        adapter = worker.media.providers.get("comfyui")
+        if not cfg.comfyui.enabled or adapter is None:
+            return {"comfyui": service("unknown", "disabled", "выключен", COMFY_HINT)}
+        with adapter.client() as client:
+            data = adapter.json(client, "GET", "/object_info/CheckpointLoaderSimple", timeout=timeout)
+        names = data["CheckpointLoaderSimple"]["input"]["required"]["ckpt_name"][0]
+        if not isinstance(names, list) or any(not isinstance(name, str) for name in names):
+            raise ValueError("Некорректный ответ ComfyUI")
+        return {"comfyui": (service("ok", "ready", "работает") if names else
+                            service("failed", "model_missing", "нет checkpoints", "Установите checkpoint вручную"))}
+
+    def unity():
+        from .unity import resolve as unity_references
+
+        references = unity_references(cfg, worker.data_dir)
+        return {"unity_refs": service("ok", "ready", "каталог Unity (только чтение)") if references.source == "unity" else
+                service("unknown", "disabled", "заглушки: " + references.detail,
+                        "Для ссылочных сборок задайте unity.managed_path и unity.allow_mount в config.local.yaml")}
+
+    def telegram():
+        owner = cfg.telegram.owner_id
+        suffix = f" · …{str(owner)[-3:]}" if owner and owner >= 1000 else ""
+        return {"telegram": (service("ok", "ready", "владелец задан" + suffix) if cfg.telegram.enabled and owner else
+                             service("unknown", "disabled", "владелец не задан" if not owner else "выключен"))}
+
+    return {
+        "ollama": ({"ollama": "Ollama", "vision": "Vision-модель"}, ollama),
+        "docker": ({"docker": "Docker"}, docker),
+        "images": ({"sandbox": "Образы песочницы", "image_3d": "Образ 3D"}, images),
+        "comfyui": ({"comfyui": "ComfyUI"}, comfyui),
+        "unity": ({"unity_refs": "Ссылки Unity"}, unity),
+        "telegram": ({"telegram": "Telegram"}, telegram),
+    }
 
 
 def summarize_step(payload: dict, status: str, result: dict | None) -> dict:
@@ -190,10 +161,11 @@ def summarize_step(payload: dict, status: str, result: dict | None) -> dict:
 
 def system_routes(worker, authorize):
     routes = APIRouter(dependencies=[Depends(authorize)])
+    monitor = StatusMonitor(status_probes(worker), worker.store.now, worker.router.cfg.status.ttl_s)
 
     @routes.get("/system/status")
-    def system_status() -> dict:
-        return collect_status(worker)
+    def system_status(refresh: bool = False) -> dict:
+        return monitor.snapshot(force=refresh)
 
     @routes.get("/system/stats")
     def system_stats(project_id: str | None = Query(None, max_length=80),

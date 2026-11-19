@@ -67,7 +67,9 @@ const services = w => [
   {id: 'ollama', name: 'Ollama', state: 'ok', detail: 'работает', fix: null, command: null},
   {id: 'docker', name: 'Docker', state: 'ok', detail: 'работает', fix: null, command: null},
   {id: 'sandbox', name: 'Образы песочницы', state: 'ok', detail: 'собраны', fix: null, command: null},
-  {id: 'image_3d', name: 'Образ 3D', state: 'error', detail: 'не собран', fix: 'Соберите образы, включая agentos-sandbox:3d', command: 'cd ~/agent-os && source .venv/bin/activate && agentos sandbox build --all'},
+  w.statusTimeout ? {id: 'image_3d', name: 'Образ 3D', state: 'unknown', detail: 'проверяется', reason: 'timeout',
+    checked_at: now, latency_ms: 8000, last_known: {state: 'ok', detail: 'собран', checked_at: now}}
+    : {id: 'image_3d', name: 'Образ 3D', state: 'failed', detail: 'не собран', fix: 'Соберите образы, включая agentos-sandbox:3d', command: 'cd ~/agent-os && source .venv/bin/activate && agentos sandbox build --all'},
   w.comfy ? {id: 'comfyui', name: 'ComfyUI', state: 'ok', detail: 'работает', fix: null, command: null}
     : {id: 'comfyui', name: 'ComfyUI', state: 'warn', detail: 'выключен', fix: 'Запустите ComfyUI и включите comfyui.enabled', command: null},
   {id: 'vision', name: 'Vision-модель', state: 'warn', detail: 'не установлена', fix: 'Загрузите модель', command: 'ollama pull qwen3-vl:4b'},
@@ -645,6 +647,13 @@ async function main() {
     'статистика: стадии словами и токены роли');
   if (screenshots) await shoot(page, 'system-stats', 'light', 1440);
   w.stats = false;
+  w.statusTimeout = true;
+  await page.locator('section.card', {has: page.locator('#system-title')}).getByRole('button', {name: 'Проверить снова'}).click();
+  const imageStatus = page.locator('#svc-image_3d');
+  await imageStatus.getByText(/проверяется.*ранее: собран/).waitFor();
+  check(await imageStatus.locator('.dot.idle').count() === 1 && !(await imageStatus.innerText()).includes('не собран'),
+    'тайм-аут проверки образа отображается серым с последним результатом');
+  w.statusTimeout = false;
   w.comfy = true;
 
   // Подтверждения работают и при подавленных диалогах браузера.

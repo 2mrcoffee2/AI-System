@@ -407,7 +407,7 @@ async function submit(event) {
   if (!current) return;
   const comfy = current.id === 'comfyui';
   if (comfy && !requireConsent()) return;
-  if (!prompt) { ui.prompt.focus(); toast('Опишите изображение', 'error'); return;
+  if (!prompt) { ui.prompt.focus(); toast('Опишите изображение', 'error'); return; }
   let base = {};
   if (comfy) {
     const [width, height] = ui.size.value === 'custom' ? [Number(ui.width.value), Number(ui.height.value)] : ui.size.value.split('x').map(Number);
