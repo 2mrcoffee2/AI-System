@@ -21,7 +21,7 @@ export function emit(name, detail) { bus.dispatchEvent(new CustomEvent(name, {de
 export function on(name, handler) { bus.addEventListener(name, event => handler(event.detail)); }
 
 export const statusNames = {
-  queued: 'В очереди', running: 'Выполняется', awaiting_approval: 'Ждёт вашего решения',
+  queued: 'В очереди', running: 'Выполняется', awaiting_approval: 'Ждёт вашего решения', blocked: 'Ждёт ресурс',
   cancel_requested: 'Отмена запрошена', done: 'Готово', completed: 'Готово', error: 'Ошибка',
   failed: 'Ошибка', verify_failed: 'Проверка не пройдена', unverified: 'Проверка не задана', interrupted: 'Прервано',
   cancelled: 'Отменено', budget_steps: 'Лимит шагов', budget_time: 'Лимит времени',

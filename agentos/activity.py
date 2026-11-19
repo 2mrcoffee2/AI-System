@@ -6,6 +6,8 @@ import json
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 
+from .task_view import public_status
+
 
 def waiting(worker, task, stage=None, queue=None):
     if stage and stage.get("stage") == "gpu_wait":
@@ -53,6 +55,7 @@ def snapshot(worker):
     for row in (*active, *recent):
         task = {key: row[key] for key in ("id", "project_id", "kind", "status", "project_name", "chat_id", "updated")}
         stage = json.loads(row["stage"] or row["action"] or "{}")
+        task["ui_status"] = public_status(task["status"], stage.get("stage"))
         if row["status"] == "awaiting_approval":
             for approval in worker.approvals(row["id"]):
                 result["approvals"].append({**task, "approval_id": approval["approval_id"],

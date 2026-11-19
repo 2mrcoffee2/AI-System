@@ -180,7 +180,7 @@ function renderViewer(reloadModel = false) {
   let caption = null;
   if (task) {
     caption = el('p', {class: 'hint', 'aria-live': 'polite'},
-      task.request.slice(0, 160) + ' · ' + statusLabel(task.status) + ' · ' + fmtDateTime(task.created));
+      task.request.slice(0, 160) + ' · ' + statusLabel(task.ui_status || task.status) + ' · ' + fmtDateTime(task.created));
   }
   if (!task) area.replaceChildren(placeholder(state.connected ? 'Модель ещё не создана' : 'Нет подключения'));
   else if (ACTIVE.includes(task.status)) {

@@ -1,6 +1,6 @@
 // Раздел «Изображения»: форма серии, галерея проекта и общие помощники форм.
 import {
-  ACTIVE, FAILED, api, apiBlob, applyDraftChoices, currentProject, el, icon, on, postJson, projectQuery, recordDraft, refreshQueue,
+  ACTIVE, FAILED, api, apiBlob, applyDraftChoices, currentProject, el, fmtDuration, icon, on, postJson, projectQuery, recordDraft, refreshQueue,
   showError, state, statusLabel, toast,
 } from './panel.js';
 import {showQueued} from './activity.js';
@@ -518,8 +518,11 @@ function tile(item) {
     const progress = el('div', {class: 'progress' + (steps ? ' determinate' : ''), role: steps ? 'progressbar' : null,
       'aria-valuemin': steps ? '0' : null, 'aria-valuemax': steps ? String(steps.max) : null,
       'aria-valuenow': steps ? String(steps.value) : null, 'aria-hidden': steps ? null : 'true'}, bar);
+    if (item.eta?.remaining_s > 0) caption += ' · осталось ≈ ' + fmtDuration(item.eta.remaining_s);
     if (steps) bar.style.width = Math.round(100 * steps.value / steps.max) + '%';
-    frame.append(el('span', {class: 'hint', text: statusLabel(item.status)}), progress);
+    const status = item.ui_status || (stage === 'gpu_wait' ? 'blocked' : item.status);
+    frame.append(el('span', {class: 'hint', text: statusLabel(status)}));
+    if (status === 'running') frame.append(progress);
   } else {
     caption = FAILED.includes(item.status) ? 'ошибка' + (item.error_type ? ' · ' + item.error_type : '') : statusLabel(item.status);
     frame.append(el('span', {class: 'hint', text: item.status === 'done' ? 'файл удалён' : statusLabel(item.status)}));

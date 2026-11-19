@@ -45,6 +45,7 @@ from .paths import ProjectPathError, to_windows_path, to_wsl_path
 from .project import ProjectRegistry
 from .project_admin import PANEL_PROJECT_LOCK, ProjectAdmin, ProjectConflict
 from .state import STATES, Store, gpu_group, pick_candidate
+from .task_view import GPU_WAIT_SQL, frame_time, public_status
 from .tools import Snapshots, Workspace
 from .tools.base import ToolError
 from .tools.sandbox import image_for_stack
@@ -895,11 +896,17 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
         else:
             clause, parameters = "1=1", ()
         with worker.store.connection() as db:
-            return [dict(row) for row in db.execute(
+            rows = db.execute(
                 "SELECT id,request,status,created,project_id,kind,chat_id,archived FROM tasks "
                 f"WHERE {clause} AND kind=? AND (? IS NULL OR status=?) AND archived=? "
                 "ORDER BY created DESC, rowid DESC LIMIT ? OFFSET ?",
-                (*parameters, kind, status, status, archived, limit, offset))]
+                (*parameters, kind, status, status, archived, limit, offset)).fetchall()
+            result = []
+            for row in rows:
+                event = db.execute(GPU_WAIT_SQL, (row["id"],)).fetchone() if row["status"] == "running" else None
+                stage = json.loads(event[0]).get("stage") if event else None
+                result.append({**dict(row), "ui_status": public_status(row["status"], stage)})
+            return result
 
     @app.get("/tasks/{task_id}", dependencies=[Depends(authorize)])
     def get_task(task_id: str) -> dict:
@@ -926,6 +933,13 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             "running", "awaiting_approval", "cancel_requested"} else None
         stage = ({key: action[key] for key in ("stage", "step", "tool", "role") if key in action}
                  if action else None)
+        if task["status"] == "running":
+            with worker.store.connection() as db:
+                wait = db.execute(GPU_WAIT_SQL, (task_id,)).fetchone()
+            wait = json.loads(wait[0]) if wait else {}
+            if not stage and wait.get("stage") == "gpu_wait":
+                stage = wait
+        task["ui_status"] = public_status(task["status"], (stage or {}).get("stage"))
         if active and stage is not None:
             task["action_started"] = active["started"]
         if task["status"] in {"error", "failed"}:
@@ -934,7 +948,10 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
         if task["kind"] != "code":
             media_stage = worker.media.latest(task_id, "stage") if task["status"] in {
                 "running", "cancel_requested", "awaiting_approval"} else None
+            task["ui_status"] = public_status(task["status"], (media_stage or {}).get("stage"))
             progress = worker.media.latest(task_id, "comfy_progress") if media_stage else None
+            if task["kind"] == "image" and task["ui_status"] == "running":
+                task["eta"] = frame_time(worker.store, task_id)
             return {**task, "approvals": [], "current_action": media_stage, "report": None,
                     "media_result": worker.media.result(task_id), "progress": progress,
                     "series": worker.media.series(task_id),

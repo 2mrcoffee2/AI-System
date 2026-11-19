@@ -44,3 +44,19 @@
 | Очередь GPU: кадр ComfyUI во время задачи Ollama | шаги 4–5 `scripts/live_checklist.md`, затем `agentos profile` |
 | Время кадра Pony после S19 (ComfyUI был выключен во время итогового профиля) | сгенерировать кадр, затем `agentos profile --roles fast` |
 | Выигрыш прогрева роли (T19.2) | на этой видеокарте почти всегда отказ: две модели не помещаются в 6 ГБ |
+
+## Состояния в панели (T20.6)
+
+API сохраняет внутренний статус для диагностики и отдаёт ui_status для интерфейса.
+
+| Состояние | Куда переходит |
+| --- | --- |
+| queued | running, blocked, cancelled |
+| running | awaiting_approval, blocked, done, error, cancelled |
+| awaiting_approval | queued после решения, cancelled |
+| blocked | running после освобождения GPU, queued после продолжения, cancelled |
+| done, error, cancelled | Завершение текущего запуска |
+
+Оставшееся время кадра оценивается по медиане до 12 успешных кадров с тем же
+checkpoint и размером. Если сопоставимых кадров нет, панель показывает этап
+и фактические шаги, когда их сообщает ComfyUI.

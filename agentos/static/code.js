@@ -297,7 +297,7 @@ function renderProgress() {
       : 'Подключитесь к панели, чтобы увидеть задачи.'}));
     return;
   }
-  status.append(pillFor(task.status, task.queue));
+  status.append(pillFor(task.ui_status === 'blocked' ? 'blocked' : task.status, task.queue));
   const cancel = ['queued', 'running', 'awaiting_approval', 'interrupted'].includes(task.status)
     ? el('button', {type: 'button', class: 'btn btn-outline btn-small', text: task.status === 'queued' ? 'Убрать из очереди' : 'Отменить',
       onclick: cancelTask}) : null;
@@ -305,7 +305,10 @@ function renderProgress() {
     el('span', {class: 'task-request', text: task.request}),
     el('span', {class: 'mono small muted', text: task.id.slice(0, 8) + ' · ' + fmtDateTime(task.created)}), cancel);
   const nodes = [head, line];
-  if (task.status === 'running' || task.status === 'cancel_requested') nodes.push(el('div', {class: 'progress', 'aria-hidden': 'true'}, el('span')));
+  if (task.ui_status !== 'blocked' && ['running', 'cancel_requested'].includes(task.status)) {
+    nodes.push(el('div', {class: 'progress', 'aria-hidden': 'true'}, el('span')));
+  }
+  if (task.ui_status === 'blocked' && task.current_action?.reason) nodes.push(el('p', {class: 'hint', text: task.current_action.reason}));
   nodes.push(timeline());
   const explain = explainBlock();
   if (explain) nodes.push(explain);
