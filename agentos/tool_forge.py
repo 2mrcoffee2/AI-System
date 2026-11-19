@@ -66,7 +66,7 @@ class ToolForge:
 
     def create(self, manifest: ToolManifest, test_writer: Callable[[ToolManifest], str],
                implementation_writer: Callable[[ToolManifest, str], str],
-               critic: Callable[[Path], bool]) -> ForgeResult:
+               critic: Callable[[Path], bool], *, confirm_limits: Callable[[ToolManifest], bool] | None = None) -> ForgeResult:
         if manifest.status != "experimental":
             raise ToolError("Новый инструмент может иметь только статус experimental")
         events = ["search"]
@@ -76,6 +76,11 @@ class ToolForge:
         target = self.registry.directory / manifest.name
         if target.exists():
             raise ToolError("Инструмент с таким именем уже существует")
+        manifest = manifest.model_copy(update={"approved_limits": None})
+        if manifest.limits.extended:
+            if confirm_limits is None or not confirm_limits(manifest.model_copy(deep=True)):
+                raise ToolError("Повышенные лимиты требуют подтверждения человеком при создании инструмента")
+            manifest = manifest.model_copy(update={"approved_limits": manifest.limits.model_copy(deep=True)})
         events.append("spec")
         with tempfile.TemporaryDirectory(prefix="agentos-forge-") as directory:
             staged = Path(directory) / manifest.name
@@ -117,6 +122,8 @@ class ToolForge:
         manifest = load_generated_tool(directory)
         if manifest.status == "revoked":
             raise ToolError("Отозванный инструмент не проверяется: сначала откатите или создайте новую версию")
+        if manifest.limits.extended and manifest.limits != manifest.approved_limits:
+            raise ToolError("Повышенные лимиты должны быть подтверждены при создании инструмента")
         digest = tool_digest(directory)
         if (manifest.verified_sha256 and manifest.verified_sha256 != digest
                 and manifest.verified_version == manifest.version):

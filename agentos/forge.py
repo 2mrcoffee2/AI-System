@@ -48,8 +48,12 @@ class ToolLimits(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # Раньше вызов ограничивал только sandbox.max_timeout_s (1800 с); 300 с хватает архивам и PDF.
-    timeout_s: int = Field(default=300, ge=1, le=600)
+    timeout_s: int = Field(default=300, ge=1, le=1800)
     max_output_kb: int = Field(default=256, ge=1, le=4096)
+
+    @property
+    def extended(self) -> bool:
+        return self.timeout_s > 300 or self.max_output_kb > 256
 
 
 class ToolManifest(BaseModel):
@@ -64,6 +68,7 @@ class ToolManifest(BaseModel):
     output_schema: dict
     rights: ToolRights = Field(default_factory=ToolRights)
     limits: ToolLimits = Field(default_factory=ToolLimits)
+    approved_limits: ToolLimits | None = None
     status: Literal["experimental", "trusted", "revoked"] = "experimental"
     # Отпечаток main.py и тестов, прошедших статическую проверку и тесты в Docker, и их версия.
     verified_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
@@ -98,6 +103,8 @@ def tool_digest(directory: str | Path) -> str:
 
 def verification_problem(directory: str | Path, manifest: ToolManifest) -> str | None:
     """Почему инструмент нельзя включать: None — код совпадает с проверенным."""
+    if manifest.limits.extended and manifest.approved_limits != manifest.limits:
+        return "повышенные лимиты не подтверждены при создании"
     if not manifest.verified_sha256:
         return f"не проверен: agentos tools verify {manifest.name}"
     if tool_digest(directory) != manifest.verified_sha256:

@@ -50,3 +50,26 @@ def test_forge_writes_tests_before_implementation(tmp_path):
     assert result.events.index("tests") < result.events.index("code")
     assert result.events[-1] == "register"
     assert (registry.directory / "sample" / "main.py").is_file()
+
+
+def test_extended_tool_limits_require_creation_approval(tmp_path):
+    class FakeExecutor:
+        def __init__(self, *_):
+            pass
+
+        def run_tool_tests(self, *args):
+            return ExecResult(0, "", "")
+
+    registry = GeneratedRegistry(tmp_path / "generated", tmp_path / "index.sqlite", None, use_memory=False)
+    forge = ToolForge(registry, Workspace(tmp_path / "work"), SandboxCfg(), executor_factory=FakeExecutor)
+    manifest = ToolManifest(name="large", version="1.0.0", description="длительная проверка",
+                            input_schema={"type": "object"}, output_schema={"type": "object"},
+                            limits={"timeout_s": 1800, "max_output_kb": 256})
+    args = (manifest, lambda _: "def test_tool(): assert True", lambda *_: "print('{}')", lambda _: True)
+    with pytest.raises(ToolError, match="подтверждения"):
+        forge.create(*args)
+    assert not (registry.directory / "large").exists()
+    seen = []
+    result = forge.create(*args, confirm_limits=lambda spec: not seen.append(spec.limits.timeout_s))
+    assert seen == [1800]
+    assert result.manifest.approved_limits == manifest.limits

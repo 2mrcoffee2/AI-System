@@ -67,7 +67,7 @@ class ToolTests:
 
 @pytest.mark.parametrize(("field", "value"), [("version", "1.0"), ("version", "v1.0.0"), ("description", "мало"),
                                               ("description", "x" * 501), ("limits", {"timeout_s": 0}),
-                                              ("limits", {"timeout_s": 601}), ("limits", {"max_output_kb": 5000}),
+                                              ("limits", {"timeout_s": 1801}), ("limits", {"max_output_kb": 5000}),
                                               ("limits", {"network": True})])
 def test_manifest_version_description_and_limits_validated(field, value):
     with pytest.raises(ValueError):
