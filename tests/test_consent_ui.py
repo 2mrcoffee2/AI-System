@@ -1,9 +1,7 @@
-"""fix-consent: подтверждение проекта без нативных диалогов, без inline-обработчиков, раздельно по проектам.
+"""Подтверждение проекта одним чекбоксом без нативных диалогов.
 
-Причина дефекта: кнопка «Подтвердить для проекта» начиналась с `if (!confirm(...)) return;`.
-В браузерах и встроенных панелях, где диалоги подавлены, confirm() сразу возвращает false —
-запрос не уходил, ошибки не было, плашка не менялась. Поведение в браузере проверяет
-tests/e2e/panel_smoke.cjs (Enter, пробел, один запрос, перезагрузка, отзыв, два проекта).
+Поведение с клавиатуры, отправку запроса, перезагрузку, отзыв и изоляцию
+проектов проверяет браузерный смоук tests/e2e/panel_smoke.cjs.
 """
 
 import re
@@ -48,20 +46,20 @@ def test_static_has_no_inline_handlers_and_csp_forbids_them(tmp_path):
     assert "script-src 'self'" in policy and "unsafe-inline" not in policy
 
 
-def test_consent_banner_uses_no_native_dialog_and_is_keyboard_accessible():
+def test_consent_checkbox_uses_no_native_dialog_and_is_keyboard_accessible():
     text = (STATIC / "image.js").read_text(encoding="utf-8")
-    body = function_body(text, "renderConsent")
-    assert "confirm(" not in body and "prompt(" not in body and "alert(" not in body
-    # Одна кнопка с доступным именем (текст), type=button — Enter и пробел срабатывают нативно.
-    assert body.count("text: 'Подтвердить для проекта'") == 1 and "type: 'button'" in body
-    assert "'aria-describedby': 'image-consent-text'" in body
-    # Отметка согласия связана с подписью; ошибка — в самой плашке (role=alert).
-    assert "el('label', {class: 'check', for: 'image-consent-agree'}" in body
-    assert "role: 'alert'" in text and "Подтверждение не сохранено: " in body
-    # Нет старого флажка в форме и дублирующихся id подтверждения.
+    form = function_body(text, "buildForm")
+    consent = form[form.index("  ui.agree ="):form.index("  ui.submit =")]
+    assert not re.search(r"\b(?:confirm|prompt|alert)\s*\(", consent)
+    assert consent.count("type: 'checkbox'") == 1 and "el('button'" not in consent
+    assert "el('label', {class: 'check'}, ui.agree," in consent
+    assert "Персонажи вымышленные и совершеннолетние; реальных людей без согласия нет" in consent
+    assert "'aria-describedby': 'image-consent-hint'" in consent and "'aria-live': 'polite'" in consent
+    assert "ui.agree.focus()" in function_body(text, "requireConsent")
+    assert "Не удалось сохранить согласие" in function_body(text, "saveConsent")
     joined = "\n".join(path.read_text(encoding="utf-8") for path in sources())
-    assert "image-adult" not in joined and "adult_fictional" not in joined
-    for identifier in ("image-consent", "image-consent-agree", "image-consent-confirm", "image-consent-error"):
+    assert all(value not in joined for value in ("image-adult", "adult_fictional", "Подтвердить для проекта"))
+    for identifier in ("image-consent", "image-consent-hint"):
         assert len(re.findall(rf"id: '{identifier}'", joined)) == 1, identifier
 
 
