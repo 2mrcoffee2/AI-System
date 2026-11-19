@@ -123,3 +123,36 @@ CLI сейчас содержит `run`, `run-report`, `eval`, `queue`, `skills`
 - [ ] Перенос в Unity-проект Windows через «Применить»; `.meta` не тронуты.
 - [ ] Проект открыт в Unity без ошибок в Console; EditMode-тесты в Test Runner.
 - [ ] Поведение в игре проверено вручную (Agent-OS его не проверяет).
+
+## S17 (доведение) и S19 (ветка sprint-19, 18–19 ноября 2026)
+
+«Проверено вживую» — дата и что именно. «агент» — запущено агентом на ноутбуке
+владельца (реальные Ollama, Docker, GPU), «человек» — ждёт владельца по
+`scripts/live_checklist.md`. Числа «до/после» — [PERF.md](PERF.md).
+
+| Задача | Реализовано | Протестировано | Проверено вживую |
+|---|---|---|---|
+| T17.1 workflow sdxl-pony-v1, пресеты | да, 55ab643 | tests/test_comfyui_pony.py | граф снят с запуска владельца (180.1 с); кадр агентом не генерировался — человек |
+| T17.2 лимит PNG 16 МБ из конфига | да, 19e49e4 | tests/test_image_limits.py | нет — человек |
+| T17.3 GPU-блокировка, выгрузка Ollama, /free | да, 71827ab | tests/test_gpu_lock.py | выгрузка keep_alive 0: агент 2026-11-18 (`agentos profile`); очередь Ollama↔ComfyUI — человек |
+| T17.4 серии, seed, прогресс, отмена | да, 1e27a22 | tests/test_image_series.py | WebSocket ComfyUI: агент 2026-11-18 (событие status); серия из 4 кадров — человек |
+| T17.5 COMFYUI.md для GTX 1660 Ti | да, dd1478e | tests/test_docs_comfyui.py | нет — человек |
+| T17.6 «Система» и готовность 3D | да (Панель 2.0) | tests/test_panel_static.py | /system/status: агент 2026-11-18 (всё ok, кроме каталога Unity) |
+| T17.7 Панель 2.0 | да (Панель 2.0) | tests/e2e/panel_smoke.cjs, tests/test_panel_static.py | смоук в Edge на подставном API: агент 2026-11-19; сверка с макетом — человек |
+| T17.8 галерея и сохранение | да (Панель 2.0) | tests/test_panel_media.py, tests/test_comfyui.py | нет — человек |
+| S17 подтверждение проекта и жёсткие блокировки | да, 2e4792c | tests/test_art_consent.py (security) | нет — человек |
+| T19.0 auto для node и build-tools | да, 1c34b72 | tests/test_verify_detect.py, integration_tests/test_verify_detect.py | Docker: агент 2026-11-18 |
+| T19.1 agentos profile, базовая линия | да, 9f01d1b, 3d542aa | tests/test_perf.py | агент 2026-11-18: Ollama 5 ролей, nvidia-smi, Docker, SQLite, ComfyUI |
+| T19.2 планирование моделей | да, db805ae | tests/test_scheduling.py | нет (симуляция очереди) — человек |
+| T19.3 экономия контекста | да, 4fd0148 | tests/test_context_economy.py | нет (подставная модель) — человек |
+| T19.4 тёплый контейнер, кэш колёс | да, 32eea98 | tests/test_warm_container.py, integration_tests/test_warm_container.py | Docker: агент 2026-11-19 (серия из 10 команд) |
+| T19.5 ступени проверки | да, 1f0348c | tests/test_gates.py, integration_tests/test_gates.py | Docker: агент 2026-11-19 (быстрая ступень и точечные тесты в песочнице) |
+| T19.6 индексы, SSE, ETag/gzip | да, cccba35 | tests/test_db_panel_perf.py | замеры в процессе: агент 2026-11-19; панель в браузере с backend — человек |
+| T19.7 скорость тестов и CI | да, 2e47392 | tests/test_ci_config.py | локально: агент 2026-11-19 (`scripts/time_tests.sh`); время задачи в GitHub Actions — человек |
+| T19.8 метрики, agentos stats | да, d210fb7 | tests/test_task_stats.py, tests/e2e/panel_smoke.cjs | `agentos stats` на базе владельца: агент 2026-11-19 |
+| T19.9 цикл исправления, таксономия | да, 7b23064 | tests/test_fix_loop.py | логи записаны в песочнице: агент 2026-11-19; задача с живой моделью — человек |
+| T19.10 пресеты, история, экспорт | да, b187c97 | tests/test_image_library.py, tests/e2e/panel_smoke.cjs | нет — человек |
+| T19.11 3D: отверстия, стенки, нормали | да, 0dcfe42 | tests/test_mesh_checks.py, integration_tests/test_mesh_checks.py | agentos-sandbox:3d на эталонных сетках: агент 2026-11-19; сцена от модели — человек |
+| T19.12 Tool-Forge: версии и проверка | да, c799ff8 | tests/test_tool_versions.py, tests/test_forge.py | 6 инструментов проверены в Docker: агент 2026-11-19 |
+| T19.13 Telegram на подставном API | да, 544e839 | tests/test_telegram_mock_api.py (security) | нет (подставной API) — человек с настоящим ботом |
+| T19.14 подтверждения | да, 252aa89 (до S19) | tests/test_panel_api.py, tests/test_conversations.py, tests/test_engine.py | нет — человек |
