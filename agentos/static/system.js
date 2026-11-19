@@ -90,8 +90,69 @@ function renderView() {
     services.length ? el('div', {class: 'table-wrap'}, el('table', {class: 'status'},
       el('thead', {}, el('tr', {}, el('th', {text: 'Сервис'}), el('th', {text: 'Состояние'}), el('th', {text: 'Что делать'}))),
       el('tbody', {}, rows))) : el('p', {class: 'empty', text: 'Проверка сервисов…'}));
-  root.replaceChildren(card, settingsCard(), memoryCard(), evalsCard());
+  root.replaceChildren(card, statsCard(), settingsCard(), memoryCard(), evalsCard());
   if (focusId) root.querySelector('#svc-' + focusId)?.scrollIntoView({block: 'nearest'});
+}
+
+const OUTCOME_TEXT = {done: 'готово', verify_failed: 'проверка не пройдена', unverified: 'проверка не задана',
+  stuck: 'зациклилась', gave_up: 'модель сдалась', budget_steps: 'лимит шагов', budget_time: 'лимит времени',
+  context_exhausted: 'контекст переполнен', error: 'ошибка', cancelled: 'отменена', failed: 'провал', completed: 'завершена'};
+
+/** Длительность словами: «42 с», «3 мин 5 с», «2 ч 10 мин». */
+export function fmtSeconds(value) {
+  if (value === null || value === undefined) return '—';
+  const total = Math.round(value);
+  if (total < 60) return (value < 10 ? value.toFixed(1).replace('.0', '') : total) + ' с';
+  if (total < 3600) return Math.floor(total / 60) + ' мин ' + (total % 60) + ' с';
+  return Math.floor(total / 3600) + ' ч ' + Math.floor(total % 3600 / 60) + ' мин';
+}
+
+/** Карточка «Статистика» (T19.8): исходы, стадии и роли завершённых задач; пустая база — подсказка. */
+function statsCard() {
+  const project = state.projectId;
+  const body = el('div', {}, el('p', {class: 'empty', text: 'Загрузка статистики…'}));
+  const card = el('section', {class: 'card', 'aria-labelledby': 'stats-title'},
+    el('div', {class: 'card-head'}, el('h2', {class: 'card-title', id: 'stats-title', text: 'Статистика'}),
+      el('span', {class: 'card-sub', text: project ? 'завершённые задачи проекта' : 'завершённые задачи всех проектов'})),
+    body);
+  (async () => {
+    try {
+      const stats = await api('/system/stats' + (project ? '?project_id=' + encodeURIComponent(project) : ''));
+      if (project !== state.projectId) return;
+      body.replaceChildren(...renderStats(stats));
+    } catch (error) {
+      body.replaceChildren(el('p', {class: 'empty', text: error.status === 404 ? 'Статистика недоступна в этой версии backend.' : error.message}));
+    }
+  })();
+  return card;
+}
+
+export function renderStats(stats) {
+  if (!stats || !stats.tasks) {
+    return [el('p', {class: 'empty', text: 'Завершённых задач пока нет. Статистика появится после первой задачи: время стадий, роли, повторы проверки и токены.'})];
+  }
+  const row = (name, value, dot = 'ok') => el('li', {}, el('span', {class: 'dot ' + dot}),
+    el('span', {class: 'name', text: name}), el('span', {class: 'value', text: value}));
+  const success = Math.round((stats.success_rate || 0) * 100);
+  const summary = el('ul', {class: 'checks'},
+    row('Задач', String(stats.tasks)),
+    row('Успешно', success + '%', success >= 50 ? 'ok' : 'warn'),
+    row('Медиана длительности', fmtSeconds(stats.duration_median_s) + ' (по часам, с ожиданием человека)', 'idle'),
+    row('Токенов на задачу', String(stats.tokens_per_task ?? '—'), 'idle'),
+    row('Повторов проверки на задачу', String(stats.retries_per_task ?? '—'), stats.retries_per_task > 1 ? 'warn' : 'ok'),
+    row('Смен стратегии', String(stats.strategy_changes), stats.strategy_changes ? 'warn' : 'ok'),
+    row('Исходы', Object.entries(stats.outcomes).map(([name, count]) => (OUTCOME_TEXT[name] || name) + ' ' + count).join(', '), 'idle'));
+  const table = (headers, rows) => el('div', {class: 'table-wrap'}, el('table', {class: 'status'},
+    el('thead', {}, el('tr', {}, headers.map(text => el('th', {text})))),
+    el('tbody', {}, rows.map(cells => el('tr', {}, cells.map(text => el('td', {text})))))));
+  return [summary,
+    el('h3', {class: 'card-title', text: 'Стадии'}),
+    table(['Стадия', 'Медиана на задачу', 'Всего', 'Задач'],
+      Object.values(stats.stages).map(item => [item.title, fmtSeconds(item.median_s), fmtSeconds(item.total_s), String(item.tasks)])),
+    el('h3', {class: 'card-title', text: 'Роли'}),
+    table(['Роль', 'Вызовов', 'Токены запроса / ответа', 'Время модели'],
+      Object.entries(stats.roles).map(([role, item]) => [role, String(item.calls),
+        item.prompt_tokens + ' / ' + item.completion_tokens, fmtSeconds(item.model_s)]))];
 }
 
 function settingsCard() {

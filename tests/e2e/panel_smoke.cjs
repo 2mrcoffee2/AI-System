@@ -103,6 +103,15 @@ async function handle(route, w) {
   if (p === '/preferences') return json(route, {roles: {coder: {model: 'qwen2.5-coder:7b'}}, cloud_enabled: false, sandbox: 'docker', secrets_configured: {AGENTOS_PANEL_TOKEN: true}});
   if (p === '/worker') return json(route, {alive: true, state: 'busy', counts: {running: 1, queued: 2}});
   if (p === '/system/status') return json(route, {services: services(w), checked_at: now});
+  if (p === '/system/stats') {
+    return json(route, w.stats ? {tasks: 4, outcomes: {done: 3, verify_failed: 1}, success_rate: 0.75,
+      duration_median_s: 312.4, tokens_per_task: 18250, retries_per_task: 0.5, strategy_changes: 1,
+      stages: {plan: {title: 'план', median_s: 33.6, total_s: 140.2, tasks: 4},
+        model: {title: 'ход модели', median_s: 95.1, total_s: 402.7, tasks: 4}},
+      roles: {coder: {calls: 21, prompt_tokens: 60400, completion_tokens: 12600, model_s: 455.3}}}
+      : {tasks: 0, outcomes: {}, success_rate: null, duration_median_s: null, tokens_per_task: null,
+        retries_per_task: null, strategy_changes: 0, stages: {}, roles: {}});
+  }
   if (p === '/art-consent') {
     return json(route, {project_id: url.searchParams.get('project_id'), confirmed: false, confirmed_at: null,
       text: 'Персонажи в запросах изображений этого проекта — вымышленные совершеннолетние.'});
@@ -282,6 +291,18 @@ async function main() {
   await page.locator('#system-title').waitFor();
   check((await text()).includes('agentos sandbox build --all'), 'раздел «Система» показывает команду исправления');
   check(await page.getByRole('button', {name: /Копировать: ollama pull qwen3-vl:4b/}).count() === 1, 'кнопка «Копировать» для команды vision');
+  const statsCard = page.locator('section.card', {has: page.locator('#stats-title')});
+  await statsCard.getByText('Завершённых задач пока нет').waitFor().then(() => check(true, 'статистика: пустое состояние'),
+    () => check(false, 'статистика: пустое состояние'));
+  w.stats = true;
+  await page.locator('section.card', {has: page.locator('#system-title')}).getByRole('button', {name: 'Проверить снова'}).click();
+  await statsCard.getByText('75%').waitFor().then(
+    () => check(true, 'статистика: доля успешных'), () => check(false, 'статистика: доля успешных'));
+  const statsText = await statsCard.innerText();
+  check(statsText.includes('ход модели') && statsText.includes('1 мин 35 с') && statsText.includes('60400 / 12600'),
+    'статистика: стадии словами и токены роли');
+  if (screenshots) await shoot(page, 'system-stats', 'light', 1440);
+  w.stats = false;
   w.comfy = true;
 
   // 7. Нет проектов и нет связи.

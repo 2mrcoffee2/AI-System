@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -338,6 +339,25 @@ def cmd_profile(router, args) -> int:
         print(f"[{row.group}] {row.name}: {row.cell()} {row.unit} ({row.source}) {row.note}".rstrip())
     if not args.no_write:
         print(f"Отчёт: {output}")
+    return 0
+
+
+def cmd_stats(router, args) -> int:
+    """Статистика завершённых задач (T19.8): стадии, роли, повторы, токены, исходы."""
+    from .state import Store
+    from .task_stats import aggregate, collect, render_text
+
+    data = Path(os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser()
+    path = data / "state.sqlite"
+    if not path.is_file():
+        print("База задач не найдена: " + str(path) + ". Статистика появится после первой задачи.")
+        return 0
+    rows = collect(Store(path), project_id=args.project, limit=args.limit)
+    summary = aggregate(rows)
+    if args.json:
+        print(json.dumps({"summary": summary, **({"tasks": rows} if args.tasks else {})}, ensure_ascii=False, indent=2))
+    else:
+        print(render_text(summary))
     return 0
 
 
@@ -692,6 +712,13 @@ def main(argv: list[str] | None = None) -> int:
     prof.add_argument("--output", help="файл отчёта Markdown")
     prof.add_argument("--no-write", action="store_true", help="только вывести, не писать отчёт")
     prof.set_defaults(fn=cmd_profile)
+
+    st = sub.add_parser("stats", help="статистика завершённых задач: стадии, роли, повторы, токены, исходы")
+    st.add_argument("--project", help="только задачи проекта (id)")
+    st.add_argument("--limit", type=int, default=200, help="сколько последних задач учитывать")
+    st.add_argument("--json", action="store_true", help="вывод JSON")
+    st.add_argument("--tasks", action="store_true", help="с --json: добавить сводку каждой задачи")
+    st.set_defaults(fn=cmd_stats)
 
     ev = sub.add_parser("eval", help="набор задач и сравнение прогонов")
     ev.add_argument("--tasks", nargs="*")

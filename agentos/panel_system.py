@@ -7,7 +7,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from . import stacks
 from .panel_media import SCENE_IMAGE, installed_roles, local_ollama
@@ -190,6 +190,14 @@ def system_routes(worker, authorize):
     @routes.get("/system/status")
     def system_status() -> dict:
         return collect_status(worker)
+
+    @routes.get("/system/stats")
+    def system_stats(project_id: str | None = Query(None, max_length=80),
+                     limit: int = Query(200, ge=1, le=1000)) -> dict:
+        """T19.8: сводка завершённых задач; пустая база — tasks: 0 (панель показывает подсказку)."""
+        from .task_stats import aggregate, collect
+
+        return aggregate(collect(worker.store, project_id=project_id, limit=limit))
 
     @routes.get("/tasks/{task_id}/steps")
     def task_steps(task_id: str) -> list[dict]:

@@ -153,36 +153,14 @@ def stage_durations(store, *, source: str) -> list[Measurement]:
     файла» попадает ожидание решения. Медиана устойчива к старым задачам, где
     подтверждение ждали внутри действия.
     """
+    from .task_stats import STAGE_TITLES, stage_spans
+
     with store.connection() as db:
-        rows = db.execute("""SELECT json_extract(actions.payload,'$.stage') AS stage,
-                json_extract(actions.payload,'$.tool') AS tool, actions.result AS result,
-                (SELECT timestamp FROM events WHERE events.task_id=actions.task_id AND component='action'
-                 AND json_extract(events.payload,'$.action_id')=actions.id ORDER BY sequence LIMIT 1) AS started,
-                (SELECT timestamp FROM events WHERE events.task_id=actions.task_id AND component='action'
-                 AND json_extract(events.payload,'$.action_id')=actions.id ORDER BY sequence DESC LIMIT 1) AS ended
-                FROM actions WHERE status='finished'""").fetchall()
-        reviews = db.execute("""SELECT
-                (SELECT timestamp FROM events v WHERE v.task_id=e.task_id AND v.sequence<e.sequence
-                 AND v.component='action' ORDER BY v.sequence DESC LIMIT 1) AS started, e.timestamp AS ended
-                FROM events e WHERE e.component='final_review'""").fetchall()
+        spans = stage_spans(db)
     groups: dict[str, list[float]] = {}
-
-    def add(name, started, ended):
-        if started and ended:
-            seconds = (datetime.fromisoformat(ended) - datetime.fromisoformat(started)).total_seconds()
-            groups.setdefault(name, []).append(seconds)
-
-    names = {"plan": "план", "model": "ход модели", "verify": "проверка"}
-    for row in rows:
-        stage = row["stage"]
-        if row["result"] and '"deferred": true' in row["result"]:
-            continue
-        if stage == "tool" and row["tool"] in {"write_file", "edit_file"}:
-            add("запись файла", row["started"], row["ended"])
-        elif stage in names:
-            add(names[stage], row["started"], row["ended"])
-    for row in reviews:
-        add("критик", row["started"], row["ended"])
+    for _, stage, seconds in spans:
+        if stage != "tool":  # прочие инструменты в базовый замер не входили
+            groups.setdefault(STAGE_TITLES[stage], []).append(seconds)
     if not groups:
         return [Measurement("задачи", "стадии стандартной задачи: в журнале нет завершённых задач", None, "", HUMAN,
                             "выполните задачу из scripts/live_checklist.md и повторите agentos profile")]

@@ -103,7 +103,7 @@ class Store:
               updated TEXT NOT NULL)""",
                 """CREATE TABLE IF NOT EXISTS generated_usage(name TEXT PRIMARY KEY,
               successes INTEGER NOT NULL DEFAULT 0)""",
-                # T19.1: измерения `agentos profile`; T19.8: сводка по задачам.
+                # T19.1: измерения `agentos profile`. Метрики задач (T19.8) считаются из events/actions.
                 """CREATE TABLE IF NOT EXISTS metrics(id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL,
               measured_at TEXT NOT NULL, grp TEXT NOT NULL, name TEXT NOT NULL, value REAL, unit TEXT NOT NULL,
               source TEXT NOT NULL, details TEXT NOT NULL DEFAULT '{}')""",
