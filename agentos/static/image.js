@@ -3,6 +3,7 @@ import {
   ACTIVE, FAILED, api, apiBlob, applyDraftChoices, currentProject, el, icon, on, postJson, projectQuery, recordDraft, refreshQueue,
   showError, state, statusLabel, toast,
 } from './panel.js';
+import {showQueued} from './activity.js';
 import {fixBlock, openSystem, refreshSystem} from './system.js';
 
 const MAX_REFERENCE = 2000000;
@@ -408,9 +409,10 @@ async function enqueueSeries(current, prompt, base, count, firstSeed, descriptio
   try {
     // Серия ставится одним запросом: backend сохраняет seed каждого кадра (seed первого + i).
     const options = current.id === 'comfyui' ? {...base, seed: firstSeed === null ? randomSeed() : firstSeed} : {};
-    await postJson('/images/tasks', {provider: current.id, confirmed: Boolean(current.external), prompt, options,
+    const created = await postJson('/images/tasks', {provider: current.id, confirmed: Boolean(current.external), prompt, options,
       project_id: project, description, series: current.id === 'comfyui' ? count : 1});
     toast(count > 1 ? 'Серия из ' + count + ' кадров поставлена в очередь' : 'Кадр поставлен в очередь');
+    showQueued(created.id);
   } catch (error) {
     if (error.code === 'consent_required') {
       if (project === state.projectId) {

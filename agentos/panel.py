@@ -620,6 +620,9 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
         if not value.startswith("Bearer ") or not hmac.compare_digest(value[7:], secret):
             raise HTTPException(401, "Нужен токен панели")
 
+    from .activity import routes as activity_routes
+
+    app.include_router(activity_routes(worker, authorize))
     app.include_router(media_routes(worker, authorize))
     app.include_router(history_routes(worker, authorize))
     app.include_router(system_routes(worker, authorize))

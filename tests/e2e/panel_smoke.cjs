@@ -135,6 +135,15 @@ async function handle(route, w) {
     if (method === 'PUT') w.drafts[id][section] = route.request().postDataJSON();
     return json(route, method === 'PUT' ? {saved: true} : w.drafts[id]);
   }
+  if (p === '/activity') return json(route, {running: [], recent: [], approvals: w.activity ? [{...codeTask(w),
+    status: 'awaiting_approval', project_name: 'shop', approval_id: 'ap1', stage: 'run_command', age_s: 10}] : [],
+    queued: w.activity ? [{id: 'waiting', project_id: 'shop', kind: 'image', project_name: 'shop',
+      waiting: {text: 'Ждёт вашего подтверждения задачи t1code'}}] : []});
+  if (p === '/activity/events') return route.fulfill({status: 200, contentType: 'text/event-stream',
+    body: 'event: activity\ndata: ' + JSON.stringify({running: [], recent: [], queued: w.activity ? [{id: 'waiting',
+      project_id: 'shop', kind: 'image', project_name: 'shop', waiting: {text: 'Ждёт вашего подтверждения задачи t1code'}}] : [],
+    approvals: w.activity ? [{...codeTask(w), status: 'awaiting_approval', project_name: 'shop', approval_id: 'ap1',
+      stage: 'run_command', age_s: 10}] : []}) + '\n\n'});
   if (p === '/projects' && method === 'GET') return json(route, projectsList(w));
   if (/^\/projects\/[^/]+\/use$/.test(p)) return json(route, {});
   if (p === '/projects/shop/changes' && method === 'GET') return json(route, w.syncApplied ? {digest: 'd2', changes: []} : syncPlan);
@@ -388,6 +397,18 @@ async function main() {
     async () => check(false, 'Three.js отрисовал canvas: ' + await page.locator('.viewer').innerText()));
   check((await text()).includes('модель не установлена'), 'vision не готова отмечена');
   if (screenshots) await shoot(page, 'scene', 'dark', 1440);
+
+  // Центр активности показывает причину и открывает подтверждение другого проекта.
+  w.activity = true;
+  w.codeStatus = 'awaiting_approval';
+  await page.getByText('🔔 Уведомления').click();
+  await page.getByText('Ждёт вашего подтверждения задачи t1code').waitFor();
+  check((await page.title()) === '(1) Agent-OS', 'счётчик подтверждений в заголовке вкладки');
+  await page.locator('[data-activity="ap1"]').click();
+  await page.locator('#approval-title').waitFor();
+  check(await page.locator('#project-title').innerText() === 'shop', 'уведомление открыло проект и карточку решения');
+  w.activity = false;
+  await page.getByRole('button', {name: /printer-parts/}).click();
 
   // 6. Пустая галерея, сервис не готов, раздел «Система».
   await page.getByRole('button', {name: 'Изображения', exact: true}).click();

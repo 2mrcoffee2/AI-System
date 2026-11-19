@@ -2,6 +2,8 @@
 
 from threading import Event
 
+import pytest
+
 from agentos.engine import ApprovalPending, TaskService
 from agentos.panel import ApprovalDecision, PanelWorker
 from tests.test_panel_api import FakeRouter
@@ -43,3 +45,34 @@ def test_project_reservation_does_not_hold_worker_or_gpu(tmp_path, monkeypatch):
     worker._settle(a, Event(), None)
     worker.store.transition(a, "done")
     assert worker.store.claim_next(panel_only=True)["id"] == same
+
+
+def test_activity_api_reports_wait_reasons(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from agentos.panel import create_app
+
+    app = create_app(FakeRouter(), tmp_path, token="t")
+    client = TestClient(app, headers={"Authorization": "Bearer t", "Host": "localhost"})
+    worker = app.state.worker
+    worker.health = lambda: {"state": "polling", "last_poll_at": None}
+    a = worker.enqueue("Код", "", "one", "code", {})
+    same = worker.enqueue("Кадр", "", "one", "image", {})
+    other = worker.enqueue("Кадр", "", "two", "image", {})
+    worker.store.transition(a, "running")
+    worker.active_task_id = a
+
+    def causes():
+        data = client.get("/activity").json()
+        return {row["id"]: row["waiting"]["code"] for row in data["queued"]}
+
+    assert causes() == {same: "project_write", other: "worker"}
+    with pytest.raises(ApprovalPending):
+        worker._confirm(a, "run_command", {"cmd": "false"})
+    assert causes() == {same: "approval", other: "worker"}
+    assert client.get("/activity").json()["approvals"][0]["id"] == a
+    worker.store.transition(other, "running")
+    worker.media.event(other, "stage", {"stage": "gpu_wait", "reason": "GPU занят"})
+    assert causes()[other] == "gpu"
+    assert not client.get("/activity").json()["running"]
+    assert client.get("/activity", headers={"Authorization": "invalid"}).status_code == 401

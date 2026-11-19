@@ -3,6 +3,7 @@ import {
   ACTIVE, FAILED, api, applyDraftChoices, currentProject, el, fmtDateTime, fmtDuration, fmtTime, guardedButton, on, recordDraft,
   openTask, postJson, projectQuery, queueReasons, refreshQueue, showError, state, statusLabel, toast, watchEvents,
 } from './panel.js';
+import {showQueued} from './activity.js';
 import {openSystem} from './system.js';
 
 const ERRORS = {
@@ -44,7 +45,12 @@ export function mount(form, work) {
   on('section', name => { if (name === 'code') renderTabs(); });
   on('open-task', detail => {
     if (detail.kind === 'chat') { chatId = detail.chatId; tab = 'chat'; renderTabs(); return; }
-    if (detail.kind === 'code') selectTask(detail.id);
+    if (detail.kind === 'code') selectTask(detail.id).then(() => {
+      if (!detail.approval || task?.id !== detail.id) return;
+      const title = document.getElementById('approval-title');
+      title?.scrollIntoView({block: 'center'});
+      title?.focus({preventScroll: true});
+    });
   });
 }
 
@@ -172,6 +178,7 @@ async function submit(event) {
       recordDraft('code');
     }
     toast('Задача поставлена в очередь');
+    showQueued(created.id);
     refreshQueue();
     if (project === state.projectId) selectTask(created.id);
   } catch (error) { showError(error); }
@@ -412,7 +419,7 @@ function renderApproval() {
   };
   ui.approval.replaceChildren(el('section', {class: 'card card-warn', role: 'region', 'aria-labelledby': 'approval-title'},
     el('div', {class: 'card-head'},
-      el('h2', {class: 'card-title', id: 'approval-title', text: 'Требуется подтверждение: ' + (TOOL_ACTIONS[approval.name] || approval.name)}), timer),
+      el('h2', {class: 'card-title', id: 'approval-title', tabindex: '-1', text: 'Требуется подтверждение: ' + (TOOL_ACTIONS[approval.name] || approval.name)}), timer),
     target ? el('pre', {class: 'code-block', text: target}) : null,
     el('details', {class: 'more', open: !target}, el('summary', {text: 'Все аргументы'}), el('pre', {text: JSON.stringify(args, null, 2)})),
     diff ? el('details', {class: 'more', open: true}, el('summary', {text: 'Изменения файла'}), diffView(diff)) : null,

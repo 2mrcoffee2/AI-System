@@ -353,3 +353,15 @@ table.status td.state { white-space: nowrap; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .progress > span { width: 100%; opacity: .6; }
 }
+
+.activity { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 16px; }
+.activity-details { position: relative; }
+.activity-details summary { cursor: pointer; }
+.activity-list { position: absolute; z-index: 8; width: min(350px, 85vw); max-height: 60vh; overflow: auto;
+  padding: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
+.activity-list h3 { font-size: 0.875rem; margin: 10px 0 4px; }
+.activity-row { display: flex; flex-direction: column; align-items: flex-start; text-align: left; width: 100%; margin-bottom: 5px; }
+@media (max-width: 650px) {
+  .activity-details { position: static; }
+  .activity-list { left: 16px; right: 16px; width: auto; }
+}

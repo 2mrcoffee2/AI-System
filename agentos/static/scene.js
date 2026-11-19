@@ -3,6 +3,7 @@ import {
   ACTIVE, FAILED, api, apiBlob, currentProject, el, fmtDateTime, on, postJson, projectQuery,
   recordDraft, refreshQueue, showError, state, statusLabel, toast, watchEvents,
 } from './panel.js';
+import {showQueued} from './activity.js';
 import {fixBlock, openSystem, refreshSystem} from './system.js';
 import {askText, readReference, referenceZone} from './image.js';
 
@@ -101,6 +102,7 @@ async function submit(event) {
     const created = await postJson('/scene/tasks', {prompt, backend, dimensions_mm: sizes, features, project_id: project, ...reference});
     if (project === state.projectId) ui.reference.clear();
     toast('3D-задача поставлена в очередь');
+    showQueued(created.id);
     refreshQueue();
     if (project === state.projectId) selectTask(created.id);
   } catch (error) { showError(error); }

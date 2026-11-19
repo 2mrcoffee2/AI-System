@@ -1,5 +1,6 @@
 // Ядро панели Agent-OS 2.0: API-клиент, состояние, проекты, очередь и история.
 // Данные пользователя и модели выводятся только через textContent.
+import * as activity from './activity.js';
 import * as code from './code.js';
 import * as scene from './scene.js';
 import * as image from './image.js';
@@ -550,7 +551,8 @@ export async function openTask(task) {
   if ((task.project_id || null) !== state.projectId) await selectProject(task.project_id || null);
   const target = task.kind === 'chat' ? 'code' : task.kind;
   setSection(target);
-  emit('open-task', {id: task.id, kind: task.kind, chatId: task.chat_id});
+  emit('open-task', {id: task.id, kind: task.kind, chatId: task.chat_id,
+    approval: task.status === 'awaiting_approval'});
 }
 
 /* ---------- Разделы и узкий экран ---------- */
@@ -690,6 +692,7 @@ function boot() {
   systemRoot.style.flex = 'none';
   work.prepend(systemRoot);
   system.mount(systemRoot, document.getElementById('system-list'));
+  activity.mount(document.getElementById('activity'));
 
   const switcher = document.getElementById('section-switch');
   switcher.addEventListener('click', event => {

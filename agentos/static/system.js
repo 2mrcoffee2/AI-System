@@ -2,6 +2,7 @@
 import {
   api, closeSystemView, commandLine, el, fmtTime, on, postJson, showError, showSystemView, state, toast,
 } from './panel.js';
+import {notificationSetting} from './activity.js';
 
 const RAIL = ['ollama', 'docker', 'comfyui', 'image_3d', 'vision'];
 const STATE_TEXT = {ok: 'работает', warn: 'требует внимания', error: 'не готов', unknown: 'недоступно'};
@@ -170,7 +171,7 @@ function settingsCard() {
       el('span', {class: 'value', text: set ? 'задан в .env' : 'не задан'}))));
   return el('section', {class: 'card'},
     el('div', {class: 'card-head'}, el('h2', {class: 'card-title', text: 'Настройки'}),
-      el('span', {class: 'card-sub', text: 'config.local.yaml и .env, затем перезапуск панели'})), body);
+      el('span', {class: 'card-sub', text: 'config.local.yaml и .env, затем перезапуск панели'})), body, notificationSetting());
 }
 
 function memoryCard() {
