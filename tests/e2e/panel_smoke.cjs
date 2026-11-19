@@ -453,7 +453,7 @@ async function main() {
   await consentHint.waitFor();
   check(writes() === before && await agree.evaluate(node => node === document.activeElement), 'без согласия видна подсказка и запроса нет');
   w.failConsent = true;
-  await agree.check();
+  await agree.click();
   await consentBox.getByText(/Не удалось сохранить согласие/).waitFor();
   check(!(await agree.isChecked()), 'при сбое чекбокс возвращается в прежнее состояние');
   w.failConsent = false;
