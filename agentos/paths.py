@@ -12,6 +12,21 @@ class ProjectPathError(ValueError):
     """Папку нельзя регистрировать как проект."""
 
 
+class ProjectPathMissing(ProjectPathError):
+    code = "project_path_missing"
+    detail = "Папка проекта недоступна: проверьте, что диск подключён и путь существует"
+
+    def __init__(self, reason: str | None = None):
+        super().__init__(reason or self.detail)
+
+
+def project_directory_available(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
 _DRIVE = re.compile(r"^([A-Za-z]):[\\/](.*)$")
 _RESERVED = re.compile(r"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", re.IGNORECASE)
 
@@ -95,7 +110,7 @@ def to_wsl_path(raw: str, *, repo_root: str | Path | None = None,
         raise ProjectPathError("Путь должен быть абсолютным")
     if (len(path.parts) >= 3 and path.parts[1] == "mnt" and len(path.parts[2]) == 1
             and os.name != "nt" and not (Path("/mnt") / path.parts[2]).is_mount()):
-        raise ProjectPathError("Диск Windows не подключён к WSL")
+        raise ProjectPathMissing("Диск Windows не подключён к WSL")
     reject_redirects(path)
     for forbidden in (repo_root, data_dir):
         if forbidden is None:

@@ -3,10 +3,16 @@
 import re
 import shutil
 from contextlib import contextmanager
+from pathlib import Path
 from threading import RLock
 
 from .art_consent import ArtConsent
-from .paths import reject_redirects, to_wsl_path
+from .paths import (
+    ProjectPathMissing,
+    project_directory_available,
+    reject_redirects,
+    to_wsl_path,
+)
 from .project_sync import ProjectSync
 from .stacks import require
 
@@ -53,6 +59,8 @@ class ProjectAdmin:
         source = to_wsl_path(project["windows_path"], repo_root=cfg.root, data_dir=self.base)
         if not any(root in source.parents for root in self.registry.allowed_roots()):
             raise PermissionError("Папка вне разрешённых корней")
+        if not project_directory_available(source):
+            raise ProjectPathMissing()
         local = self.local_folder("projects", project["id"])
         return ProjectSync(source, local / "work", local, cfg.projects.max_sync_file_mb)
 
@@ -77,14 +85,21 @@ class ProjectAdmin:
             recent = [dict(row) for row in db.execute("""SELECT t.id,t.project_id,t.request,t.kind,t.chat_id,t.status,
                 COALESCE((SELECT timestamp FROM events WHERE task_id=t.id ORDER BY sequence DESC LIMIT 1),t.created) AS updated
                 FROM tasks t WHERE t.project_id=? AND t.archived=0 ORDER BY updated DESC,t.id LIMIT 6""", (identifier,))]
-        sync = "отвязана" if project["detached"] else "прямой доступ"
-        if not project["detached"] and project["mode_sync"] == "mirror":
+        sync, code = "отвязана", None
+        if not project["detached"]:
             try:
-                sync = "ожидает переноса" if self.sync(project).plan()["changes"] else "копия синхронизирована"
+                if project["mode_sync"] == "mirror":
+                    sync = "ожидает переноса" if self.sync(project).plan()["changes"] else "копия синхронизирована"
+                else:
+                    if not project_directory_available(Path(project["wsl_path"])):
+                        raise ProjectPathMissing()
+                    sync = "прямой доступ"
+            except ProjectPathMissing as error:
+                sync, code = error.detail, error.code
             except (ValueError, RuntimeError, OSError):
                 sync = "копия недоступна"
         return {**project, "counts": counts, "recent": recent, "activity_at": recent[0]["updated"] if recent else None,
-                "sync_status": sync}
+                "sync_status": sync, "sync_code": code}
 
     def update(self, identifier, value):
         name = value.name.strip()

@@ -16,7 +16,14 @@ from pathlib import Path
 import yaml
 
 from .config import Config
-from .paths import ProjectPathError, reject_redirects, to_windows_path, to_wsl_path
+from .paths import (
+    ProjectPathError,
+    ProjectPathMissing,
+    project_directory_available,
+    reject_redirects,
+    to_windows_path,
+    to_wsl_path,
+)
 from .project_sync import ProjectSync
 from .stacks import stack_for_template
 from .state import Store
@@ -78,8 +85,8 @@ class ProjectRegistry:
             actual = to_wsl_path(project["windows_path"], repo_root=self.cfg.root, data_dir=self.data_dir)
             if root != actual or not any(parent in root.parents for parent in self.allowed_roots()):
                 raise ProjectPathError("Рабочая папка вышла за пределы разрешённого корня")
-        if not root.is_dir():
-            raise ProjectPathError("Рабочая папка проекта недоступна")
+        if not project_directory_available(root):
+            raise ProjectPathMissing()
         return root
 
     def allow_root(self, windows_path: str) -> str:

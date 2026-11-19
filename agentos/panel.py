@@ -41,7 +41,13 @@ from .model_planner import ModelPlanner
 from .panel_history import history_routes
 from .panel_media import PanelMedia, installed_roles, local_ollama, media_routes
 from .panel_system import system_routes
-from .paths import ProjectPathError, to_windows_path, to_wsl_path
+from .paths import (
+    ProjectPathError,
+    ProjectPathMissing,
+    project_directory_available,
+    to_windows_path,
+    to_wsl_path,
+)
 from .project import ProjectRegistry
 from .project_admin import PANEL_PROJECT_LOCK, ProjectAdmin, ProjectConflict
 from .state import STATES, Store, gpu_group, pick_candidate
@@ -635,6 +641,10 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
     app = FastAPI(title="Agent-OS", lifespan=lifespan)
     app.state.worker = worker
 
+    @app.exception_handler(ProjectPathMissing)
+    async def project_path_missing(_request: Request, error: ProjectPathMissing):
+        return JSONResponse({"code": error.code, "detail": error.detail}, status_code=404)
+
     @app.middleware("http")
     async def local_origin(request: Request, call_next):
         host = request.headers.get("host", "").casefold()
@@ -740,7 +750,7 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
                 "('queued','running','awaiting_approval','cancel_requested') GROUP BY project_id")}
             metadata = {item["project_id"]: dict(item) for item in db.execute("SELECT * FROM project_metadata")}
         return [{**row, **metadata.get(row["id"], {}), "active_tasks": counts.get(row["id"], 0),
-                 "available": Path(row["wsl_path"]).is_dir(),
+                 "available": project_directory_available(Path(row["wsl_path"])),
                  "sync": ("direct" if row["mode_sync"] == "direct" else
                           "ready" if (worker.data_dir / "projects" / row["id"] / "sync-manifest.json").is_file()
                           else "missing")}
@@ -792,6 +802,8 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
     def manage_project(operation, *args):
         try:
             return operation(*args)
+        except ProjectPathMissing:
+            raise
         except KeyError as error:
             raise HTTPException(404, "Проект не найден") from error
         except PermissionError as error:
@@ -1060,6 +1072,8 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             raise HTTPException(409, "Дождитесь завершения активной задачи")
         source = to_wsl_path(project["windows_path"], repo_root=router.cfg.root,
                              data_dir=worker.data_dir)
+        if not project_directory_available(source) or not project_directory_available(Path(project["wsl_path"])):
+            raise ProjectPathMissing()
         return ProjectSync(source, project["wsl_path"],
                            worker.data_dir / "projects" / project_id,
                            router.cfg.projects.max_sync_file_mb)
@@ -1068,20 +1082,32 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
     def changes(project_id: str) -> dict:
         try:
             return project_sync(project_id).plan()
+        except ProjectPathMissing:
+            raise
+        except (FileNotFoundError, NotADirectoryError) as error:
+            raise ProjectPathMissing() from error
         except KeyError as error:
             raise HTTPException(404, "Проект не найден") from error
         except (ValueError, RuntimeError) as error:
             raise HTTPException(400, str(error)) from error
+        except OSError as error:
+            raise HTTPException(409, "Не удалось прочитать папки проекта") from error
 
     @app.post("/projects/{project_id}/changes", dependencies=[Depends(authorize)])
     def apply_changes(project_id: str, decision: SyncDecision) -> dict:
         try:
             with PANEL_PROJECT_LOCK:
                 return project_sync(project_id).sync_out(decision.digest, lambda _: decision.approved)
+        except ProjectPathMissing:
+            raise
+        except (FileNotFoundError, NotADirectoryError) as error:
+            raise ProjectPathMissing() from error
         except KeyError as error:
             raise HTTPException(404, "Проект не найден") from error
         except (ValueError, RuntimeError) as error:
             raise HTTPException(400, str(error)) from error
+        except OSError as error:
+            raise HTTPException(409, "Не удалось выполнить перенос проекта") from error
 
     @app.get("/projects/{project_id}/files", dependencies=[Depends(authorize)])
     def project_files(project_id: str, path: str = "") -> dict:
@@ -1103,6 +1129,8 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             if len(content) > 256_000:
                 raise ValueError("Файл слишком велик для просмотра")
             return {"path": path, "content": content}
+        except ProjectPathMissing:
+            raise
         except KeyError as error:
             raise HTTPException(404, "Проект не найден") from error
         except (ValueError, ToolError, OSError, UnicodeError) as error:

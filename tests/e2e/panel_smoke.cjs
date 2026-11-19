@@ -160,6 +160,8 @@ async function handle(route, w) {
     counts: {tasks: 0, images: 0}, recent: [], activity_at: null});
   if (p === '/projects/tmp/archive') { w.temp.archived = 1; return json(route, w.temp); }
   if (/^\/projects\/[^/]+\/use$/.test(p)) return json(route, {});
+  if (p === '/projects/shop/changes' && w.missingSync) return json(route, {code: 'project_path_missing',
+    detail: 'Папка проекта недоступна: проверьте, что диск подключён и путь существует'}, 404);
   if (p === '/projects/shop/changes' && method === 'GET') return json(route, w.syncApplied ? {digest: 'd2', changes: []} : syncPlan);
   if (p === '/projects/shop/changes' && method === 'POST') { w.syncApplied = true; return json(route, {applied: 2, conflicts: ['shop/models.py'], declined: false}); }
   if (/^\/projects\/[^/]+\/changes$/.test(p)) return json(route, {digest: 'e', changes: []});
@@ -656,6 +658,18 @@ async function main() {
   await checkActionDialogs(page, w, choose, go);
   check(dialogs.length === 0, 'во всех действиях нет нативных диалогов');
   page.off('dialog', onDialog);
+
+  w.missingSync = true;
+  await choose(/shop/, 'shop');
+  await go('Код');
+  const syncProblem = page.locator('section[aria-labelledby="sync-title"]');
+  await syncProblem.getByText('Папка проекта недоступна', {exact: false}).waitFor();
+  check(await page.locator('.toast').filter({hasText: 'Папка проекта недоступна'}).count() === 0,
+    'недоступная папка объяснена в блоке изменений, без тоста');
+  w.missingSync = false;
+  await syncProblem.getByRole('button', {name: 'Проверить папку снова'}).click();
+  await syncProblem.waitFor({state: 'hidden'});
+  check(true, 'повторная проверка убирает сообщение после подключения папки');
 
   // 7. Нет проектов и нет связи.
   w.projects = false;

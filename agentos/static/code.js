@@ -30,7 +30,8 @@ const TOOL_ACTIONS = {run_command: 'выполнить команду', write_fi
 
 const ui = {};
 let task = null, taskId = null, controller = null, pollTimer = null, refreshTimer = null, journal = [];
-let syncPlan = null, rejectedDigest = null, syncResult = null, tab = 'report', filesPath = '';
+let syncPlan = null, rejectedDigest = null, syncResult = null, syncProblem = null, syncVersion = 0;
+let tab = 'report', filesPath = '';
 let chatId = null, chatTimer = null, estimateCache = new Map(), lastStatus = null;
 
 export function mount(form, work) {
@@ -59,7 +60,8 @@ export function draftSelection() { return {taskId, tab}; }
 export function draftField(field) { if (field === ui.stack) updateStackHint(); }
 export function resetDraft() {
   stopWatching();
-  task = taskId = chatId = lastStatus = syncPlan = rejectedDigest = syncResult = null;
+  task = taskId = chatId = lastStatus = syncPlan = rejectedDigest = syncResult = syncProblem = null;
+  syncVersion++;
   tab = 'report'; filesPath = '';
   reportFor = reportData = null;
   updateStackHint();
@@ -457,15 +459,17 @@ function diffView(text) {
 /* ---------- Перенос в Windows ---------- */
 
 async function refreshSync() {
-  syncPlan = null;
-  const project = currentProject();
+  const project = currentProject(), version = ++syncVersion;
+  syncPlan = syncProblem = null;
   if (!project || project.mode_sync !== 'mirror' || !state.connected) { renderSync(); return; }
   try {
     const plan = await api('/projects/' + encodeURIComponent(project.id) + '/changes');
-    if (project.id !== state.projectId) return;
+    if (version !== syncVersion || project.id !== state.projectId) return;
     syncPlan = plan.changes.length && plan.digest !== rejectedDigest ? plan : null;
   } catch (error) {
-    if (error.status !== 409) showError(error);
+    if (version !== syncVersion || project.id !== state.projectId) return;
+    if (error.code === 'project_path_missing') syncProblem = error.message;
+    else if (error.status !== 409) showError(error);
   }
   renderSync();
 }
@@ -484,6 +488,10 @@ function counts(changes) {
 function renderSync() {
   const project = currentProject();
   const nodes = [];
+  if (syncProblem) nodes.push(el('section', {class: 'card card-warn', 'aria-labelledby': 'sync-title'},
+    el('h2', {class: 'card-title', id: 'sync-title', text: 'Изменения перед переносом в Windows'}),
+    el('p', {role: 'status', text: syncProblem}),
+    el('button', {type: 'button', class: 'btn btn-outline', text: 'Проверить папку снова', onclick: refreshSync})));
   if (syncResult && syncResult.projectId === state.projectId) {
     const result = syncResult.result;
     nodes.push(el('section', {class: 'card'},
@@ -519,8 +527,16 @@ function renderSync() {
             const result = await postJson('/projects/' + encodeURIComponent(project.id) + '/changes', {digest, approved: true});
             syncResult = {projectId: project.id, result};
             toast('Изменения перенесены в Windows');
-          } catch (error) { showError(error); }
-          await refreshSync();
+          } catch (error) {
+            if (error.code !== 'project_path_missing') showError(error);
+            else if (project.id === state.projectId) {
+              syncPlan = null;
+              syncProblem = error.message;
+              renderSync();
+              return;
+            }
+          }
+          if (project.id === state.projectId) await refreshSync();
         }),
         guardedButton('Отклонить', 'btn btn-outline', () => { rejectedDigest = digest; syncPlan = null; renderSync(); toast('Перенос отклонён, Windows не изменена'); }))));
   }
