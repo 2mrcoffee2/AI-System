@@ -11,6 +11,18 @@ from .communications import CommStore, _now
 from .connectors import _PERMIT, EmailTransport, TelegramTransport
 
 
+def _require_consent(contact: dict) -> None:
+    """T19.13: у получателя записаны дата (не в будущем) и источник согласия — иначе ни dry-run, ни отправки."""
+    try:
+        moment = datetime.fromisoformat(contact.get("consented_at") or "")
+    except ValueError:
+        moment = None
+    if moment is not None and moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    if not (contact.get("consent_source") or "").strip() or moment is None or moment > datetime.now(UTC):
+        raise PermissionError("У получателя нет записанного согласия: дата и источник согласия обязательны")
+
+
 class Outbox:
     def __init__(self, store: CommStore, telegram: TelegramTransport | None = None,
                  email: EmailTransport | None = None, hourly_per_contact: int = 5,
@@ -71,6 +83,7 @@ class Outbox:
         contact = self.store.contact(draft["contact_id"])
         if draft["status"] != "draft" or contact["unsubscribed_at"]:
             raise ValueError("Черновик уже обработан или получатель отписался")
+        _require_consent(contact)
         media = self._media(draft_id)
         text = self._preview(draft, contact, media)
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -91,6 +104,7 @@ class Outbox:
             if (current is None or latest is None or current["status"] != "draft" or latest["unsubscribed_at"]
                     or current["contact_id"] != contact["id"]):
                 raise ValueError("Черновик изменился или получатель отписался")
+            _require_consent(dict(latest))
             current_media = self._media(draft_id, db)
             current_text = self._preview(dict(current), dict(latest), current_media)
             if hashlib.sha256(current_text.encode("utf-8")).hexdigest() != digest:
