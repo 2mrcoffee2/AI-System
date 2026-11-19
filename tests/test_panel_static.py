@@ -119,7 +119,7 @@ def test_system_status_all_ready_and_no_paths(client, monkeypatch, tmp_path):
     body = test_client.get("/system/status", headers=HEADERS).json()
     states = {item["id"]: item["state"] for item in body["services"]}
     assert states == {"ollama": "ok", "docker": "ok", "sandbox": "ok", "image_3d": "ok",
-                      "comfyui": "warn", "unity_refs": "warn", "vision": "ok"}
+                      "comfyui": "warn", "unity_refs": "warn", "vision": "ok", "telegram": "warn"}
     text = str(body)
     assert str(tmp_path) not in text and "/home/" not in text and "token" not in text.casefold()
 

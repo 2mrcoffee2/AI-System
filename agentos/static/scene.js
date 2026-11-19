@@ -1,7 +1,7 @@
 // Раздел «3D»: форма сцены, просмотр STL через локальный Three.js и проверки геометрии.
 import {
   ACTIVE, FAILED, api, apiBlob, currentProject, el, fmtDateTime, on, postJson, projectQuery,
-  refreshQueue, showError, state, statusLabel, toast, watchEvents,
+  recordDraft, refreshQueue, showError, state, statusLabel, toast, watchEvents,
 } from './panel.js';
 import {fixBlock, openSystem, refreshSystem} from './system.js';
 import {askText, readReference, referenceZone} from './image.js';
@@ -10,7 +10,7 @@ const STAGES = {model: 'Модель пишет сцену', render: 'Ренде
   describe_photo: 'Описание фото', prepare_result: 'Подготовка результата'};
 const ui = {};
 let caps = null, task = null, controller = null, poll = null, viewer = null, three = null, modelFor = null;
-let geometryInfo = null, stlBlob = null;
+let geometryInfo = null, stlBlob = null, selected = null;
 
 export function mount(form, work) {
   ui.form = el('div');
@@ -21,10 +21,20 @@ export function mount(form, work) {
   buildForm();
   renderViewer();
   on('section', name => { if (name === 'scene') { loadCaps(); latest(); } else stop(); });
-  on('project', () => { if (state.section === 'scene') latest(); });
+  on('project', () => { if (state.section === 'scene') renderFormState(); });
   on('connected', () => { if (state.section === 'scene') loadCaps(); });
   on('open-task', detail => { if (detail.kind === 'scene') selectTask(detail.id); });
   document.addEventListener('agentos-system', () => { if (state.section === 'scene') renderFormState(); });
+}
+
+export function draftSelection() { return {taskId: selected}; }
+export function resetDraft() {
+  stop(); task = selected = null;
+  ui.reference.clear(); clearModel(); renderViewer();
+}
+export function restoreDraft(value) {
+  selected = value.taskId || null;
+  if (state.section === 'scene') latest();
 }
 
 /* ---------- Форма ---------- */
@@ -85,10 +95,11 @@ async function submit(event) {
   ui.submit.disabled = true;
   const project = state.projectId;
   try {
+    const backend = ui.backend.value, features = ui.features.value.split('\n').map(line => line.trim()).filter(Boolean);
     const reference = await readReference(ui.reference);
-    const created = await postJson('/scene/tasks', {prompt, backend: ui.backend.value, dimensions_mm: sizes,
-      features: ui.features.value.split('\n').map(line => line.trim()).filter(Boolean), project_id: project, ...reference});
-    ui.reference.clear();
+    if (project !== state.projectId) return;
+    const created = await postJson('/scene/tasks', {prompt, backend, dimensions_mm: sizes, features, project_id: project, ...reference});
+    if (project === state.projectId) ui.reference.clear();
     toast('3D-задача поставлена в очередь');
     refreshQueue();
     if (project === state.projectId) selectTask(created.id);
@@ -107,25 +118,28 @@ async function latest() {
   try {
     const tasks = await api('/tasks?' + projectQuery(new URLSearchParams({kind: 'scene', limit: '10'})));
     if (project !== state.projectId) return;
-    const pick = tasks.find(item => ACTIVE.includes(item.status)) || tasks[0];
+    const pick = tasks.find(item => item.id === selected) || tasks.find(item => ACTIVE.includes(item.status)) || tasks[0];
     if (pick) selectTask(pick.id);
   } catch (error) { showError(error); }
 }
 
 async function selectTask(id) {
   stop(); clearModel();
+  selected = id;
+  recordDraft('scene');
   const active = new AbortController();
   controller = active;
   const refresh = async () => {
     try {
       const detail = await api('/tasks/' + encodeURIComponent(id), {signal: active.signal});
-      if (controller !== active) return;
+      if (controller !== active || (detail.project_id || null) !== state.projectId) return;
       const changed = !task || task.id !== detail.id || task.status !== detail.status;
       task = detail;
       renderViewer(changed);
     } catch (error) { if (controller === active) showError(error); }
   };
   await refresh();
+  if (controller !== active) return;
   poll = setInterval(() => { if (task && ACTIVE.includes(task.status) && !document.hidden) refresh(); }, 3000);
   watchEvents(id, active.signal, () => refresh());
 }

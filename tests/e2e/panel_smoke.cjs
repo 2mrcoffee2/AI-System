@@ -30,7 +30,7 @@ const at = seconds => new Date(Date.parse(now) + seconds * 1000).toISOString();
 function world() {
   return {
     online: true, projects: true, codeStatus: 'awaiting_approval', errorType: null, comfy: true,
-    calls: [], syncApplied: false,
+    calls: [], syncApplied: false, drafts: {}, consent: {}, created: null,
   };
 }
 
@@ -113,10 +113,11 @@ async function handle(route, w) {
         retries_per_task: null, strategy_changes: 0, stages: {}, roles: {}});
   }
   if (p === '/art-consent') {
-    if (method === 'POST') w.artConfirmed = true;
-    if (method === 'DELETE') w.artConfirmed = false;
-    return json(route, {project_id: url.searchParams.get('project_id'), confirmed: Boolean(w.artConfirmed),
-      confirmed_at: w.artConfirmed ? '2026-11-19T00:00:00Z' : null,
+    const key = project || route.request().postDataJSON()?.project_id || 'none';
+    if (method === 'POST') w.consent[key] = true;
+    if (method === 'DELETE') w.consent[key] = false;
+    return json(route, {project_id: project, confirmed: Boolean(w.consent[key]),
+      confirmed_at: w.consent[key] ? '2026-11-19T00:00:00Z' : null,
       text: 'Персонажи в запросах изображений этого проекта — вымышленные совершеннолетние.'});
   }
   if (p === '/stacks') {
@@ -126,6 +127,13 @@ async function handle(route, w) {
       planned: [{name: 'cpp', title: 'C++', note: 'позже'}],
       unity: {version: '2022.3', references: {source: 'stubs', title: 'упрощённые заглушки UnityEngine Agent-OS',
         detail: 'unity.managed_path не задан в config.local.yaml', configured: false, game_behavior_checked: false}}});
+  }
+  const draftRoute = /^\/projects\/([^/]+)\/ui-state(?:\/([^/]+))?$/.exec(p);
+  if (draftRoute) {
+    const [, id, section] = draftRoute;
+    w.drafts[id] ||= {};
+    if (method === 'PUT') w.drafts[id][section] = route.request().postDataJSON();
+    return json(route, method === 'PUT' ? {saved: true} : w.drafts[id]);
   }
   if (p === '/projects' && method === 'GET') return json(route, projectsList(w));
   if (/^\/projects\/[^/]+\/use$/.test(p)) return json(route, {});
@@ -138,10 +146,16 @@ async function handle(route, w) {
   if (p === '/evals') return json(route, []);
   if (p === '/tasks' && method === 'GET') {
     if (kind === 'code' && project === 'shop') return json(route, url.searchParams.get('status') === 'done' ? [] : [codeTask(w)]);
+    if (kind === 'code' && project === 'game' && w.created) return json(route, [w.created]);
     if (kind === 'image' && project === 'game') return json(route, imageTasks);
     if (kind === 'scene' && project === 'printer') return json(route, [sceneTask]);
     return json(route, []);
   }
+  if (p === '/tasks' && method === 'POST') {
+    w.created = {...route.request().postDataJSON(), id: 'smoke-new', kind: 'code', status: 'queued', created: now};
+    return json(route, {id: w.created.id}, 201);
+  }
+  if (p === '/tasks/smoke-new') return json(route, w.created);
   if (p === '/tasks/t1code') return json(route, codeTask(w));
   if (p === '/tasks/t1code/steps') return json(route, steps(w));
   if (p === '/tasks/t1code/changes') return json(route, {diff: '+++ b/shop/export.py\n+import csv\n', report: w.codeStatus === 'done' ? '# REPORT' : null});
@@ -159,6 +173,15 @@ async function handle(route, w) {
   if (p === '/tasks/sc1') return json(route, sceneTask);
   if (p === '/media/sc1/model.stl') return route.fulfill({status: 200, contentType: 'application/octet-stream', body: cubeStl()});
   if (/^\/media\/[^/]+\/(image|preview)\.png$/.test(p)) return route.fulfill({status: 200, contentType: 'image/png', body: PNG});
+  if (p === '/images/tasks' && method === 'POST') {
+    const body = route.request().postDataJSON();
+    if (!w.consent[body.project_id || 'none']) return json(route, {code: 'consent_required', detail: 'Нужно подтверждение'}, 403);
+    return json(route, {id: 'smoke-image'}, 201);
+  }
+  if (p === '/images/compose') {
+    if (w.composeOffline) return json(route, {detail: 'Ollama недоступна. Введите запрос вручную.'}, 503);
+    return json(route, {prompt: 'lighthouse, fog', negative_prompt: 'blurry', width: 1024, height: 1024, steps: 25});
+  }
   if (p === '/images/prompts') {
     return json(route, {project_id: project, prompts: [
       {prompt: 'старый маяк в тумане', provider: 'comfyui', count: 2, last_used: now,
@@ -179,9 +202,11 @@ async function handle(route, w) {
 
 async function main() {
   const screenshots = process.argv.includes('--screenshots');
-  const channel = fs.existsSync('C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe') ? 'msedge' : 'chrome';
+  const channel = process.env.AGENTOS_SMOKE_BROWSER ||
+    (fs.existsSync('C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe') ? 'msedge' : 'chrome');
   // SwiftShader даёт WebGL в headless-режиме без видеокарты.
-  const browser = await chromium.launch({channel, headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']});
+  const browser = await chromium.launch({channel, headless: true, ignoreDefaultArgs: ['--headless=old'],
+    args: ['--headless=new', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']});
   const w = world();
   const context = await browser.newContext({viewport: {width: 1440, height: 900}, locale: 'ru-RU'});
   const errors = [];
@@ -269,7 +294,7 @@ async function main() {
 
   // 5. Переключение проектов и разделов.
   await page.getByRole('button', {name: /game-assets/}).click();
-  await page.waitForFunction(() => document.getElementById('project-title').textContent === 'game-assets', null, {timeout: 5000})
+  await page.locator('#project-title').filter({hasText: 'game-assets'}).waitFor({timeout: 5000})
     .then(() => check(true, 'переключение проекта меняет заголовок'), () => check(false, 'переключение проекта меняет заголовок'));
   check((await page.locator('#privacy-pill').innerText()).startsWith('Открытый проект'), 'пилюля режима открытого проекта');
   await page.getByText('В этом проекте пока нет задач').waitFor().then(() => check(true, 'проект без задач: пустое состояние'), () => check(false, 'проект без задач'));
@@ -291,6 +316,16 @@ async function main() {
   await page.getByRole('button', {name: 'Отозвать'}).waitFor();
   check(await generate.isEnabled() && (await page.locator('#image-consent').innerText()).includes('2026'),
     'после подтверждения видна дата, генерация доступна');
+  await page.locator('#image-prompt').fill('маяк');
+  await generate.click();
+  await page.getByText('Серия из 4 кадров поставлена в очередь').waitFor();
+  w.consent.game = false;
+  await generate.click();
+  await confirmProject.waitFor();
+  check(await generate.isDisabled(), '403 после отзыва возвращает плашку и блокирует кнопку');
+  page.once('dialog', dialog => dialog.accept());
+  await confirmProject.click();
+  await page.getByRole('button', {name: 'Отозвать'}).waitFor();
   const presetNames = await page.locator('#image-preset option').allInnerTexts();
   check(presetNames[0] === 'Авто: Pony V6 XL: базовый' && presetNames.includes('Pony: пейзаж') && presetNames.includes('SDXL: черновик (быстро)'),
     'пресеты для выбранной модели: авто и библиотека');
@@ -306,6 +341,44 @@ async function main() {
   check(await page.getByRole('button', {name: 'Скачать с параметрами'}).count() === 1 && await page.getByRole('button', {name: 'Параметры JSON'}).count() === 1,
     'экспорт кадра с параметрами');
   if (screenshots) await shoot(page, 'image', 'dark', 1440);
+  const words = page.locator('#image-description');
+  await words.fill('маяк проекта A');
+  await page.getByRole('button', {name: 'Составить запрос', exact: true}).click();
+  await page.getByText('Запрос готов к правке.').waitFor();
+  check(await page.locator('#image-prompt').inputValue() === 'lighthouse, fog'
+    && await page.locator('#image-negative').inputValue() === 'blurry', 'помощник заполняет редактируемые запросы');
+  w.composeOffline = true;
+  await page.getByRole('button', {name: 'Составить запрос', exact: true}).click();
+  await page.getByText(/Ollama недоступна/).last().waitFor();
+  check(await page.locator('#image-prompt').isEditable(), 'без Ollama доступен ручной ввод');
+  w.composeOffline = false;
+  const go = name => page.getByRole('button', {name, exact: true}).click();
+  const draftReady = () => page.locator('.form-col-inner[data-section="image"]:not([inert])').waitFor({state: 'attached'});
+  const choose = async (name, title) => {
+    await page.getByRole('button', {name}).click();
+    await page.locator('#project-title').filter({hasText: title}).waitFor();
+    await draftReady();
+  };
+  await go('Код');
+  await page.locator('#code-request').fill('черновик задачи A');
+  await choose(/printer-parts/, 'printer-parts');
+  check(await page.locator('#code-request').inputValue() === '', 'проект B не получил текст формы кода A');
+  await go('Изображения');
+  check(await words.inputValue() === '', 'проект B не получил описание изображения A');
+  await choose(/game-assets/, 'game-assets');
+  check(await words.inputValue() === 'маяк проекта A', 'описание A восстановилось после возврата');
+  await go('Код');
+  check(await page.locator('#code-request').inputValue() === 'черновик задачи A', 'текст кода A восстановился');
+  await page.waitForTimeout(450);
+  await page.reload();
+  await page.locator('#project-title').filter({hasText: 'game-assets'}).waitFor();
+  await draftReady();
+  check(await page.locator('#code-request').inputValue() === 'черновик задачи A', 'серверный черновик переживает перезагрузку');
+  await page.getByRole('button', {name: 'Поставить в очередь'}).click();
+  await page.getByText('Задача поставлена в очередь').waitFor();
+  await choose(/printer-parts/, 'printer-parts');
+  await page.getByText('В этом проекте пока нет задач').waitFor();
+  check(w.created.project_id === 'game' && !(await text()).includes('черновик задачи A'), 'задача проекта A не видна в B');
   await page.getByRole('button', {name: /printer-parts/}).click();
   await page.getByRole('button', {name: '3D', exact: true}).click();
   await page.getByText('12 треугольников').waitFor({timeout: 8000}).then(() => check(true, 'STL загружен и разобран (12 треугольников)'), () => check(false, 'STL загружен'));

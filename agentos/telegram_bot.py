@@ -228,6 +228,10 @@ class TelegramBot:
         for row in rows:
             task = self.store.task(row["task_id"])
             configured = bool(self.cfg.owner_id is not None or self.cfg.allowed_ids)
+            if configured:
+                address = self.comm.contact(row["contact_id"])["address"]
+                if not self.cfg.owner_id or address != recipient_key(self.cfg.owner_id):
+                    continue
             if configured and task["status"] == "awaiting_approval":
                 with self.store.connection() as db:
                     first = db.execute("INSERT OR IGNORE INTO settings VALUES(?,?)",

@@ -1,6 +1,6 @@
 // Раздел «Код»: форма задачи, ход выполнения, подтверждения, перенос в Windows, отчёт.
 import {
-  ACTIVE, FAILED, api, currentProject, el, fmtDateTime, fmtDuration, fmtTime, guardedButton, on,
+  ACTIVE, FAILED, api, applyDraftChoices, currentProject, el, fmtDateTime, fmtDuration, fmtTime, guardedButton, on, recordDraft,
   openTask, postJson, projectQuery, queueReasons, refreshQueue, showError, state, statusLabel, toast, watchEvents,
 } from './panel.js';
 import {openSystem} from './system.js';
@@ -40,12 +40,28 @@ export function mount(form, work) {
   work.append(ui.progress, ui.approval, ui.sync, ui.tabs);
   renderProgress();
   renderTabs();
-  on('project', () => { chatId = null; selectLatest(); refreshSync(); estimate(); });
+  on('project', () => { refreshSync(); estimate(); });
   on('section', name => { if (name === 'code') renderTabs(); });
   on('open-task', detail => {
     if (detail.kind === 'chat') { chatId = detail.chatId; tab = 'chat'; renderTabs(); return; }
     if (detail.kind === 'code') selectTask(detail.id);
   });
+}
+
+export function draftSelection() { return {taskId, tab}; }
+export function draftField(field) { if (field === ui.stack) updateStackHint(); }
+export function resetDraft() {
+  stopWatching();
+  task = taskId = chatId = lastStatus = syncPlan = rejectedDigest = syncResult = null;
+  tab = 'report'; filesPath = '';
+  reportFor = reportData = null;
+  updateStackHint();
+  renderAll(); renderTabs(); renderSync();
+}
+export function restoreDraft(value) {
+  tab = TABS.some(([key]) => key === value.tab) ? value.tab : 'report';
+  renderTabs();
+  selectLatest(value.taskId);
 }
 
 /* ---------- Форма ---------- */
@@ -114,7 +130,8 @@ async function loadStacks() {
     state.stacks = registry;
     ui.stack.replaceChildren(...registry.stacks.map(item => el('option', {value: item.name, text: item.title})));
     ui.stack.value = registry.stacks.some(item => item.name === previous) ? previous : registry.default;
-    if (registry.unity?.version) ui.unityVersion.value = registry.unity.version;
+    if (registry.unity?.version && ui.unityVersion.value === '2022.3') ui.unityVersion.value = registry.unity.version;
+    applyDraftChoices('code');
   } catch { /* старый backend без /stacks: остаётся стек по умолчанию */ }
   updateStackHint();
 }
@@ -150,7 +167,10 @@ async function submit(event) {
       timeout_s: Number(ui.timeout.value) || 28800, chat_id: chatId,
       unity_version: ui.stack.value === 'unity' ? ui.unityVersion.value.trim() || null : null,
     });
-    ui.request.value = ''; ui.criteria.value = '';
+    if (project === state.projectId) {
+      ui.request.value = ''; ui.criteria.value = '';
+      recordDraft('code');
+    }
     toast('Задача поставлена в очередь');
     refreshQueue();
     if (project === state.projectId) selectTask(created.id);
@@ -176,7 +196,7 @@ async function estimate() {
 
 /* ---------- Выбор задачи и поток событий ---------- */
 
-async function selectLatest() {
+async function selectLatest(saved) {
   stopWatching();
   task = null; taskId = null; renderAll();
   if (!state.connected) return;
@@ -184,8 +204,8 @@ async function selectLatest() {
   try {
     const params = projectQuery(new URLSearchParams({kind: 'code', limit: '10'}));
     const tasks = await api('/tasks?' + params);
-    if (project !== state.projectId) return;
-    const pick = tasks.find(item => ACTIVE.includes(item.status)) || tasks[0];
+    if (project !== state.projectId || taskId) return;
+    const pick = tasks.find(item => item.id === saved) || tasks.find(item => ACTIVE.includes(item.status)) || tasks[0];
     if (pick) await selectTask(pick.id);
   } catch (error) { showError(error); }
 }
@@ -199,6 +219,7 @@ function stopWatching() {
 async function selectTask(id) {
   stopWatching();
   taskId = id; task = null; lastStatus = null;
+  recordDraft('code');
   const active = new AbortController();
   controller = active;
   await refreshTask(active);
@@ -225,7 +246,7 @@ async function refreshTask(active) {
       api('/tasks/' + encodeURIComponent(id), {signal: active.signal}),
       api('/tasks/' + encodeURIComponent(id) + '/steps', {signal: active.signal}).catch(() => null),
     ]);
-    if (controller !== active || taskId !== id) return;
+    if (controller !== active || taskId !== id || (detail.project_id || null) !== state.projectId) return;
     const previous = lastStatus;
     task = detail; task.steps = steps; lastStatus = detail.status;
     renderAll();
@@ -497,12 +518,13 @@ function renderTabs() {
   for (const [key, label] of TABS) {
     bar.append(el('button', {type: 'button', role: 'tab', id: 'tab-' + key, 'aria-selected': String(tab === key),
       'aria-controls': 'tab-panel', tabindex: tab === key ? '0' : '-1', text: label,
-      onclick: () => { tab = key; renderTabs(); bar.parentNode?.querySelector('#tab-' + key)?.focus(); }}));
+      onclick: () => { tab = key; recordDraft('code'); renderTabs(); bar.parentNode?.querySelector('#tab-' + key)?.focus(); }}));
   }
   bar.addEventListener('keydown', event => {
     if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
     const index = TABS.findIndex(([key]) => key === tab);
     tab = TABS[(index + (event.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length][0];
+    recordDraft('code');
     renderTabs();
     ui.tabs.querySelector('#tab-' + tab)?.focus();
   });
@@ -522,8 +544,12 @@ async function loadReport() {
   const id = task.id;
   if (reportFor !== id + task.status) {
     ui.panel.replaceChildren(el('p', {class: 'empty', text: 'Загрузка отчёта…'}));
-    try { reportData = await api('/tasks/' + encodeURIComponent(id) + '/changes'); }
-    catch (error) { reportData = {diff: '', report: null, error: error.message}; }
+    const current = task;
+    let data;
+    try { data = await api('/tasks/' + encodeURIComponent(id) + '/changes'); }
+    catch (error) { data = {diff: '', report: null, error: error.message}; }
+    if (task?.id !== current.id || task.status !== current.status) return;
+    reportData = data;
     reportFor = id + task.status;
   }
   if (task?.id !== id || tab !== 'report') return;
@@ -592,10 +618,13 @@ async function loadChat() {
     if (!content) return;
     send.disabled = true;
     try {
-      if (!chatId) chatId = (await postJson('/chats', {project_id: project, kind: 'code', title: content.slice(0, 60)})).id;
-      await postJson('/chats/' + encodeURIComponent(chatId) + '/messages', {content, role: state.roles.fast ? 'fast' : 'coder'});
+      if (project !== state.projectId) return;
+      const dialog = chatId || (await postJson('/chats', {project_id: project, kind: 'code', title: content.slice(0, 60)})).id;
+      if (project !== state.projectId || !formNode.isConnected) return;
+      chatId = dialog;
+      await postJson('/chats/' + encodeURIComponent(dialog) + '/messages', {content, role: state.roles.fast ? 'fast' : 'coder'});
       input.value = '';
-      loadChat();
+      if (project === state.projectId && tab === 'chat') loadChat();
     } catch (error) { showError(error); }
     finally { send.disabled = false; }
   }},

@@ -1,6 +1,6 @@
 // Раздел «Изображения»: форма серии, галерея проекта и общие помощники форм.
 import {
-  ACTIVE, FAILED, api, apiBlob, currentProject, el, icon, on, postJson, projectQuery, refreshQueue,
+  ACTIVE, FAILED, api, apiBlob, applyDraftChoices, currentProject, el, icon, on, postJson, projectQuery, recordDraft, refreshQueue,
   showError, state, statusLabel, toast,
 } from './panel.js';
 import {fixBlock, openSystem, refreshSystem} from './system.js';
@@ -105,11 +105,34 @@ export function mount(form, work) {
     renderConsent();
     ui.historyBox.open = false;  // история принадлежит проекту: при смене проекта — заново
     ui.history.replaceChildren();
-    if (state.section === 'image') { selected = null; loadGallery(); loadConsent(); }
+    if (state.section === 'image') { loadProviders(); loadConsent(); }
   });
   on('connected', () => { if (state.section === 'image') loadProviders(); });
-  on('open-task', detail => { if (detail.kind === 'image') { selected = detail.id; loadGallery(); } });
+  on('open-task', detail => { if (detail.kind === 'image') { selected = detail.id; recordDraft('image'); loadGallery(); } });
   document.addEventListener('agentos-system', () => { if (state.section === 'image') renderFormState(); });
+}
+
+export function draftSelection() { return {taskId: selected}; }
+export function resetDraft() {
+  galleryVersion++;
+  clearInterval(poll);
+  gallery = []; selected = null;
+  for (const url of thumbs.values()) URL.revokeObjectURL(url);
+  thumbs.clear();
+  ui.composeStatus.textContent = '';
+  ui.custom.hidden = ui.size.value !== 'custom';
+  ui.sampler.removeAttribute('data-touched');
+  renderGallery();
+}
+export function restoreDraft(value) {
+  selected = value.taskId || null;
+  if (state.section === 'image') loadGallery();
+}
+export function draftField(field) {
+  if (field === ui.size) ui.custom.hidden = ui.size.value !== 'custom';
+  if (field === ui.provider || field === ui.model) renderFormState();
+  if (field === ui.preset) renderPresetHint();
+  if (field === ui.sampler) ui.sampler.dataset.touched = '1';
 }
 
 function buildForm() {
@@ -180,15 +203,21 @@ function buildForm() {
 
 async function loadProviders() {
   if (!state.connected) return;
-  try { providers = (await api('/images/providers')).providers; }
-  catch (error) { providers = []; ui.loadError = error.message; }
+  const project = state.projectId;
+  let available = [], message = '';
+  try { available = (await api('/images/providers')).providers; }
+  catch (error) { message = error.message; }
   await refreshSystem();
+  if (project !== state.projectId) return;
+  providers = available;
+  ui.loadError = message;
   const previous = ui.provider.value;
   ui.provider.replaceChildren(...providers.map(item => el('option', {value: item.id, text: item.name + (item.available ? '' : ' · недоступен'),
     disabled: !item.available || (item.external && currentProject()?.privacy !== 'open')})));
   const usable = providers.filter(item => item.available && !(item.external && currentProject()?.privacy !== 'open'));
   ui.provider.value = usable.some(item => item.id === previous) ? previous : usable.find(item => item.id === 'comfyui')?.id || usable[0]?.id || '';
   renderFormState();
+  applyDraftChoices('image');
 }
 
 function provider() { return providers.find(item => item.id === ui.provider.value) || null; }
@@ -296,6 +325,7 @@ async function loadHistory() {
       el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Подставить', onclick: () => useHistory(item)})))
       : [el('p', {class: 'empty', text: 'В этом проекте ещё не было запросов изображений.'})]));
   } catch (error) {
+    if (project !== state.projectId) return;
     ui.history.replaceChildren(el('p', {class: 'empty', text: error.status === 404 ? 'История недоступна в этой версии backend.' : error.message}));
   }
 }
@@ -318,6 +348,7 @@ function useHistory(item) {
   }
   if (options.steps) ui.steps.value = options.steps;
   if (options.sampler && [...ui.sampler.options].some(option => option.value === options.sampler)) ui.sampler.value = options.sampler;
+  recordDraft('image');
   ui.prompt.focus();
   toast('Запрос подставлен в форму');
 }
@@ -404,7 +435,7 @@ async function loadGallery() {
     const tasks = await api('/tasks?' + projectQuery(new URLSearchParams({kind: 'image', limit: '24'})));
     const details = await Promise.all(tasks.map(item => api('/tasks/' + encodeURIComponent(item.id)).catch(() => ({...item, media_result: null}))));
     if (version !== galleryVersion || project !== state.projectId) return;
-    gallery = details;
+    gallery = details.filter(item => (item.project_id || null) === project);
     for (const id of [...thumbs.keys()]) if (!gallery.some(item => item.id === id)) { URL.revokeObjectURL(thumbs.get(id)); thumbs.delete(id); }
     renderGallery();
     if (gallery.some(item => ACTIVE.includes(item.status))) {
@@ -486,7 +517,7 @@ function tile(item) {
     frame.append(el('span', {class: 'hint', text: item.status === 'done' ? 'файл удалён' : statusLabel(item.status)}));
   }
   return el('button', {type: 'button', class: 'tile', 'aria-pressed': String(item.id === selected),
-    'aria-label': item.request.slice(0, 80) + ' · ' + caption, onclick: () => { selected = item.id; renderGallery(); }},
+    'aria-label': item.request.slice(0, 80) + ' · ' + caption, onclick: () => { selected = item.id; recordDraft('image'); renderGallery(); }},
   frame, el('span', {class: 'tile-caption', text: caption}));
 }
 
@@ -495,7 +526,7 @@ async function repeat(item, sameSeed) {
   const current = providers.find(entry => entry.id === result.provider);
   if (!current?.available) { toast('Провайдер этого кадра сейчас недоступен', 'error'); return; }
   const {seed, ...options} = result.parameters || {};
-  if (current.id === 'comfyui' && !consent?.confirmed) { toast('Подтвердите условие о персонажах для проекта', 'error'); return; }
+  if (current.id === 'comfyui' && !consent?.confirmed) { ui.consent.querySelector('button')?.focus(); return; }
   const count = sameSeed ? 1 : Math.min(8, Math.max(1, Number(ui.series.value) || 4));
   await enqueueSeries(current, item.request, options, count, sameSeed ? seed : null, result.description);
 }
@@ -528,7 +559,11 @@ async function loadConsent() {
 
 function renderConsent() {
   updateSubmit();
-  if (!consent) { ui.consent.replaceChildren(el('p', {class: 'hint', text: 'Подтверждение недоступно в этой версии backend.'})); return; }
+  if (!consent) {
+    ui.consent.replaceChildren(el('p', {class: 'hint', text: 'Проверяем подтверждение проекта.'}),
+      el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Обновить подтверждение', onclick: loadConsent}));
+    return;
+  }
   if (consent.confirmed) {
     const date = consent.confirmed_at ? new Date(consent.confirmed_at).toLocaleString('ru-RU') : 'дата неизвестна';
     ui.consent.replaceChildren(el('p', {class: 'hint'}, 'Подтверждено для проекта (' + date + ') · ',

@@ -20,6 +20,7 @@ import uuid
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
@@ -635,6 +636,43 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             raise HTTPException(404, "Файл не найден")
         return static_response(request, target, STATIC_TYPES[match.group(1)],
                                {"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
+
+    def check_ui_project(db, project_id):
+        if not db.execute("SELECT 1 FROM projects WHERE id=? AND archived=0", (project_id,)).fetchone():
+            raise HTTPException(404, "Проект не найден")
+
+    @app.get("/projects/{project_id}/ui-state", dependencies=[Depends(authorize)])
+    def read_ui_state(project_id: str):
+        with worker.store.connection() as db:
+            check_ui_project(db, project_id)
+            return {row["section"]: json.loads(row["value"]) for row in db.execute(
+                "SELECT section,value FROM project_ui_state WHERE project_id=?", (project_id,))}
+
+    @app.put("/projects/{project_id}/ui-state/{section}", dependencies=[Depends(authorize)])
+    async def write_ui_state(project_id: str, section: Literal["code", "scene", "image"], request: Request):
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > 160_000:
+                raise HTTPException(413, "Черновик превышает допустимый размер")
+            body.extend(chunk)
+        try:
+            value = json.loads(body)
+            if not isinstance(value, dict) or len(value) > 40 or any(
+                    not isinstance(key, str) or len(key) > 80 or not isinstance(item, (str, int, bool, type(None)))
+                    for key, item in value.items()):
+                raise ValueError("Неверный формат черновика")
+        except (ValueError, RecursionError) as error:
+            raise HTTPException(422, "Неверный формат черновика") from error
+        with worker.store.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            check_ui_project(db, project_id)
+            task_id = value.get("taskId")
+            if task_id and not db.execute("SELECT 1 FROM tasks WHERE id=? AND project_id=? AND kind=?",
+                                          (task_id, project_id, section)).fetchone():
+                raise HTTPException(404, "Задача проекта не найдена")
+            db.execute("INSERT INTO project_ui_state VALUES(?,?,?) ON CONFLICT(project_id,section) "
+                       "DO UPDATE SET value=excluded.value", (project_id, section, json.dumps(value, ensure_ascii=False)))
+        return {"saved": True}
 
     @app.get("/stacks", dependencies=[Depends(authorize)])
     def stack_list() -> dict:

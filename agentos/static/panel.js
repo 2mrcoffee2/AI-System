@@ -4,6 +4,7 @@ import * as code from './code.js';
 import * as scene from './scene.js';
 import * as image from './image.js';
 import * as system from './system.js';
+import {projectDrafts} from './project-drafts.js';
 
 export const state = {
   token: '', connected: false, offline: false, projects: [], projectId: null,
@@ -268,7 +269,7 @@ export async function connect(silent = false) {
   } catch (error) { showError(error); }
   renderTopbar();
   emit('connected');
-  emit('project');
+  changeProjectView();
   refreshQueue();
   system.refreshSystem();
 }
@@ -316,14 +317,17 @@ function plural(count, one, few, many) {
   return m > 1 && m < 5 ? few : many;
 }
 
+let projectSelection = 0;
 export async function selectProject(id) {
+  const selection = ++projectSelection;
   if (id) await api('/projects/' + encodeURIComponent(id) + '/use', {method: 'POST'});
+  if (selection !== projectSelection) return;
   state.projectId = id;
   sessionStorage.setItem('agentos-project', id || 'none');
   renderProjects();
   renderTopbar();
   closeRail();
-  emit('project');
+  await changeProjectView();
 }
 
 function renderInvite() {
@@ -552,9 +556,73 @@ export async function openTask(task) {
 /* ---------- Разделы и узкий экран ---------- */
 
 const roots = {};
+const drafts = projectDrafts(api);
+let draftEpoch = 0, restoringDraft = false, pendingValues = {}, scrollPositions = {};
+
+function controls(root) {
+  return [...root.form.querySelectorAll('input[id]:not([type=file]),select[id],textarea[id]')];
+}
+
+export function recordDraft(section) {
+  const root = roots[section];
+  if (!state.connected || restoringDraft || !root) return;
+  const values = {...pendingValues[section]};
+  for (const field of controls(root)) {
+    if (field.id in (pendingValues[section] || {})) continue;
+    values[field.id] = field.type === 'checkbox' ? field.checked : field.value;
+  }
+  Object.assign(values, sections[section].draftSelection?.());
+  if (section === state.section) scrollPositions[section] = Math.round(window.scrollY);
+  values.scroll = scrollPositions[section] || 0;
+  drafts.save(state.projectId, section, values);
+}
+
+export function applyDraftChoices(section) {
+  for (const field of controls(roots[section])) {
+    const pending = pendingValues[section];
+    if (!pending || !(field.id in pending)) continue;
+    if (field.tagName === 'SELECT' && ![...field.options].some(option => option.value === pending[field.id] && !option.disabled)) continue;
+    if (field.type === 'checkbox') field.checked = pending[field.id];
+    else field.value = pending[field.id];
+    delete pending[field.id];
+    if (field.tagName === 'SELECT') sections[section].draftField?.(field);
+  }
+}
+
+async function changeProjectView() {
+  const version = ++draftEpoch, project = state.projectId;
+  restoringDraft = true;
+  pendingValues = {};
+  scrollPositions = {};
+  for (const [section, root] of Object.entries(roots)) {
+    root.form.inert = true;
+    for (const field of controls(root)) {
+      const value = root.defaults[field.id];
+      if (field.type === 'checkbox') field.checked = Boolean(value);
+      else if (field.tagName !== 'SELECT' || [...field.options].some(option => option.value === value && !option.disabled)) field.value = value || '';
+      else field.selectedIndex = [...field.options].findIndex(option => !option.disabled);
+    }
+    sections[section].resetDraft?.();
+  }
+  emit('project');
+  const values = await drafts.load(project).catch(error => { if (version === draftEpoch) showError(error); return {}; });
+  if (version !== draftEpoch) return;
+  for (const [section, root] of Object.entries(roots)) {
+    const value = values[section] || {};
+    scrollPositions[section] = Number.isInteger(value.scroll) ? Math.max(0, value.scroll) : 0;
+    pendingValues[section] = Object.fromEntries(controls(root).filter(field => field.id in value).map(field => [field.id, value[field.id]]));
+    applyDraftChoices(section);
+    sections[section].restoreDraft?.(value);
+    root.form.inert = false;
+  }
+  window.scrollTo(0, scrollPositions[state.section] || 0);
+  restoringDraft = false;
+}
 
 export function setSection(name) {
   if (!sections[name]) return;
+  const changed = name !== state.section;
+  if (changed && state.view === 'section') recordDraft(state.section);
   state.section = name;
   state.view = 'section';
   sessionStorage.setItem('agentos-section', name);
@@ -566,6 +634,7 @@ export function setSection(name) {
     root.work.hidden = key !== name;
   }
   system.hideView();
+  if (changed) window.scrollTo(0, scrollPositions[name] || 0);
   emit('section', name);
 }
 
@@ -604,7 +673,19 @@ function boot() {
     form.append(formRoot); work.append(workRoot);
     roots[name] = {form: formRoot, work: workRoot};
     module.mount(formRoot, workRoot);
+    const root = roots[name];
+    root.defaults = Object.fromEntries(controls(root).map(field => [field.id, field.type === 'checkbox' ? field.checked : field.value]));
+    const saveInput = event => {
+      if (pendingValues[name]) delete pendingValues[name][event.target.id];
+      recordDraft(name);
+    };
+    formRoot.addEventListener('input', saveInput);
+    formRoot.addEventListener('change', saveInput);
   }
+  window.addEventListener('scroll', () => { if (state.view === 'section') recordDraft(state.section); }, {passive: true});
+  window.addEventListener('pagehide', () => {
+    for (const section of Object.keys(sections)) drafts.flush(state.projectId, section)?.catch(() => {});
+  });
   const systemRoot = el('div', {class: 'work-col', hidden: true});
   systemRoot.style.flex = 'none';
   work.prepend(systemRoot);
