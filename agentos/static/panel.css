@@ -215,6 +215,8 @@ details.more .stack { display: flex; flex-direction: column; gap: 12px; }
 
 .explain { display: grid; gap: 6px; padding: 12px; border-radius: 10px; background: var(--danger-bg); border: 1px solid var(--danger-border); margin-top: 12px; }
 .explain.warn { background: var(--warn-bg); border-color: var(--warn-border); }
+.explain.ok { background: transparent; border-color: var(--border); }
+.consent-error { color: var(--danger); font-weight: 600; }
 .explain b { font-weight: 600; }
 
 /* Подтверждение и перенос */
