@@ -1,0 +1,122 @@
+"""T19.11: проверки 3D по отчётам, записанным в контейнере на эталонных сетках (tests/data/meshes)."""
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from agentos import scene_pipeline
+from agentos.scene_pipeline import (
+    SceneRequirements,
+    _geometry_feedback,
+    build_scene,
+    unavailable_checks,
+)
+from agentos.scene_tools import MESH_REPORT, InspectMeshArgs, SceneTools
+from agentos.tools import DockerExecutor, Workspace
+
+MESHES = Path(__file__).parent / "data" / "meshes"
+
+
+def report(name):
+    return json.loads((MESHES / f"{name}.report.json").read_text(encoding="utf-8"))
+
+
+def need(**values):
+    return SceneRequirements(description="деталь", **values)
+
+
+def test_recorded_reports_match_reference_geometry():
+    plate = report("plate_two_holes")
+    assert plate["watertight"] and plate["normals"] == "outward" and plate["genus"] == 2
+    assert [(hole["axis"], hole["diameter_mm"], hole["kind"]) for hole in plate["holes"]] == [
+        ("Z", 5.0, "through"), ("Z", 8.0, "through")]
+    assert plate["wall"]["min_mm"] == pytest.approx(5.0, abs=0.05)
+    blind = report("blind_hole")
+    assert [(hole["diameter_mm"], hole["kind"]) for hole in blind["holes"]] == [(6.0, "blind")]
+    assert blind["wall"]["min_mm"] == pytest.approx(3.0, abs=0.05) and blind["genus"] == 0
+    box = report("hollow_box")
+    assert box["holes"] == [] and len(box["cavities"]) == 1 and box["shells"] == 2
+    assert box["wall"]["min_mm"] == pytest.approx(2.0, abs=0.05)
+    assert report("plate_inverted")["normals"] == "inward"
+    opened = report("plate_open")
+    assert not opened["watertight"] and opened["checks"]["holes"]["status"] == "unavailable"
+
+
+def test_feedback_accepts_matching_part():
+    requirements = need(dimensions_mm=(40, 20, 5), hole_count=2, hole_diameters_mm=[5, 8], min_wall_mm=2)
+    assert _geometry_feedback(report("plate_two_holes"), requirements) == []
+
+
+def test_feedback_names_wrong_holes_thin_walls_and_normals():
+    problems = _geometry_feedback(report("plate_two_holes"), need(hole_count=3, hole_diameters_mm=[5, 10]))
+    assert any("Отверстий 2, нужно 3" in item for item in problems)
+    assert any("Нет отверстия Ø10" in item and "Ø8.0" in item for item in problems)
+    assert not any("Ø5" in item and "Нет отверстия" in item for item in problems)
+    thin = _geometry_feedback(report("hollow_box"), need(min_wall_mm=3))
+    assert thin == ["Стенка тоньше нужного: 2.0 мм при минимуме 3.0 мм"]
+    inverted = _geometry_feedback(report("plate_inverted"), need())
+    assert inverted == ["Нормали: нормали направлены внутрь: переверните грани"]
+
+
+def test_unavailable_check_with_requirement_is_a_problem():
+    problems = _geometry_feedback(report("plate_open"), need(hole_count=2, min_wall_mm=1))
+    assert "Сетка не замкнута" in problems
+    assert any(item.startswith("Отверстия не проверены") for item in problems)
+    assert any(item.startswith("Толщина стенок не проверена") for item in problems)
+    # Без требований недоступная проверка — только строка отчёта, не замечание.
+    assert _geometry_feedback(report("plate_open"), need(watertight=False)) == []
+    lines = unavailable_checks(report("plate_open")["checks"])
+    assert any(line.startswith("отверстия:") for line in lines) and any(line.startswith("нормали:") for line in lines)
+
+
+@pytest.mark.security
+def test_mesh_analysis_runs_only_in_3d_container(tmp_path, monkeypatch):
+    ws = Workspace(tmp_path)
+    (tmp_path / "part.stl").write_bytes((MESHES / "blind_hole.stl").read_bytes())
+    commands = []
+
+    class Recorder(DockerExecutor):
+        def run(self, cmd, timeout_s):
+            commands.append(cmd)
+            return SimpleNamespace(exit_code=0, stdout=json.dumps(report("blind_hole")) + "\n", stderr="",
+                                   format=lambda _t: "")
+
+    scene = SceneTools(ws, Recorder(ws, "agentos-sandbox:3d"))
+    data = json.loads(scene.inspect(InspectMeshArgs(path="part.stl")))
+    assert data["holes"][0]["kind"] == "blind"
+    assert commands[0].startswith("python -c ") and commands[0].endswith(" /work/part.stl")
+    assert "import trimesh" in MESH_REPORT
+    with pytest.raises(Exception, match="agentos-sandbox:3d"):
+        SceneTools(ws, DockerExecutor(ws, "agentos-sandbox:py"))
+    with pytest.raises(Exception, match="без сети|agentos-sandbox:3d"):
+        SceneTools(ws, DockerExecutor(ws, "agentos-sandbox:3d", allow_network=True))
+    # Хост скрипт не импортирует: ни один модуль agentos не ссылается на mesh_report как на модуль.
+    package = Path(scene_pipeline.__file__).parent
+    for path in package.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        assert "import mesh_report" not in text and "from .mesh_report" not in text, path
+
+
+def test_build_scene_reports_checks_and_unavailable_vision(tmp_path, monkeypatch):
+    monkeypatch.setattr(scene_pipeline, "vision_available", lambda router: False)
+
+    class Service:
+        def __init__(self, router, data_dir):
+            self.store = SimpleNamespace(task=lambda _task: {"status": "done"})
+
+        def run(self, *args, **kwargs):
+            return "t"
+
+    monkeypatch.setattr(scene_pipeline.SceneTools, "render",
+                        lambda self, args: json.dumps({"path": f"_renders/model.{args.format}"}))
+    monkeypatch.setattr(scene_pipeline.SceneTools, "inspect",
+                        lambda self, args: json.dumps(report("plate_two_holes")))
+    monkeypatch.setattr(scene_pipeline.ModelManager, "switch", lambda self, role: None)
+    router = SimpleNamespace(cfg=SimpleNamespace(sandbox=SimpleNamespace(memory="1g", cpus=1.0), roles={}))
+    result = build_scene(need(hole_count=2, hole_diameters_mm=[5, 8]), router, tmp_path / "d", tmp_path / "w",
+                         service_factory=Service)
+    assert result.status == "geometry_only" and result.geometry["genus"] == 2
+    assert result.checks["holes"]["status"] == "ok" and result.checks["vision"]["status"] == "unavailable"
+    assert unavailable_checks(result.checks) == ["визуальная проверка: визуальная модель не установлена: ollama pull qwen3-vl:4b"]

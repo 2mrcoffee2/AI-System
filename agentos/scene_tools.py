@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import json
 import shlex
+from pathlib import Path
 
 from pydantic import BaseModel, Field
 
 from .tools.base import Tool, ToolError, ToolRegistry
 from .tools.sandbox import DockerExecutor
 from .tools.workspace import Workspace
+
+# Текст скрипта анализа (agentos/mesh_report.py) для `python -c` в контейнере 3D.
+MESH_REPORT = Path(__file__).with_name("mesh_report.py").read_text(encoding="utf-8")
 
 
 class RenderSceneArgs(BaseModel):
@@ -62,17 +66,16 @@ class SceneTools:
         if source.suffix.lower() != ".stl" or not source.is_file():
             raise ToolError("Для проверки нужен STL-файл в рабочей папке")
         rel = "/work/" + source.relative_to(self.ws.root).as_posix()
-        code = ("import json,sys,trimesh; m=trimesh.load(sys.argv[1],force='mesh'); "
-                "print(json.dumps({'bbox':m.bounds.tolist(),'extents':m.extents.tolist(),"
-                "'watertight':bool(m.is_watertight),'faces':len(m.faces)}))")
-        result = self.executor.run(shlex.join(["python", "-c", code, rel]), 120)
+        # T19.11: анализ идёт в контейнере 3D; хост передаёт текст скрипта и не импортирует его.
+        result = self.executor.run(shlex.join(["python", "-c", MESH_REPORT, rel]), 300)
         if result.exit_code:
-            raise ToolError("Геометрия не прочитана: " + result.format(120)[-1200:])
-        return result.stdout.strip()
+            raise ToolError("Геометрия не прочитана: " + result.format(300)[-1200:])
+        return result.stdout.strip().splitlines()[-1]
 
 
 def register_scene_tools(registry: ToolRegistry, scene: SceneTools) -> None:
     registry.register(Tool("render_scene", "Выполнить сценарий и получить PNG, STL или GLB в Docker.",
                            RenderSceneArgs, scene.render, risky=True))
-    registry.register(Tool("inspect_mesh", "Проверить габариты, число граней и замкнутость STL.",
+    registry.register(Tool("inspect_mesh", "Проверить STL: габариты, замкнутость, ориентацию нормалей, "
+                           "отверстия с диаметрами, полости и толщину стенок.",
                            InspectMeshArgs, scene.inspect))

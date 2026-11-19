@@ -24,7 +24,7 @@ from .image_providers import provider_ready, require_provider
 from .photo_scene import describe_photo
 from .privacy import scan
 from .router import Router
-from .scene_pipeline import SceneRequirements, build_scene
+from .scene_pipeline import SceneRequirements, build_scene, unavailable_checks
 from .tools.base import ToolError
 from .tools.workspace import Workspace
 
@@ -50,6 +50,10 @@ class SceneInput(MediaInput):
     backend: Literal["openscad", "blender"] = "openscad"
     features: list[str] = Field(default_factory=list, max_length=25)
     dimensions_mm: tuple[float, float, float] | None = None
+    # T19.11: требования к отверстиям и стенкам; проверяются по сетке в контейнере.
+    hole_count: int | None = Field(default=None, ge=0, le=200)
+    hole_diameters_mm: list[float] = Field(default_factory=list, max_length=50)
+    min_wall_mm: float | None = Field(default=None, gt=0, le=1000)
 
 
 class ImageInput(MediaInput):
@@ -236,7 +240,9 @@ class PanelMedia:
 
     def render_scene(self, task, job, reference, artifacts, stage, cancel, router):
         requirements = SceneRequirements(description=task["request"], features=job["features"],
-                                         dimensions_mm=job["dimensions_mm"])
+                                         dimensions_mm=job["dimensions_mm"], hole_count=job.get("hole_count"),
+                                         hole_diameters_mm=job.get("hole_diameters_mm") or [],
+                                         min_wall_mm=job.get("min_wall_mm"))
         if reference is not None:
             stage("describe_photo")
             photo = describe_photo("reference.png", artifacts.root, router)
@@ -263,8 +269,15 @@ class PanelMedia:
             with artifacts.open_file(name, "wb") as stream:
                 stream.write(data)
             files.append(name)
+        geometry = result.geometry or {}
         return {"status": result.status, "attempts": result.attempts, "files": files,
-                "backend": job["backend"], "visual_review": result.status == "done"}
+                "backend": job["backend"], "visual_review": result.status == "done",
+                # T19.11: что измерено в контейнере и какие проверки недоступны (с причиной).
+                "geometry": {key: geometry.get(key) for key in (
+                    "extents", "watertight", "normals", "shells", "genus", "volume_mm3", "holes", "cavities", "wall")}
+                if geometry else None,
+                "checks": result.checks, "unavailable": unavailable_checks(result.checks),
+                "feedback": result.feedback}
 
     def event(self, task_id, component, payload):
         with self.worker.store.connection() as db:

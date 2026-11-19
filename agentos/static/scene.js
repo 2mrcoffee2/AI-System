@@ -370,6 +370,18 @@ function renderChecks() {
     row(result.status === 'done' || result.status === 'geometry_only' ? 'ok' : 'error', 'Проверка геометрии агентом',
       result.status === 'review_failed' ? 'не пройдена' : result.status === 'agent_failed' ? 'сцена не создана' : 'пройдена');
     if (result.attempts) row('ok', 'Попытки', String(result.attempts));
+    // T19.11: измерения в контейнере — нормали, отверстия, стенки; недоступные проверки с причиной.
+    const geometry = result.geometry;
+    if (geometry) {
+      row(geometry.normals === 'outward' ? 'ok' : geometry.normals === 'unknown' ? 'idle' : 'error', 'Нормали',
+        {outward: 'наружу', inward: 'внутрь — грани перевёрнуты', inconsistent: 'несогласованы', unknown: 'не определены'}[geometry.normals] || '—');
+      const holes = geometry.holes || [];
+      row('ok', 'Отверстия', holes.length ? holes.map(hole => 'Ø' + hole.diameter_mm + ' мм по ' + hole.axis
+        + (hole.kind === 'through' ? ', сквозное' : ', глухое')).join('; ') : 'нет');
+      if ((geometry.cavities || []).length) row('warn', 'Внутренние полости', String(geometry.cavities.length));
+      if (geometry.wall) row('ok', 'Толщина стенок', 'мин. ' + geometry.wall.min_mm + ' мм · медиана ' + geometry.wall.median_mm + ' мм');
+    }
+    for (const line of result.unavailable || []) row('idle', 'Недоступно', line);
     row(result.visual_review ? 'ok' : 'warn', 'Визуальная проверка (vision)',
       result.visual_review ? 'пройдена' : visionReady ? 'не выполнена' : 'модель не установлена');
   } else {

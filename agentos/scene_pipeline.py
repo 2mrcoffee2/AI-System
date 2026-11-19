@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -23,6 +23,10 @@ class SceneRequirements(BaseModel):
     dimensions_mm: tuple[float, float, float] | None = None
     tolerance: float = Field(default=0.15, ge=0, le=1)
     watertight: bool = True
+    # T19.11: требования к отверстиям и стенкам (None — не проверять).
+    hole_count: int | None = Field(default=None, ge=0, le=200)
+    hole_diameters_mm: list[float] = Field(default_factory=list, max_length=50)
+    min_wall_mm: float | None = Field(default=None, gt=0, le=1000)
 
 
 class VisualReview(BaseModel):
@@ -40,6 +44,9 @@ class SceneResult:
     mesh: str | None
     image: str | None
     feedback: str
+    # T19.11: отчёт геометрии из контейнера и статус каждой проверки (ok, fail, unavailable).
+    geometry: dict | None = None
+    checks: dict = field(default_factory=dict)
 
 
 def vision_available(router) -> bool:
@@ -64,6 +71,42 @@ def _geometry_feedback(data: dict, requirements: SceneRequirements) -> list[str]
             for axis, actual, expected in zip("XYZ", measured, requirements.dimensions_mm):
                 if expected <= 0 or abs(actual - expected) > expected * requirements.tolerance:
                     problems.append(f"Размер {axis}: получено {actual}, нужно {expected} мм")
+    return problems + _detail_feedback(data, requirements)
+
+
+def _check_state(data: dict, name: str) -> dict:
+    return (data.get("checks") or {}).get(name) or {"status": "unavailable", "detail": "проверка не выполнялась"}
+
+
+def _detail_feedback(data: dict, requirements: SceneRequirements) -> list[str]:
+    """T19.11: нормали, отверстия и стенки. Требование к недоступной проверке — тоже замечание."""
+    problems = []
+    normals = _check_state(data, "normals")
+    if normals["status"] == "fail":
+        problems.append("Нормали: " + normals["detail"])
+    holes = data.get("holes") or []
+    wanted_holes = requirements.hole_count is not None or requirements.hole_diameters_mm
+    if wanted_holes and _check_state(data, "holes")["status"] != "ok":
+        problems.append("Отверстия не проверены: " + _check_state(data, "holes")["detail"])
+    elif wanted_holes:
+        if requirements.hole_count is not None and len(holes) != requirements.hole_count:
+            problems.append(f"Отверстий {len(holes)}, нужно {requirements.hole_count}: "
+                            + (", ".join(f"Ø{hole['diameter_mm']} ({hole['kind']})" for hole in holes) or "нет"))
+        free = [hole["diameter_mm"] for hole in holes]
+        for expected in requirements.hole_diameters_mm:
+            limit = max(0.2, expected * 0.05)
+            match = min(free, key=lambda value, expected=expected: abs(value - expected), default=None)
+            if match is None or abs(match - expected) > limit:
+                problems.append(f"Нет отверстия Ø{expected} мм (допуск ±{round(limit, 2)}): найдены "
+                                + (", ".join(f"Ø{value}" for value in free) or "нет"))
+            else:
+                free.remove(match)
+    if requirements.min_wall_mm is not None:
+        wall = data.get("wall")
+        if _check_state(data, "wall")["status"] != "ok" or not wall:
+            problems.append("Толщина стенок не проверена: " + _check_state(data, "wall")["detail"])
+        elif wall["min_mm"] < requirements.min_wall_mm:
+            problems.append(f"Стенка тоньше нужного: {wall['min_mm']} мм при минимуме {requirements.min_wall_mm} мм")
     return problems
 
 
@@ -102,6 +145,7 @@ def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
     feedback = ""
     manager = ModelManager(router)
     visual_ready = vision_available(router)
+    geometry, checks = None, {}
     for attempt in range(1, max_attempts + 1):
         if on_stage:
             on_stage("model", attempt)
@@ -124,21 +168,35 @@ def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
             mesh = json.loads(scene.render(RenderSceneArgs(script=script, backend=backend, format="stl")))["path"]
             image = json.loads(scene.render(RenderSceneArgs(script=script, backend=backend, format="png")))["path"]
             geometry = json.loads(scene.inspect(InspectMeshArgs(path=mesh)))
+            checks = dict(geometry.get("checks") or {})
             problems = _geometry_feedback(geometry, requirements)
             if visual_ready:
                 if on_stage:
                     on_stage("vision", attempt)
                 visual = review_image(ws.resolve(image), requirements, router, manager)
+                checks["vision"] = {"status": "ok" if visual.passed and not visual.missing_features else "fail",
+                                    "detail": visual.explanation}
                 if not visual.passed or visual.missing_features:
                     problems.append(visual.explanation or "Не все визуальные признаки подтверждены")
                     problems.extend("Нет признака: " + item for item in visual.missing_features)
+            else:
+                checks["vision"] = {"status": "unavailable", "detail": "визуальная модель не установлена: "
+                                    "ollama pull qwen3-vl:4b"}
         except (ToolError, ValueError, OSError) as error:
             problems = [str(error)]
             mesh = image = None
         if not problems:
             if visual_ready:
-                return SceneResult("done", attempt, ws.root, mesh, image, "")
+                return SceneResult("done", attempt, ws.root, mesh, image, "", geometry, checks)
             return SceneResult("geometry_only", attempt, ws.root, mesh, image,
-                               "Визуальная проверка не выполнена: установите qwen3-vl:4b")
+                               "Визуальная проверка не выполнена: установите qwen3-vl:4b", geometry, checks)
         feedback = "; ".join(problems)
-    return SceneResult("review_failed", max_attempts, ws.root, mesh, image, feedback)
+    return SceneResult("review_failed", max_attempts, ws.root, mesh, image, feedback, geometry, checks)
+
+
+def unavailable_checks(checks: dict) -> list[str]:
+    """Строки отчёта о проверках, которые не выполнялись, с причиной."""
+    titles = {"watertight": "замкнутость", "normals": "нормали", "holes": "отверстия", "wall": "толщина стенок",
+              "vision": "визуальная проверка"}
+    return [f"{titles.get(name, name)}: {state.get('detail') or 'недоступно'}"
+            for name, state in checks.items() if state.get("status") == "unavailable"]

@@ -27,7 +27,7 @@ agentos = "agentos.cli:main"
 include = ["agentos*"]
 
 [tool.setuptools.package-data]
-agentos = ["panel.html", "static/*.css", "static/*.js", "static/vendor/*"]
+agentos = ["panel.html", "static/*.css", "static/*.js", "static/vendor/*", "mesh_report.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
