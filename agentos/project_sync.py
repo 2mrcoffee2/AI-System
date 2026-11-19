@@ -12,7 +12,6 @@ from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
 
-from .paths import ProjectPathMissing
 from .sync_fs import SyncFiles, directory
 
 EXCLUDED = frozenset({".git", "node_modules", ".venv", "__pycache__", ".agentos-trash"})
@@ -155,16 +154,10 @@ class ProjectSync:
         return self._plan()
 
     def _plan(self):
-        try:
-            with directory(self.source):
-                pass
-        except (FileNotFoundError, NotADirectoryError) as error:
-            raise ProjectPathMissing() from error
+        with directory(self.source):
+            pass
         baseline = self._baseline()
-        try:
-            current = self.output.files()
-        except (FileNotFoundError, NotADirectoryError) as error:
-            raise ProjectPathMissing() from error
+        current = self.output.files()
         changes = []
         for relative in sorted(baseline.keys() | current.keys()):
             before, after = baseline.get(relative), current.get(relative)

@@ -94,8 +94,8 @@ class ProjectAdmin:
                     if not project_directory_available(Path(project["wsl_path"])):
                         raise ProjectPathMissing()
                     sync = "прямой доступ"
-            except ProjectPathMissing as error:
-                sync, code = error.detail, error.code
+            except (ProjectPathMissing, FileNotFoundError, NotADirectoryError):
+                sync, code = ProjectPathMissing.detail, ProjectPathMissing.code
             except (ValueError, RuntimeError, OSError):
                 sync = "копия недоступна"
         return {**project, "counts": counts, "recent": recent, "activity_at": recent[0]["updated"] if recent else None,
