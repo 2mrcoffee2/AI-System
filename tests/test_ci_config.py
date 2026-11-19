@@ -20,7 +20,8 @@ def test_main_job_parallel_with_time_limit_and_pip_cache():
     assert job["timeout-minutes"] <= 5
     runs = commands(job)
     assert "pytest -q -m 'not live and not docker' -n auto" in runs
-    assert "ruff check ." in runs and "python scripts/check_state.py" in runs
+    assert "ruff check . --output-format=github" in runs
+    assert "python scripts/check_state.py" in runs
     setup = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/setup-python"))
     assert setup["with"]["cache"] == "pip" and setup["with"]["cache-dependency-path"] == "pyproject.toml"
 
@@ -31,8 +32,9 @@ def test_docker_job_caches_layers_and_runs_serially():
     assert build["with"]["cache-from"].startswith("type=gha") and build["with"]["load"] is True
     assert build["with"]["push"] is False
     docker_runs = [run for run in commands(job) if "integration_tests" in run]
-    assert docker_runs == ["pytest -q -m docker integration_tests -p no:randomly"]
-    assert not any("-n " in run for run in docker_runs)
+    expected = "set -o pipefail\npytest -q -m docker integration_tests -p no:randomly 2>&1 | tee ci-logs/docker-pytest.log\n"
+    assert docker_runs == [expected]
+    assert not any("pytest -n " in run for run in docker_runs)
 
 
 def test_dev_dependencies_and_slow_marker_registered():
