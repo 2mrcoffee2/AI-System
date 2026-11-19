@@ -105,6 +105,9 @@ scheduling:
 
 # ComfyUI (S17): выключен по умолчанию, включается в config.local.yaml (docs/COMFYUI.md).
 # Пресеты по checkpoint только меняют параметры фиксированного графа, узлов не добавляют.
+images:
+  prompt_writer_role: fast
+
 comfyui:
   enabled: false
   endpoint: http://127.0.0.1:8188

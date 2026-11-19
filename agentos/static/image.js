@@ -115,6 +115,11 @@ export function mount(form, work) {
 function buildForm() {
   ui.prompt = el('textarea', {id: 'image-prompt', maxlength: '4000', placeholder: 'Портрет рыцаря в доспехах, мягкий свет, масляная живопись'});
   ui.model = el('select', {id: 'image-model'});
+  ui.description = el('textarea', {id: 'image-description', maxlength: '4000'});
+  ui.compose = el('button', {type: 'button', class: 'btn btn-outline', text: 'Составить запрос', onclick: () => compose(false)});
+  ui.composeGenerate = el('button', {type: 'button', class: 'btn btn-outline', text: 'Составить и сгенерировать',
+    onclick: () => compose(true)});
+  ui.composeStatus = el('p', {class: 'hint', role: 'status'});
   ui.negative = el('textarea', {id: 'image-negative', class: 'short', maxlength: '4000', placeholder: 'размытость, лишние пальцы, текст'});
   ui.size = el('select', {id: 'image-size'},
     el('option', {value: '832x1216', text: '832×1216'}), el('option', {value: '1024x1024', text: '1024×1024'}),
@@ -144,6 +149,8 @@ function buildForm() {
   ui.submit = el('button', {type: 'submit', class: 'btn btn-primary', text: 'Сгенерировать серию'});
   ui.notReady = el('div', {class: 'form-card'});
   ui.comfy = el('div', {class: 'form-card'},
+    el('label', {class: 'field', for: 'image-description'}, el('span', {text: 'Опишите словами, что хотите'}), ui.description),
+    el('div', {class: 'actions'}, ui.compose, ui.composeGenerate), ui.composeStatus,
     el('label', {class: 'field', for: 'image-preset'}, el('span', {text: 'Пресет'}), ui.preset),
     ui.presetHint,
     el('label', {class: 'field', for: 'image-negative'}, el('span', {text: 'Что исключить (negative)'}), ui.negative),
@@ -154,7 +161,7 @@ function buildForm() {
     ui.custom,
     el('p', {class: 'hint', text: 'Проверка текста по шаблонам запрещает сексуализацию несовершеннолетних и интимные изображения реальных людей без согласия.'}));
   ui.fields = el('div', {class: 'form-card'},
-    el('label', {class: 'field', for: 'image-prompt'}, el('span', {text: 'Описание'}), ui.prompt),
+    el('label', {class: 'field', for: 'image-prompt'}, el('span', {text: 'Положительный запрос'}), ui.prompt),
     el('label', {class: 'field', for: 'image-model'}, el('span', {text: 'Модель'}), ui.model),
     ui.comfy,
     el('details', {class: 'more'}, el('summary', {text: 'Дополнительно'}),
@@ -296,6 +303,7 @@ async function loadHistory() {
 function useHistory(item) {
   const options = item.options || {};
   ui.prompt.value = item.prompt;
+  ui.description.value = item.description || '';
   if (options.checkpoint && [...ui.model.options].some(option => option.value === options.checkpoint)) {
     ui.model.value = options.checkpoint;
     renderFormState();
@@ -314,6 +322,34 @@ function useHistory(item) {
   toast('Запрос подставлен в форму');
 }
 
+async function compose(generate) {
+  const project = state.projectId, checkpoint = ui.model.value, description = ui.description.value.trim();
+  if (!description || !checkpoint) { ui.description.focus(); return; }
+  if (generate && !consent?.confirmed) { ui.consent.querySelector('button')?.focus(); return; }
+  composing = true;
+  updateSubmit();
+  ui.composeStatus.textContent = 'Составляем запрос локально…';
+  try {
+    const result = await postJson('/images/compose', {project_id: project, checkpoint, description});
+    if (project !== state.projectId || checkpoint !== ui.model.value || description !== ui.description.value.trim()) return;
+    ui.prompt.value = result.prompt;
+    ui.negative.value = result.negative_prompt;
+    ui.steps.value = result.steps;
+    ui.width.value = result.width;
+    ui.height.value = result.height;
+    const size = result.width + 'x' + result.height;
+    ui.size.value = [...ui.size.options].some(option => option.value === size) ? size : 'custom';
+    ui.custom.hidden = ui.size.value !== 'custom';
+    ui.preset.value = '';
+    renderPresetHint();
+    ui.prompt.dispatchEvent(new Event('input', {bubbles: true}));
+    ui.composeStatus.textContent = generate ? 'Проверьте запрос и нажмите «Сгенерировать серию».' : 'Запрос готов к правке.';
+    (generate ? ui.submit : ui.prompt).focus();
+  } catch (error) {
+    if (project === state.projectId) ui.composeStatus.textContent = error.message + ' Запрос можно ввести вручную.';
+  } finally { composing = false; updateSubmit(); }
+}
+
 async function submit(event) {
   event.preventDefault();
   const current = provider();
@@ -330,10 +366,10 @@ async function submit(event) {
   }
   const count = comfy ? Math.min(8, Math.max(1, Number(ui.series.value) || 1)) : 1;
   const first = ui.seed.value === '' ? null : Number(ui.seed.value);
-  await enqueueSeries(current, prompt, base, count, first);
+  await enqueueSeries(current, prompt, base, count, first, comfy ? ui.description.value.trim() : '');
 }
 
-async function enqueueSeries(current, prompt, base, count, firstSeed) {
+async function enqueueSeries(current, prompt, base, count, firstSeed, description = '') {
   if (current.external && !confirm('Передать запрос во внешний сервис ' + current.destination + '?\n\n' + prompt)) return;
   submitting = true;
   updateSubmit();
@@ -342,7 +378,7 @@ async function enqueueSeries(current, prompt, base, count, firstSeed) {
     // Серия ставится одним запросом: backend сохраняет seed каждого кадра (seed первого + i).
     const options = current.id === 'comfyui' ? {...base, seed: firstSeed === null ? randomSeed() : firstSeed} : {};
     await postJson('/images/tasks', {provider: current.id, confirmed: Boolean(current.external), prompt, options,
-      project_id: project, series: current.id === 'comfyui' ? count : 1});
+      project_id: project, description, series: current.id === 'comfyui' ? count : 1});
     toast(count > 1 ? 'Серия из ' + count + ' кадров поставлена в очередь' : 'Кадр поставлен в очередь');
   } catch (error) {
     if (error.code === 'consent_required') {
@@ -461,14 +497,17 @@ async function repeat(item, sameSeed) {
   const {seed, ...options} = result.parameters || {};
   if (current.id === 'comfyui' && !consent?.confirmed) { toast('Подтвердите условие о персонажах для проекта', 'error'); return; }
   const count = sameSeed ? 1 : Math.min(8, Math.max(1, Number(ui.series.value) || 4));
-  await enqueueSeries(current, item.request, options, count, sameSeed ? seed : null);
+  await enqueueSeries(current, item.request, options, count, sameSeed ? seed : null, result.description);
 }
 
-let consent = null, submitting = false, consentVersion = 0;
+let consent = null, submitting = false, composing = false, consentVersion = 0;
 
 function updateSubmit() {
   const current = provider();
-  ui.submit.disabled = submitting || !current?.available || (current.id === 'comfyui' && !consent?.confirmed);
+  const needsConsent = current?.id === 'comfyui' && !consent?.confirmed;
+  ui.submit.disabled = submitting || composing || !current?.available || needsConsent;
+  ui.compose.disabled = composing;
+  ui.composeGenerate.disabled = composing || needsConsent;
 }
 
 /** Подтверждение проекта: состояние и кнопка с точным текстом условия. */

@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import subprocess
 import uuid
 from contextlib import nullcontext
@@ -19,11 +20,18 @@ from pydantic import BaseModel, Field
 
 from . import stacks as stack_registry
 from .bitmaps import MAX_UPLOAD, decode_bitmap
-from .comfyui import MAX_RESULT, ArtConsentRequired, validate_art_request
+from .comfyui import (
+    MAX_RESULT,
+    ArtConsentRequired,
+    apply_preset,
+    find_preset,
+    prompt_with_prefix,
+    validate_art_request,
+)
 from .image_providers import provider_ready, require_provider
 from .photo_scene import describe_photo
 from .privacy import scan
-from .router import Router
+from .router import AgentOSError, ModelNotInstalled, Router
 from .scene_pipeline import SceneRequirements, build_scene, unavailable_checks
 from .tools.base import ToolError
 from .tools.workspace import Workspace
@@ -58,12 +66,19 @@ class SceneInput(MediaInput):
 
 class ImageInput(MediaInput):
     provider: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=4000)
     confirmed: bool = False
     options: dict = Field(default_factory=dict)
     # Устарело (S17): заменено подтверждением на уровне проекта (agentos/art_consent.py), не учитывается.
     adult_fictional: bool = False
     # Серия из N кадров (1–8): seed кадра i = seed первого кадра + i.
     series: int = Field(default=1, ge=1, le=8)
+
+
+class ComposeImageInput(BaseModel):
+    project_id: str | None = None
+    description: str = Field(min_length=1, max_length=4000)
+    checkpoint: str = Field(min_length=1, max_length=300)
 
 
 class ArtConsentInput(BaseModel):
@@ -134,6 +149,41 @@ class PanelMedia:
         needs_consent = hasattr(adapter, "generate_job")
         confirmed = ArtConsent(self.worker.store).confirmed(project_id) if needs_consent else True
         validate_art_request(prompt, confirmed, has_reference=has_reference)
+
+    def compose(self, value: ComposeImageInput) -> dict:
+        router = self.worker.router
+        validate_art_request(value.description, True)
+        if not value.description.strip():
+            raise ValueError("Введите описание изображения")
+        if not local_ollama(router):
+            raise LookupError("Для составления запроса нужна локальная Ollama. Запрос можно ввести вручную.")
+        messages = [{"role": "system", "content": (
+            "Преобразуй описание изображения в теги на английском через запятую. "
+            "Сохрани смысл, не добавляй и не удаляй детали. Верни только теги, без комментариев."
+        )}, {"role": "user", "content": value.description}]
+        with self.worker.gpu.model_work():
+            for role in dict.fromkeys((router.cfg.images.prompt_writer_role, "small")):
+                if role not in router.cfg.roles:
+                    continue
+                try:
+                    result = router.chat(role, messages, think=False, num_predict=400, keep_alive=0)
+                    break
+                except ModelNotInstalled:
+                    continue
+            else:
+                raise LookupError("Роль для составления запроса недоступна. Запрос можно ввести вручную.")
+        tags = re.sub(r"<(think|analysis)>.*?</\1>", "", result.content, flags=re.IGNORECASE | re.DOTALL).strip()
+        if not tags or re.search(r"</?(?:think|analysis)\b", tags, re.IGNORECASE):
+            raise ValueError("Модель не вернула готовые теги. Запрос можно ввести вручную.")
+        presets = router.cfg.comfyui.presets
+        prompt = prompt_with_prefix(tags, find_preset(value.checkpoint, presets))
+        validate_art_request(prompt, True)
+        if len(prompt) > 4000:
+            raise ValueError("Составленный запрос длиннее 4000 знаков")
+        options = apply_preset({"checkpoint": value.checkpoint}, presets)
+        return {"prompt": prompt, "negative_prompt": options.get("negative_prompt", ""),
+                "width": options.get("width", 1024), "height": options.get("height", 1024),
+                "steps": options.get("steps", 25)}
 
     def unload_ollama(self) -> list[str] | str:
         """Выгрузить модели Ollama перед кадром; недоступная Ollama не мешает генерации."""
@@ -220,7 +270,8 @@ class PanelMedia:
             with artifacts.open_file("image.png", "wb") as stream:
                 stream.write(png)
             result = {"status": "done", "files": ["image.png"], "provider": job["provider"],
-                      "dimensions": dimensions, "format": "PNG", "parameters": job.get("options", {})}
+                      "dimensions": dimensions, "format": "PNG", "parameters": job.get("options", {}),
+                      **({"description": job["description"]} if job.get("description") else {})}
         else:
             result = self.scene(task, job, reference, artifacts, stage, cancel)
         self.event(task_id, "media_result", result)
@@ -320,6 +371,7 @@ class PanelMedia:
             options = {key: value for key, value in (job.get("options") or {}).items()
                        if key in HISTORY_FIELDS}
             history[row["request"]] = {"prompt": row["request"], "provider": job.get("provider"),
+                                       "description": job.get("description", ""),
                                        "options": options, "last_used": row["created"], "count": 1}
         return list(history.values())
 
@@ -332,7 +384,11 @@ class PanelMedia:
         parameters = dict(result.get("parameters") or {})
         presets = getattr(getattr(self.worker.router.cfg, "comfyui", None), "presets", [])
         preset = next((item for item in presets if item.name == parameters.get("preset")), None)
+        with self.worker.store.connection() as db:
+            job = db.execute("SELECT options FROM panel_jobs WHERE task_id=?", (task_id,)).fetchone()
+        description = json.loads(job["options"]).get("description", "") if job else ""
         return {"generator": "Agent-OS", "task_id": task_id, "created": task["created"],
+                **({"description": description} if description else {}),
                 "provider": result.get("provider"), "prompt": task["request"],
                 "prompt_sent": prompt_with_prefix(task["request"], preset) if preset else task["request"],
                 **{key: parameters.get(key) for key in EXPORT_FIELDS if key in parameters},
@@ -412,6 +468,20 @@ def media_routes(worker, authorize):
                 or reference is not None and not capabilities["vision"]):
             raise HTTPException(503, "Проверьте роли Ollama coder, heavy и vision (для фото)")
         return enqueue("scene", value, reference)
+
+    @routes.post("/images/compose")
+    def compose_image(value: ComposeImageInput):
+        project(value.project_id)
+        try:
+            return media.compose(value)
+        except PermissionError as error:
+            raise HTTPException(403, str(error)) from error
+        except LookupError as error:
+            raise HTTPException(503, str(error)) from error
+        except AgentOSError as error:
+            raise HTTPException(503, "Ollama недоступна. Введите запрос вручную.") from error
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
 
     @routes.post("/images/tasks", status_code=201)
     async def enqueue_image(request: Request):

@@ -151,6 +151,10 @@ class ComfyUICfg(BaseModel):
     max_result_mb: int = Field(default=16, ge=1, le=64)
 
 
+class ImagesCfg(BaseModel):
+    prompt_writer_role: str = "fast"
+
+
 class TelegramCfg(BaseModel):
     enabled: bool = False
     allowed_users: list[int] = Field(default_factory=list)
@@ -169,6 +173,7 @@ class Config(BaseModel):
     sandbox: SandboxCfg = Field(default_factory=SandboxCfg)
     dependencies: DependenciesCfg = Field(default_factory=DependenciesCfg)
     comfyui: ComfyUICfg = Field(default_factory=ComfyUICfg)
+    images: ImagesCfg = Field(default_factory=ImagesCfg)
     unity: UnityCfg = Field(default_factory=UnityCfg)
     scheduling: SchedulingCfg = Field(default_factory=SchedulingCfg)
     context: ContextCfg = Field(default_factory=ContextCfg)
