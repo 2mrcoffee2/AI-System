@@ -15,6 +15,7 @@ from PIL import Image
 from agentos.comfyui import ComfyUIProvider, ImageCancelled, validate_art_request
 from agentos.config import ComfyUICfg, Config
 from agentos.panel import create_app
+from agentos.router import ChatResult
 
 pytestmark = pytest.mark.security
 
@@ -194,6 +195,20 @@ def test_art_policy_requires_explicit_adult_fictional_scenario():
     validate_art_request("erotic adult fictional characters", True)
 
 
+def isolated_router(cfg):
+    """Заменить помощник Ollama в проверках изолированного HTTP-сервера."""
+    cfg.roles["small"] = cfg.roles["coder"]
+
+    class ScriptedRouter:
+        def chat(self, role, messages, **options):
+            answer = {"вымышленный взрослый рыцарь": "adult fictional knight", "арт": "art"}
+            return ChatResult(role, "fake", answer[messages[-1]["content"]])
+
+    router = ScriptedRouter()
+    router.cfg = cfg
+    return router
+
+
 def test_comfy_panel_to_gallery_and_project(tmp_path):
     import time
 
@@ -202,7 +217,7 @@ def test_comfy_panel_to_gallery_and_project(tmp_path):
     with server() as (provider, state):
         cfg = Config.model_validate({"roles": {"coder": {"model": "fake"}},
                                      "comfyui": {"enabled": True, "endpoint": provider.endpoint}})
-        app = create_app(type("Router", (), {"cfg": cfg})(), tmp_path / "data",
+        app = create_app(isolated_router(cfg), tmp_path / "data",
                          token="test")
         root = tmp_path / "project"
         root.mkdir()
@@ -248,7 +263,7 @@ def test_comfy_running_cancel_settles_queue_without_reexecution(tmp_path):
     with server() as (provider, state):
         state.finish = False
         cfg = Config.model_validate({"roles": {"coder": {"model": "fake"}}})
-        app = create_app(type("Router", (), {"cfg": cfg})(), tmp_path,
+        app = create_app(isolated_router(cfg), tmp_path,
                          token="test", image_providers={"comfyui": provider})
         headers = {"Host": "localhost", "Authorization": "Bearer test"}
         from agentos.art_consent import CONSENT_TEXT, ArtConsent

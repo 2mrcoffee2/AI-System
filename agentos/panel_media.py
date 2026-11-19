@@ -22,9 +22,12 @@ from . import stacks as stack_registry
 from .art_review import OFFLINE_WARNING, review
 from .bitmaps import MAX_UPLOAD, decode_bitmap
 from .comfyui import (
+    CYRILLIC,
     MAX_RESULT,
     ArtConsentRequired,
+    ComfyUIProvider,
     apply_preset,
+    chosen_preset,
     find_preset,
     prompt_with_prefix,
     validate_art_request,
@@ -73,6 +76,7 @@ class SceneInput(MediaInput):
 
 
 class ImageInput(MediaInput):
+    prompt: str = Field(default="", max_length=4000)
     provider: str = Field(min_length=1, max_length=80)
     description: str = Field(default="", max_length=4000)
     confirmed: bool = False
@@ -87,6 +91,8 @@ class ComposeImageInput(BaseModel):
     project_id: str | None = None
     description: str = Field(min_length=1, max_length=4000)
     checkpoint: str = Field(min_length=1, max_length=300)
+    negative_prompt: str = Field(default="", max_length=4000)
+    preset: str | None = Field(default=None, max_length=60)
 
 
 class ArtConsentInput(BaseModel):
@@ -165,18 +171,14 @@ class PanelMedia:
         with self.worker.gpu.model_work(cancel=cancel, on_wait=on_wait):
             return review(router, prompt)
 
-    def compose(self, value: ComposeImageInput) -> dict:
+    def write_image_tags(self, text: str) -> str:
         router = self.worker.router
-        validate_art_request(value.description, True)
-        warning = self.review_art(value.description)
-        if not value.description.strip():
-            raise ValueError("Введите описание изображения")
         if not local_ollama(router):
             raise LookupError("Для составления запроса нужна локальная Ollama. Запрос можно ввести вручную.")
         messages = [{"role": "system", "content": (
             "Преобразуй описание изображения в теги на английском через запятую. "
             "Сохрани смысл, не добавляй и не удаляй детали. Верни только теги, без комментариев."
-        )}, {"role": "user", "content": value.description}]
+        )}, {"role": "user", "content": text}]
         with self.worker.gpu.model_work():
             for role in dict.fromkeys((router.cfg.images.prompt_writer_role, "small")):
                 if role not in router.cfg.roles:
@@ -189,18 +191,61 @@ class PanelMedia:
             else:
                 raise LookupError("Роль для составления запроса недоступна. Запрос можно ввести вручную.")
         tags = re.sub(r"<(think|analysis)>.*?</\1>", "", result.content, flags=re.IGNORECASE | re.DOTALL).strip()
-        if not tags or re.search(r"</?(?:think|analysis)\b", tags, re.IGNORECASE):
-            raise ValueError("Модель не вернула готовые теги. Запрос можно ввести вручную.")
-        presets = router.cfg.comfyui.presets
-        prompt = prompt_with_prefix(tags, find_preset(value.checkpoint, presets))
+        if not tags or CYRILLIC.search(tags) or re.search(r"</?(?:think|analysis)\b", tags, re.IGNORECASE):
+            raise ValueError("Модель не вернула теги на английском. Запрос можно ввести вручную.")
+        return tags
+
+    def compose(self, value: ComposeImageInput) -> dict:
+        if not value.description.strip():
+            raise ValueError("Введите описание изображения")
+        validate_art_request(value.description, True)
+        warning = self.review_art(value.description)
+        tags = self.write_image_tags(value.description)
+        presets = self.worker.router.cfg.comfyui.presets
+        preset = (chosen_preset(value.preset, value.checkpoint, presets) if value.preset
+                  else find_preset(value.checkpoint, presets))
+        prompt = prompt_with_prefix(tags, preset)
         validate_art_request(prompt, True)
         warning = self.review_art(prompt) or warning
         if len(prompt) > 4000:
             raise ValueError("Составленный запрос длиннее 4000 знаков")
-        options = apply_preset({"checkpoint": value.checkpoint}, presets)
+        negative = value.negative_prompt.strip()
+        if CYRILLIC.search(negative):
+            negative = self.write_image_tags(negative)
+        options = apply_preset({"checkpoint": value.checkpoint, "preset": value.preset,
+                                "negative_prompt": negative}, presets)
         return {"prompt": prompt, "negative_prompt": options.get("negative_prompt", ""),
                 "width": options.get("width", 1024), "height": options.get("height", 1024),
                 "steps": options.get("steps", 25), "safety_warning": warning}
+
+    def prepare_comfy(self, prompt, description, options, adapter, project_id):
+        """Подготовить текст перед сохранением задачи и её параметров."""
+        negative = options.get("negative_prompt", "")
+        if not isinstance(negative, str):
+            raise TypeError("Отрицательный запрос должен быть текстом")
+        prompt, description = prompt.strip(), description.strip()
+        if CYRILLIC.search(prompt) or not prompt:
+            description = description or prompt
+            if not description:
+                raise ValueError("Введите описание изображения")
+            composed = self.compose(ComposeImageInput(project_id=project_id, description=description,
+                                    checkpoint=options.get("checkpoint"), negative_prompt=negative,
+                                    preset=options.get("preset")))
+            prompt = composed["prompt"]
+            options = {**options, "negative_prompt": composed["negative_prompt"]}
+        elif CYRILLIC.search(negative):
+            options = {**options, "negative_prompt": self.write_image_tags(negative)}
+        selected = adapter.validate(options)
+        preset = next((item for item in adapter.presets if item.name == selected["preset"]), None)
+        prompt = prompt_with_prefix(prompt, preset)
+        validate_art_request(prompt, True)
+        self.require_clip_language(prompt, selected["negative_prompt"])
+        return prompt, description, selected
+
+    @staticmethod
+    def require_clip_language(prompt, negative):
+        if not prompt.strip() or CYRILLIC.search(prompt) or CYRILLIC.search(negative):
+            raise ValueError("Для ComfyUI составьте запрос заново или введите оба запроса на английском.")
 
     def unload_ollama(self) -> list[str] | str:
         """Выгрузить модели Ollama перед кадром; недоступная Ollama не мешает генерации."""
@@ -252,9 +297,16 @@ class PanelMedia:
             if adapter.external and adapter.destination != job.get("destination"):
                 raise PermissionError("Адрес провайдера изменился. Нужно новое согласие.")
             self.check_art(task["request"], task["project_id"], adapter, reference is not None)
+            description = job.get("description", "")
+            review_text = "\n".join(dict.fromkeys(filter(None, (description, task["request"]))))
+            validate_art_request(review_text, True, has_reference=reference is not None)
+            if isinstance(adapter, ComfyUIProvider):
+                self.require_clip_language(task["request"], job.get("options", {}).get("negative_prompt", ""))
             try:
-                warning = self.review_art(task["request"], cancel, on_wait=lambda reason: self.event(
-                    task_id, "stage", {"stage": "gpu_wait", "reason": reason}))
+                def wait(reason):
+                    self.event(task_id, "stage", {"stage": "gpu_wait", "reason": reason})
+
+                warning = self.review_art(review_text, cancel, on_wait=wait)
             except PermissionError as error:
                 self.event(task_id, "art_review", {"blocked": str(error)})
                 raise
@@ -536,17 +588,26 @@ def media_routes(worker, authorize):
             adapter = await run_in_threadpool(media.image_provider, value.model_dump(), selected_project, reference)
             media.check_art(value.prompt, value.project_id, adapter, reference is not None)
 
-            if hasattr(adapter, "generate_job"):
+            validate_art_request(value.description + "\n" + value.prompt, True, has_reference=reference is not None)
+            if isinstance(adapter, ComfyUIProvider):
+                value.prompt, value.description, value.options = await run_in_threadpool(
+                    media.prepare_comfy, value.prompt, value.description, value.options, adapter, value.project_id)
+                media.check_art(value.prompt, value.project_id, adapter, reference is not None)
+            elif not value.prompt.strip():
+                raise ValueError("Введите запрос изображения")
+            elif hasattr(adapter, "generate_job"):
                 value.options = await run_in_threadpool(adapter.validate, value.options)
             elif value.options:
                 raise ValueError("Адаптер не поддерживает параметры workflow")
+        except AgentOSError as error:
+            raise HTTPException(503, "Ollama недоступна. Введите запрос на английском вручную.") from error
         except LookupError as error:
             raise HTTPException(503, str(error)) from error
         except ArtConsentRequired as error:
             return JSONResponse({"code": "consent_required", "detail": str(error)}, status_code=403)
         except PermissionError as error:
             raise HTTPException(403, str(error)) from error
-        except ValueError as error:
+        except (ValueError, TypeError) as error:
             raise HTTPException(422, str(error)) from error
         if value.series == 1:
             return enqueue("image", value, reference, destination=adapter.destination)

@@ -216,10 +216,16 @@ async function handle(route, w) {
       w.denied = (w.denied || 0) + 1;
       return json(route, {code: 'consent_required', detail: 'Нужно подтверждение'}, 403);
     }
+    w.imageBody = body;
     return json(route, {id: 'smoke-image'}, 201);
   }
   if (p === '/images/compose') {
+    w.composeBody = route.request().postDataJSON();
     if (w.composeBlocked) return json(route, {detail: 'Запрос заблокирован проверкой'}, 403);
+    if (w.composeBody.description.includes('рыцаря') && !w.composeOffline) {
+      return json(route, {prompt: 'score_9, score_8_up, score_7_up, knight, soft lighting, oil painting',
+        negative_prompt: 'child, loli, shota, underage, young', width: 832, height: 1216, steps: 25});
+    }
     if (w.composeOffline) return json(route, {detail: 'Ollama недоступна. Введите запрос вручную.'}, 503);
     return json(route, {prompt: 'lighthouse, fog', negative_prompt: 'blurry', width: 1024, height: 1024, steps: 25});
   }
@@ -434,7 +440,7 @@ async function main() {
   const generate = page.getByRole('button', {name: 'Сгенерировать серию'});
   const consentBox = page.locator('#image-consent');
   const agree = consentBox.getByRole('checkbox');
-  const hint = consentBox.getByText('Отметьте галочку, чтобы генерировать в этом проекте');
+  const consentHint = consentBox.getByText('Отметьте галочку, чтобы генерировать в этом проекте');
   const dialogs = [];
   const onDialog = dialog => { dialogs.push(dialog.type()); dialog.dismiss(); };
   page.on('dialog', onDialog);
@@ -444,7 +450,7 @@ async function main() {
   const writes = () => w.calls.filter(call => call === 'POST /images/tasks').length;
   const before = writes();
   await generate.click();
-  await hint.waitFor();
+  await consentHint.waitFor();
   check(writes() === before && await agree.evaluate(node => node === document.activeElement), 'без согласия видна подсказка и запроса нет');
   w.failConsent = true;
   await agree.check();
@@ -461,6 +467,7 @@ async function main() {
   await consentBox.locator('input:not(:checked)').waitFor();
   await page.getByRole('button', {name: /game-assets/}).click();
   await consentBox.locator('input:checked:enabled').waitFor();
+  await page.locator('#image-prompt').fill('lighthouse');
   const deniedBefore = w.denied || 0;
   await generate.click();
   await page.getByText('Серия из 4 кадров поставлена в очередь').waitFor();
@@ -470,18 +477,36 @@ async function main() {
   check(w.consent.game === false && w.calls.filter(x => x === 'DELETE /art-consent?project_id=game').length === 1, 'чекбокс отозвал согласие');
   const after = writes();
   await generate.click();
-  await hint.waitFor();
+  await consentHint.waitFor();
   check(writes() === after, 'после отзыва генерация заблокирована');
   await agree.check();
   await consentBox.locator('input:checked:enabled').waitFor();
   w.consent.game = false;
   await generate.click();
-  await hint.waitFor();
+  await consentHint.waitFor();
   check(await generate.isEnabled() && !(await agree.isChecked()), '403 возвращает подсказку и снимает галочку');
   await agree.focus();
   await page.keyboard.press('Space');
   await consentBox.locator('input:checked:enabled').waitFor();
   check(dialogs.length === 0, 'согласие работает с клавиатуры без нативных диалогов');
+
+  const description = page.locator('#image-description');
+  const positive = page.locator('#image-prompt');
+  await positive.fill('');
+  await description.fill('портрет рыцаря в доспехах, мягкий свет, масляная живопись');
+  check(await page.locator('#image-workflow').inputValue() === 'sdxl-pony-v1', 'Pony выбирает граф с CLIP skip');
+  w.composeOffline = true;
+  const beforeComposition = writes();
+  await generate.click();
+  await page.getByText(/введите запрос на английском вручную/i).last().waitFor();
+  check(writes() === beforeComposition, 'без Ollama описание не ставится в очередь');
+  w.composeOffline = false;
+  await Promise.all([page.waitForResponse(response => response.url().endsWith('/images/tasks')
+    && response.request().method() === 'POST' && response.status() === 201), generate.click()]);
+  await page.waitForFunction(() => document.querySelector('#image-prompt').value.startsWith('score_9'));
+  check(writes() === beforeComposition + 1 && w.imageBody.prompt.includes('knight')
+    && w.imageBody.options.negative_prompt.includes('underage') && w.imageBody.description.includes('рыцаря'),
+    'русское описание отправляется помощнику, а в очередь идут теги и отрицательный запрос');
 
   const presetNames = await page.locator('#image-preset option').allInnerTexts();
   check(presetNames[0] === 'Авто: Pony V6 XL: базовый' && presetNames.includes('Pony: пейзаж') && presetNames.includes('SDXL: черновик (быстро)'),

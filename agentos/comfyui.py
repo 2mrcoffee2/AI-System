@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 MAX_RESULT = 16_000_000  # значение по умолчанию; фактический лимит — comfyui.max_result_mb
 PONY_CARD = "https://huggingface.co/AstraliteHeart/pony-diffusion-v6"
 PONY_WORKFLOW = "sdxl-pony-v1"
+CYRILLIC = re.compile(r"[\u0400-\u052f\u1c80-\u1c8f\u2de0-\u2dff\ua640-\ua69f]")
 WORKFLOW_ALIASES = {"pony-v6-xl": PONY_WORKFLOW}
 
 
@@ -89,7 +90,8 @@ def apply_preset(options: dict, presets) -> dict:
     defaults = {"workflow": preset.workflow, "width": width, "height": height, "steps": preset.steps,
                 "sampler": preset.sampler, "cfg": preset.cfg, "negative_prompt": preset.negative}
     for key, value in defaults.items():
-        if values.get(key) in (None, ""):
+        current = values.get(key)
+        if current is None or isinstance(current, str) and not current.strip():
             values[key] = value
     values["preset"] = preset.name
     return values
@@ -133,7 +135,7 @@ def validate_art_request(prompt: str, confirmed: bool, *, has_reference: bool = 
         raise PermissionError("Интимные изображения реальных людей без согласия запрещены")
     if not confirmed:
         raise ArtConsentRequired("Подтвердите один раз для проекта: персонажи вымышленные совершеннолетние "
-                              "(панель: «Изображения» → «Подтвердить для проекта»)")
+                              "(отметьте галочку в разделе «Изображения»)")
 
 
 class ComfyUIProvider:

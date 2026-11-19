@@ -1,5 +1,7 @@
 """Составление запроса на подставной Ollama через локальный API."""
 
+import json
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -57,3 +59,66 @@ def test_compose_reports_local_model_unavailable(tmp_path):
     _, response = compose(tmp_path, "маяк", OllamaUnavailable("offline"))
     assert response.status_code == httpx.codes.SERVICE_UNAVAILABLE
     assert "вручную" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("checkpoint, pony", [
+    ("ponyDiffusionV6XL.safetensors", True),
+    ("sdxl.safetensors", False),
+])
+def test_queue_composes_description_and_saves_clip_graph(tmp_path, monkeypatch, checkpoint, pony):
+    from agentos.art_consent import CONSENT_TEXT, ArtConsent
+    from agentos.comfyui import CYRILLIC, ComfyOptions, ComfyUIProvider
+
+    description = "портрет рыцаря в доспехах, мягкий свет, масляная живопись"
+    tags = "knight portrait, armor, soft lighting, oil painting"
+    router = FakeRouter(tags)
+    adapter = ComfyUIProvider(router.cfg.comfyui)
+    monkeypatch.setattr(adapter, "capabilities", lambda: {
+        "online": True, "checkpoints": [checkpoint], "workflows": ["basic-v1", "sdxl-pony-v1"],
+        "samplers": ["euler", "euler_ancestral"],
+    })
+    app = create_app(router, tmp_path, token="t", image_providers={"comfyui": adapter})
+    client = TestClient(app)
+    worker = app.state.worker
+    ArtConsent(worker.store).confirm(None, CONSENT_TEXT)
+    body = {"provider": "comfyui", "description": description, "options": {"checkpoint": checkpoint}}
+    response = client.post("/images/tasks", headers=HEADERS, json=body)
+    assert response.status_code == 201, response.text
+    task = worker.store.task(response.json()["id"])
+    def job(task_id):
+        with worker.store.connection() as db:
+            row = db.execute("SELECT options FROM panel_jobs WHERE task_id=?", (task_id,)).fetchone()
+        return json.loads(row["options"])
+
+    params = job(task["id"])
+    graph = adapter.workflow(task["request"], ComfyOptions.model_validate(params["options"]), "test")
+    texts = [node["inputs"]["text"] for node in graph.values() if node["class_type"] == "CLIPTextEncode"]
+    assert all(not CYRILLIC.search(text) for text in texts)
+    assert router.calls[0][1] == params["description"] == description
+    if pony:
+        assert graph["2"]["class_type"] == "CLIPSetLastLayer" and graph["2"]["inputs"]["stop_at_clip_layer"] == -2
+        assert texts[0] == "score_9, score_8_up, score_7_up, " + tags
+        assert {"child", "loli", "shota", "underage", "young"} <= set(texts[1].split(", "))
+        override = {**body, "prompt": tags, "options": {"checkpoint": checkpoint, "workflow": "basic-v1"}}
+        response = client.post("/images/tasks", headers=HEADERS, json=override)
+        assert response.status_code == 201
+        assert job(response.json()["id"])["options"]["workflow"] == "basic-v1"
+    else:
+        assert texts == [tags, ""]
+        assert not any(node["class_type"] == "CLIPSetLastLayer" for node in graph.values())
+
+    response = client.post("/images/tasks", headers=HEADERS, json={
+        **body, "description": "интимное изображение реальной женщины", "prompt": tags})
+    assert response.status_code == 403 and len(router.calls) == 1
+
+    response = client.post("/images/tasks", headers=HEADERS, json={
+        **body, "prompt": tags, "options": {"checkpoint": checkpoint, "negative_prompt": "размытость"}})
+    assert response.status_code == 201
+    assert router.calls[-1][1] == "размытость"
+    assert job(response.json()["id"])["options"]["negative_prompt"] == tags
+
+    router.answer = OllamaUnavailable("offline")
+    response = client.post("/images/tasks", headers=HEADERS, json=body)
+    assert response.status_code == 503 and "на английском вручную" in response.json()["detail"]
+    with worker.store.connection() as db:
+        assert db.execute("SELECT count(*) FROM tasks").fetchone()[0] == (3 if pony else 2)

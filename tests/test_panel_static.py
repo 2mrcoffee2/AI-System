@@ -66,6 +66,10 @@ def test_static_has_no_native_browser_dialogs():
     assert offenders == []
 
 
+def test_image_consent_has_no_obsolete_action_label():
+    assert all("Подтвердить для проекта" not in path.read_text(encoding="utf-8") for path in own_sources())
+
+
 def test_vendor_three_is_local_with_license():
     assert (STATIC / "vendor" / "three.module.min.js").stat().st_size > 100_000
     assert "MIT" in (STATIC / "vendor" / "three.license.txt").read_text(encoding="utf-8")

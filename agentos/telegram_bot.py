@@ -8,7 +8,7 @@ import os
 
 import httpx
 
-from .comfyui import validate_art_request
+from .comfyui import ComfyUIProvider, validate_art_request
 from .communications import CommStore
 from .conversations import History
 from .outbox import Outbox
@@ -83,7 +83,12 @@ class TelegramBot:
             adapter = self.worker.media.image_provider(options, project, None)
             if adapter.external:
                 raise PermissionError("Бот использует только локальный ComfyUI")
-            options["options"] = adapter.validate(options["options"])
+            if isinstance(adapter, ComfyUIProvider):
+                body, options["description"], options["options"] = self.worker.media.prepare_comfy(
+                    body, "", options["options"], adapter, self.cfg.project_id)
+                options["prompt"] = body
+            else:
+                options["options"] = adapter.validate(options["options"])
             task = self.worker.enqueue(body, "", self.cfg.project_id, "image", options)
             reply = "Генерация поставлена в локальную очередь. ID: " + task
         elif command in {"/cancel", "/status"}:

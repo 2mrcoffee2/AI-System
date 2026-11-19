@@ -117,7 +117,8 @@ class ComfyPreset(BaseModel):
 
 
 PONY_PREFIX = "score_9, score_8_up, score_7_up"
-PONY_NEGATIVE = "score_4, score_5, score_6, low quality, blurry, bad anatomy, extra fingers, text, watermark"
+PONY_NEGATIVE = ("score_4, score_5, score_6, low quality, blurry, bad anatomy, extra fingers, text, watermark, "
+                 "child, loli, shota, underage, young")
 SDXL_NEGATIVE = "low quality, blurry, bad anatomy, extra fingers, text, watermark, jpeg artifacts"
 
 

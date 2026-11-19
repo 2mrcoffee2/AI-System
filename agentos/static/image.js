@@ -111,6 +111,7 @@ export function resetDraft() {
   ui.composeStatus.textContent = '';
   ui.custom.hidden = ui.size.value !== 'custom';
   ui.sampler.removeAttribute('data-touched');
+  ui.workflow.removeAttribute('data-touched');
   renderGallery();
 }
 export function restoreDraft(value) {
@@ -123,6 +124,7 @@ export function draftField(field) {
   if (field === ui.provider || field === ui.model) renderFormState();
   if (field === ui.preset) renderPresetHint();
   if (field === ui.sampler) ui.sampler.dataset.touched = '1';
+  if (field === ui.workflow) ui.workflow.dataset.touched = '1';
 }
 
 function buildForm() {
@@ -149,7 +151,7 @@ function buildForm() {
   ui.series = el('input', {id: 'image-series', type: 'number', min: '1', max: '8', value: '4'});
   ui.provider = el('select', {id: 'image-provider'});
   ui.provider.addEventListener('change', renderFormState);
-  ui.workflow = el('select', {id: 'image-workflow'});
+  ui.workflow = el('select', {id: 'image-workflow', onchange: () => { ui.workflow.dataset.touched = '1'; }});
   ui.sampler = el('select', {id: 'image-sampler'});
   ui.seed = el('input', {id: 'image-seed', type: 'number', min: '0', max: '9007199254740991', placeholder: 'случайный'});
   // T19.10: пресет меняет только параметры и текст запроса; узлов графа он не добавляет.
@@ -262,10 +264,15 @@ function renderFormState() {
   fill(ui.sampler, capabilities.samplers || []);
   if ((capabilities.samplers || []).includes('euler_ancestral') && !ui.sampler.dataset.touched) ui.sampler.value = 'euler_ancestral';
   ui.sampler.onchange = () => { ui.sampler.dataset.touched = '1'; };
-  const pony = /ponydiffusionv6/i.test((ui.model.value || '').replace(/[^a-z0-9]/gi, ''));
-  if (pony && (capabilities.workflows || []).includes('sdxl-pony-v1')) ui.workflow.value = 'sdxl-pony-v1';
-  ui.model.onchange = renderFormState;
+  ui.model.onchange = () => {
+    ui.workflow.removeAttribute('data-touched');
+    renderFormState();
+  };
   fillPresets(comfy ? capabilities.presets || [] : []);
+  const defaultWorkflow = selectedPreset()?.workflow || 'basic-v1';
+  if (!ui.workflow.dataset.touched && (capabilities.workflows || []).includes(defaultWorkflow)) {
+    ui.workflow.value = defaultWorkflow;
+  }
 }
 
 const normalized = text => (text || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -316,6 +323,7 @@ function applyPreset() {
   ui.steps.value = preset.steps;
   if ([...ui.sampler.options].some(option => option.value === preset.sampler)) ui.sampler.value = preset.sampler;
   if (!ui.negative.value.trim() && preset.negative) ui.negative.value = preset.negative;
+  ui.workflow.removeAttribute('data-touched');
   if ([...ui.workflow.options].some(option => option.value === preset.workflow)) ui.workflow.value = preset.workflow;
 }
 
@@ -361,41 +369,51 @@ function useHistory(item) {
   toast('Запрос подставлен в форму');
 }
 
-async function compose(generate) {
-  const project = state.projectId, checkpoint = ui.model.value, description = ui.description.value.trim();
+const CYRILLIC = /\p{Script_Extensions=Cyrillic}/u;
+
+async function compose(generate, forSubmit = false) {
+  const project = state.projectId, checkpoint = ui.model.value, source = ui.description.value.trim();
+  const oldPrompt = ui.prompt.value.trim(), negative = ui.negative.value.trim(), preset = ui.preset.value;
+  const description = forSubmit && CYRILLIC.test(oldPrompt)
+    ? [...new Set([source, oldPrompt].filter(Boolean))].join('\n') : source;
   const version = ++composeVersion, automatic = generate && ui.autoCompose.checked;
-  if (!description || !checkpoint) { ui.description.focus(); return; }
-  if (generate && !requireConsent()) return;
+  if (!description || !checkpoint) { ui.description.focus(); return false; }
+  if (generate && !requireConsent()) return false;
   composing = true;
   updateSubmit();
   ui.composeStatus.textContent = 'Составляем запрос локально…';
   try {
-    const result = await postJson('/images/compose', {project_id: project, checkpoint, description});
+    const result = await postJson('/images/compose', {project_id: project, checkpoint, description,
+      negative_prompt: negative, preset: preset || null});
     if (version !== composeVersion || project !== state.projectId || checkpoint !== ui.model.value
-        || description !== ui.description.value.trim()) return;
+        || source !== ui.description.value.trim() || oldPrompt !== ui.prompt.value.trim()
+        || negative !== ui.negative.value.trim() || preset !== ui.preset.value) return false;
+    ui.description.value = description;
     ui.prompt.value = result.prompt;
     ui.negative.value = result.negative_prompt;
     if (result.safety_warning) ui.safetyWarning.textContent = result.safety_warning;
-    ui.steps.value = result.steps;
-    ui.width.value = result.width;
-    ui.height.value = result.height;
-    const size = result.width + 'x' + result.height;
-    ui.size.value = [...ui.size.options].some(option => option.value === size) ? size : 'custom';
-    ui.custom.hidden = ui.size.value !== 'custom';
-    ui.preset.value = '';
-    renderPresetHint();
+    if (!forSubmit) {
+      ui.steps.value = result.steps;
+      ui.width.value = result.width;
+      ui.height.value = result.height;
+      const size = result.width + 'x' + result.height;
+      ui.size.value = [...ui.size.options].some(option => option.value === size) ? size : 'custom';
+      ui.custom.hidden = ui.size.value !== 'custom';
+    }
     ui.prompt.dispatchEvent(new Event('input', {bubbles: true}));
-    if (automatic && ui.autoCompose.checked && consent?.confirmed) {
+    if (forSubmit || (automatic && ui.autoCompose.checked && consent?.confirmed)) {
       ui.composeStatus.textContent = 'Запрос составлен. Ставим серию в очередь.';
-      await submit({preventDefault() {}});
+      if (!forSubmit) await submit({preventDefault() {}});
     } else {
       ui.composeStatus.textContent = generate ? 'Проверьте запрос и нажмите «Сгенерировать серию».' : 'Запрос готов к правке.';
       (generate ? ui.submit : ui.prompt).focus();
     }
+    return true;
   } catch (error) {
     if (version === composeVersion && project === state.projectId) {
-      ui.composeStatus.textContent = error.message + ' Запрос можно ввести вручную.';
+      ui.composeStatus.textContent = error.message + ' При недоступности Ollama введите запрос на английском вручную.';
     }
+    return false;
   } finally { if (version === composeVersion) { composing = false; updateSubmit(); } }
 }
 
@@ -403,15 +421,19 @@ async function submit(event) {
   event.preventDefault();
   if (submitting) return;
   const current = provider();
-  const prompt = ui.prompt.value.trim();
   if (!current) return;
   const comfy = current.id === 'comfyui';
   if (comfy && !requireConsent()) return;
+  if (comfy && (!ui.prompt.value.trim() || CYRILLIC.test(ui.prompt.value))) {
+    if (!await compose(false, true) || !requireConsent()) return;
+  }
+  const prompt = ui.prompt.value.trim();
   if (!prompt) { ui.prompt.focus(); toast('Опишите изображение', 'error'); return; }
   let base = {};
   if (comfy) {
     const [width, height] = ui.size.value === 'custom' ? [Number(ui.width.value), Number(ui.height.value)] : ui.size.value.split('x').map(Number);
-    base = {checkpoint: ui.model.value, workflow: ui.workflow.value, negative_prompt: ui.negative.value,
+    base = {checkpoint: ui.model.value, negative_prompt: ui.negative.value,
+      ...(ui.workflow.dataset.touched ? {workflow: ui.workflow.value} : {}),
       width, height, steps: Number(ui.steps.value) || 25, sampler: ui.sampler.value,
       ...(ui.preset.value ? {preset: ui.preset.value} : {})};
   }
@@ -444,6 +466,8 @@ async function enqueueSeries(current, prompt, base, count, firstSeed, descriptio
         await loadConsent();
         if (project === state.projectId && !consent?.confirmed) requireConsent();
       }
+    } else if (current.id === 'comfyui' && project === state.projectId && CYRILLIC.test(base.negative_prompt || '')) {
+      ui.composeStatus.textContent = error.message + ' При недоступности Ollama введите отрицательный запрос на английском вручную.';
     } else showError(error);
   } finally { submitting = false; updateSubmit(); }
   refreshQueue();
@@ -494,7 +518,8 @@ function renderGallery() {
   ui.gallery.replaceChildren(head, grid,
     current?.art_review?.warning ? el('p', {class: 'hint', text: current.art_review.warning}) : null,
     current ? el('details', {class: 'more'}, el('summary', {text: 'Запрос кадра'}),
-      el('p', {text: current.request})) : null,
+      el('p', {text: current.request}),
+      params?.negative_prompt ? el('p', {text: 'Отрицательный запрос: ' + params.negative_prompt}) : null) : null,
     params ? el('details', {class: 'more'}, el('summary', {text: 'Параметры кадра' + (series ? ' · кадр ' + (series.index + 1) + ' из ' + series.size : '')}),
       el('pre', {text: JSON.stringify(params, null, 2)})) : null,
     el('div', {class: 'actions'},
