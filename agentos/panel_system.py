@@ -39,6 +39,15 @@ def docker_command(args, timeout):
     return result.stdout
 
 
+def image_present(name: str) -> bool:
+    """Проверить образ для синхронной команды sandbox check, в том числе по ID или digest."""
+    try:
+        docker_command(["image", "inspect", name], timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return True
+
+
 def status_probes(worker):
     router, cfg = worker.router, worker.router.cfg
     timeout = cfg.status.timeout_s
