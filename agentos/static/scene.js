@@ -46,6 +46,9 @@ function buildForm() {
   ui.dims = el('input', {id: 'scene-dims', placeholder: '60 40 20', inputmode: 'decimal', autocomplete: 'off'});
   ui.features = el('textarea', {id: 'scene-features', class: 'short', placeholder: 'по одному на строку'});
   ui.reference = referenceZone('scene', 'Перетащите фото-референс сюда (PNG/JPEG)');
+  ui.holeCount = el('input', {id: 'scene-hole-count', type: 'number', min: '0', max: '200'});
+  ui.holeDiameter = el('input', {id: 'scene-hole-diameter', type: 'number', min: '0.01', max: '100000', step: 'any'});
+  ui.holeTolerance = el('input', {id: 'scene-hole-tolerance', type: 'number', min: '0', max: '1000', step: 'any'});
   ui.submit = el('button', {type: 'submit', class: 'btn btn-primary', text: 'Создать модель'});
   ui.notReady = el('div', {class: 'form-card'});
   ui.fields = el('div', {class: 'form-card'},
@@ -54,6 +57,10 @@ function buildForm() {
       el('label', {class: 'field', for: 'scene-backend'}, el('span', {text: 'Движок'}), ui.backend),
       el('label', {class: 'field', for: 'scene-dims'}, el('span', {text: 'Габариты, мм'}), ui.dims)),
     ui.reference.node,
+    el('div', {class: 'grid-3'},
+      el('label', {class: 'field', for: 'scene-hole-count'}, el('span', {text: 'Число отверстий'}), ui.holeCount),
+      el('label', {class: 'field', for: 'scene-hole-diameter'}, el('span', {text: 'Диаметр отверстий, мм'}), ui.holeDiameter),
+      el('label', {class: 'field', for: 'scene-hole-tolerance'}, el('span', {text: 'Допуск диаметра, мм'}), ui.holeTolerance)),
     el('details', {class: 'more'}, el('summary', {text: 'Дополнительно'}),
       el('label', {class: 'field', for: 'scene-features'}, el('span', {text: 'Обязательные признаки'}), ui.features)),
     el('div', {class: 'submit-row'}, ui.submit, el('span', {class: 'hint', text: '≈ 2–10 мин'})));
@@ -97,9 +104,13 @@ async function submit(event) {
   const project = state.projectId;
   try {
     const backend = ui.backend.value, features = ui.features.value.split('\n').map(line => line.trim()).filter(Boolean);
+    const number = input => input.value === '' ? null : Number(input.value);
+    const holes = {hole_count: number(ui.holeCount), hole_diameter_mm: number(ui.holeDiameter),
+      hole_tolerance_mm: number(ui.holeTolerance)};
     const reference = await readReference(ui.reference);
     if (project !== state.projectId) return;
-    const created = await postJson('/scene/tasks', {prompt, backend, dimensions_mm: sizes, features, project_id: project, ...reference});
+    const created = await postJson('/scene/tasks', {prompt, backend, dimensions_mm: sizes, features,
+      project_id: project, ...holes, ...reference});
     if (project === state.projectId) ui.reference.clear();
     toast('3D-задача поставлена в очередь');
     showQueued(created.id);
@@ -397,6 +408,8 @@ function renderChecks() {
       if ((geometry.cavities || []).length) row('warn', 'Внутренние полости', String(geometry.cavities.length));
       if (geometry.wall) row('ok', 'Толщина стенок', 'мин. ' + geometry.wall.min_mm + ' мм · медиана ' + geometry.wall.median_mm + ' мм');
     }
+    if (Array.isArray(result.hole_requirements)) row(result.hole_requirements.length ? 'error' : 'ok',
+      'Требования к отверстиям', result.hole_requirements.join(' · ') || 'выполнены');
     for (const line of result.unavailable || []) row('idle', 'Недоступно', line);
     row(result.visual_review ? 'ok' : 'warn', 'Визуальная проверка (vision)',
       result.visual_review ? 'пройдена' : visionReady ? 'не выполнена' : 'модель не установлена');

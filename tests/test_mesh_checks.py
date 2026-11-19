@@ -120,3 +120,12 @@ def test_build_scene_reports_checks_and_unavailable_vision(tmp_path, monkeypatch
     assert result.status == "geometry_only" and result.geometry["genus"] == 2
     assert result.checks["holes"]["status"] == "ok" and result.checks["vision"]["status"] == "unavailable"
     assert unavailable_checks(result.checks) == ["визуальная проверка: визуальная модель не установлена: ollama pull qwen3-vl:4b"]
+
+
+def test_hole_tolerance_is_measured_in_millimetres():
+    part = report("plate_two_holes")
+    strict = need(hole_count=2, hole_diameters_mm=[5.15, 8.0], hole_tolerance_mm=0.1)
+    relaxed = need(hole_count=2, hole_diameters_mm=[5.15, 8.0], hole_tolerance_mm=0.2)
+    assert any("допуск ±0.1" in line for line in _geometry_feedback(part, strict))
+    assert _geometry_feedback(part, relaxed) == []
+    assert _geometry_feedback(part, need(hole_count=2, hole_diameter_mm=5))

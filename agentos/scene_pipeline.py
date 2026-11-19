@@ -25,6 +25,8 @@ class SceneRequirements(BaseModel):
     watertight: bool = True
     # T19.11: требования к отверстиям и стенкам (None — не проверять).
     hole_count: int | None = Field(default=None, ge=0, le=200)
+    hole_diameter_mm: float | None = Field(default=None, gt=0, le=100_000)
+    hole_tolerance_mm: float | None = Field(default=None, ge=0, le=1000)
     hole_diameters_mm: list[float] = Field(default_factory=list, max_length=50)
     min_wall_mm: float | None = Field(default=None, gt=0, le=1000)
 
@@ -84,8 +86,21 @@ def _detail_feedback(data: dict, requirements: SceneRequirements) -> list[str]:
     normals = _check_state(data, "normals")
     if normals["status"] == "fail":
         problems.append("Нормали: " + normals["detail"])
+    problems += hole_feedback(data, requirements)
+    if requirements.min_wall_mm is not None:
+        wall = data.get("wall")
+        if _check_state(data, "wall")["status"] != "ok" or not wall:
+            problems.append("Толщина стенок не проверена: " + _check_state(data, "wall")["detail"])
+        elif wall["min_mm"] < requirements.min_wall_mm:
+            problems.append(f"Стенка тоньше нужного: {wall['min_mm']} мм при минимуме {requirements.min_wall_mm} мм")
+    return problems
+
+
+def hole_feedback(data: dict, requirements: SceneRequirements) -> list[str]:
+    problems = []
     holes = data.get("holes") or []
-    wanted_holes = requirements.hole_count is not None or requirements.hole_diameters_mm
+    wanted_holes = (requirements.hole_count is not None or requirements.hole_diameters_mm
+                    or requirements.hole_diameter_mm is not None)
     if wanted_holes and _check_state(data, "holes")["status"] != "ok":
         problems.append("Отверстия не проверены: " + _check_state(data, "holes")["detail"])
     elif wanted_holes:
@@ -93,20 +108,19 @@ def _detail_feedback(data: dict, requirements: SceneRequirements) -> list[str]:
             problems.append(f"Отверстий {len(holes)}, нужно {requirements.hole_count}: "
                             + (", ".join(f"Ø{hole['diameter_mm']} ({hole['kind']})" for hole in holes) or "нет"))
         free = [hole["diameter_mm"] for hole in holes]
-        for expected in requirements.hole_diameters_mm:
-            limit = max(0.2, expected * 0.05)
+        target = requirements.hole_diameters_mm
+        if requirements.hole_diameter_mm is not None:
+            target = [requirements.hole_diameter_mm] * (requirements.hole_count or len(holes) or 1)
+        for expected in target:
+            limit = requirements.hole_tolerance_mm
+            if limit is None:
+                limit = max(0.2, expected * 0.05)
             match = min(free, key=lambda value, expected=expected: abs(value - expected), default=None)
             if match is None or abs(match - expected) > limit:
                 problems.append(f"Нет отверстия Ø{expected} мм (допуск ±{round(limit, 2)}): найдены "
                                 + (", ".join(f"Ø{value}" for value in free) or "нет"))
             else:
                 free.remove(match)
-    if requirements.min_wall_mm is not None:
-        wall = data.get("wall")
-        if _check_state(data, "wall")["status"] != "ok" or not wall:
-            problems.append("Толщина стенок не проверена: " + _check_state(data, "wall")["detail"])
-        elif wall["min_mm"] < requirements.min_wall_mm:
-            problems.append(f"Стенка тоньше нужного: {wall['min_mm']} мм при минимуме {requirements.min_wall_mm} мм")
     return problems
 
 

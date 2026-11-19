@@ -33,7 +33,12 @@ from .image_providers import provider_ready, require_provider
 from .photo_scene import describe_photo
 from .privacy import scan
 from .router import AgentOSError, ModelNotInstalled, Router
-from .scene_pipeline import SceneRequirements, build_scene, unavailable_checks
+from .scene_pipeline import (
+    SceneRequirements,
+    build_scene,
+    hole_feedback,
+    unavailable_checks,
+)
 from .tools.base import ToolError
 from .tools.workspace import Workspace
 
@@ -61,6 +66,8 @@ class SceneInput(MediaInput):
     dimensions_mm: tuple[float, float, float] | None = None
     # T19.11: требования к отверстиям и стенкам; проверяются по сетке в контейнере.
     hole_count: int | None = Field(default=None, ge=0, le=200)
+    hole_diameter_mm: float | None = Field(default=None, gt=0, le=100_000)
+    hole_tolerance_mm: float | None = Field(default=None, ge=0, le=1000)
     hole_diameters_mm: list[float] = Field(default_factory=list, max_length=50)
     min_wall_mm: float | None = Field(default=None, gt=0, le=1000)
 
@@ -307,6 +314,8 @@ class PanelMedia:
         requirements = SceneRequirements(description=task["request"], features=job["features"],
                                          dimensions_mm=job["dimensions_mm"], hole_count=job.get("hole_count"),
                                          hole_diameters_mm=job.get("hole_diameters_mm") or [],
+                                         hole_diameter_mm=job.get("hole_diameter_mm"),
+                                         hole_tolerance_mm=job.get("hole_tolerance_mm"),
                                          min_wall_mm=job.get("min_wall_mm"))
         if reference is not None:
             stage("describe_photo")
@@ -342,6 +351,9 @@ class PanelMedia:
                     "extents", "watertight", "normals", "shells", "genus", "volume_mm3", "holes", "cavities", "wall")}
                 if geometry else None,
                 "checks": result.checks, "unavailable": unavailable_checks(result.checks),
+                "hole_requirements": hole_feedback(geometry, requirements)
+                if (requirements.hole_count is not None or requirements.hole_diameter_mm is not None
+                    or requirements.hole_diameters_mm) else None,
                 "feedback": result.feedback}
 
     def event(self, task_id, component, payload):
