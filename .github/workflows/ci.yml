@@ -60,7 +60,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: sandbox
-          file: Dockerfile
+          file: sandbox/Dockerfile
           tags: agentos-sandbox:py
           load: true
           push: false
@@ -70,7 +70,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: sandbox
-          file: Dockerfile.node
+          file: sandbox/Dockerfile.node
           tags: agentos-sandbox:node
           load: true
           push: false
@@ -80,7 +80,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: sandbox
-          file: Dockerfile.build-tools
+          file: sandbox/Dockerfile.build-tools
           tags: agentos-sandbox:build-tools
           load: true
           push: false
@@ -90,7 +90,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: sandbox
-          file: Dockerfile.dotnet
+          file: sandbox/Dockerfile.dotnet
           tags: agentos-sandbox:dotnet
           load: true
           push: false
@@ -100,7 +100,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: sandbox
-          file: Dockerfile.3d
+          file: sandbox/Dockerfile.3d
           tags: agentos-sandbox:3d
           load: true
           push: false
