@@ -209,14 +209,20 @@ class Store:
                     JOIN panel_jobs ON panel_jobs.task_id=tasks.id
                     WHERE tasks.status='queued' AND NOT EXISTS
                     (SELECT 1 FROM tasks AS active WHERE active.project_id=tasks.project_id
-                     AND active.id!=tasks.id AND active.status IN ('running','awaiting_approval','pause_requested','cancel_requested'))
+                     AND active.id!=tasks.id AND (active.status IN
+                       ('running','awaiting_approval','pause_requested','cancel_requested') OR
+                       (active.status='queued' AND active.id IN
+                        (SELECT task_id FROM approvals WHERE status IN ('approved','rejected','expired')))))
                     ORDER BY tasks.created,tasks.id LIMIT 50""").fetchall()
                 row = pick_candidate(candidates, prefer_group, max_wait_s, now or datetime.now(UTC))
             else:
                 row = db.execute("""SELECT * FROM tasks AS candidate WHERE status='queued' AND kind='code'
                     AND id NOT IN (SELECT task_id FROM panel_jobs) AND NOT EXISTS
                     (SELECT 1 FROM tasks AS active WHERE active.project_id=candidate.project_id
-                     AND active.id!=candidate.id AND active.status IN ('running','awaiting_approval','pause_requested','cancel_requested'))
+                     AND active.id!=candidate.id AND (active.status IN
+                       ('running','awaiting_approval','pause_requested','cancel_requested') OR
+                       (active.status='queued' AND active.id IN
+                        (SELECT task_id FROM approvals WHERE status IN ('approved','rejected','expired')))))
                     ORDER BY candidate.created,candidate.id LIMIT 1""").fetchone()
             if row is None:
                 return None

@@ -80,16 +80,30 @@ class GpuCoordinator:
         """Исключительная блокировка на время одного кадра."""
         return self._hold(fcntl.LOCK_EX, WAIT_REASON_IMAGE, on_wait, cancel)
 
+    @contextmanager
+    def idle_image_lock(self):
+        """Занять GPU только если его прямо сейчас не использует другая задача."""
+        fd = self._open()
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                yield False
+            else:
+                yield True
+        finally:
+            os.close(fd)
+
     def _local_ollama(self) -> bool:
         endpoint = urlsplit(self.ollama_url)
         return bool(self.ollama_url) and endpoint.hostname in {"localhost", "127.0.0.1", "::1"}
 
-    def unload_ollama(self) -> list[str]:
+    def unload_ollama(self, *, timeout: float = 30) -> list[str]:
         """Выгрузить все загруженные модели Ollama (`keep_alive: 0`); вернуть их имена."""
         if not self._local_ollama():
             return []
         unloaded = []
-        with httpx.Client(base_url=self.ollama_url, trust_env=False, timeout=30, transport=self.transport) as client:
+        with httpx.Client(base_url=self.ollama_url, trust_env=False, timeout=timeout, transport=self.transport) as client:
             response = client.get("/api/ps")
             response.raise_for_status()
             for item in response.json().get("models", []):

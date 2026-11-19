@@ -277,9 +277,12 @@ class PanelWorker:
             if db.execute("SELECT 1 FROM panel_jobs WHERE task_id=?", (task["id"],)).fetchone() is None:
                 return {"reason": "cli_queue", "blocker": None, "last_poll_at": None}
             blocker = db.execute("""SELECT id,status,project_id,kind FROM tasks
-                WHERE id != ? AND status IN ('running','awaiting_approval','cancel_requested','pause_requested')
-                AND (id=? OR project_id=?) ORDER BY (id=?) DESC, created,id LIMIT 1""",
-                (task["id"], self.active_task_id, task["project_id"], self.active_task_id)).fetchone()
+                WHERE id != ? AND ((project_id=? AND (status IN
+                  ('running','awaiting_approval','cancel_requested','pause_requested') OR (status='queued' AND id IN
+                   (SELECT task_id FROM approvals WHERE status IN ('approved','rejected','expired')))))
+                  OR (id=? AND status IN ('running','cancel_requested','pause_requested')))
+                ORDER BY (project_id=?) DESC, created,id LIMIT 1""",
+                (task["id"], task["project_id"], self.active_task_id, task["project_id"])).fetchone()
         reason = health["state"]
         if blocker is not None:
             reason = "approval" if blocker["status"] == "awaiting_approval" else "active_task"

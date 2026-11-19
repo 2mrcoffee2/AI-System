@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import suppress
 from dataclasses import asdict
 from pathlib import Path
 
@@ -152,8 +153,26 @@ class TaskService:
                 with self.store.connection() as db:
                     self.store._event(db, resume, "gpu_wait", {"reason": reason})
 
-        with GpuCoordinator(self.root, ollama).model_work(on_wait=waiting, cancel=kwargs.get("cancel_event")):
-            return self._run(*args, **kwargs)
+        gpu = GpuCoordinator(self.root, ollama)
+        with gpu.model_work(on_wait=waiting, cancel=kwargs.get("cancel_event")):
+            task = self._run(*args, **kwargs)
+        if resume and kwargs.get("confirm") and self.store.task(task)["status"] == "awaiting_approval":
+            self._release_paused_model(gpu)
+        return task
+
+    def _release_paused_model(self, gpu):
+        """Выгрузка после паузы не занимает слот воркера и уступает активным задачам."""
+        from .router import Router
+
+        if not isinstance(self.router, Router):
+            return
+
+        def unload():
+            with suppress(OSError, httpx.HTTPError, ValueError, TypeError), gpu.idle_image_lock() as idle:
+                if idle:
+                    gpu.unload_ollama(timeout=2)
+
+        threading.Thread(target=unload, daemon=True, name="agentos-approval-gpu").start()
 
     def _run(self, request="", criteria="", role="coder", max_steps=24, timeout_s=1800,
             executor_factory=None, verify="auto", max_verify_attempts=3, resume=None,
