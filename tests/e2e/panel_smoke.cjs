@@ -296,6 +296,7 @@ async function checkActionDialogs(page, w, choose, go) {
   check(await focused(cancel), 'Tab с последней кнопки остаётся в диалоге');
   await page.keyboard.press('Shift+Tab');
   check(await focused(accept), 'Shift+Tab с первой кнопки остаётся в диалоге');
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent('agentos-system')));
   await page.keyboard.press('Escape');
   await dialog.waitFor({state: 'detached'});
   check(await focused(generate) && w.calls.filter(call => call === 'POST /images/tasks').length === before,

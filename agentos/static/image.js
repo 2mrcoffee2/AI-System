@@ -451,11 +451,11 @@ async function submit(event) {
 async function enqueueSeries(current, prompt, base, count, firstSeed, description = '') {
   if (submitting) return;
   const project = state.projectId;
+  if (current.external && !await confirmAction('Внешняя отправка',
+    'Передать запрос во внешний сервис ' + current.destination + '?\n\n' + prompt)) return;
+  if (submitting || project !== state.projectId) return;
   submitting = true;
   try {
-    if (current.external && !await confirmAction('Внешняя отправка',
-      'Передать запрос во внешний сервис ' + current.destination + '?\n\n' + prompt)) return;
-    if (project !== state.projectId) return;
     updateSubmit();
     // Серия ставится одним запросом: backend сохраняет seed каждого кадра (seed первого + i).
     const options = current.id === 'comfyui' ? {...base, seed: firstSeed === null ? randomSeed() : firstSeed} : {};
