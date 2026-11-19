@@ -195,14 +195,14 @@ def test_art_policy_requires_explicit_adult_fictional_scenario():
     validate_art_request("erotic adult fictional characters", True)
 
 
-def isolated_router(cfg):
+def isolated_router(cfg, tags=None):
     """Заменить помощник Ollama в проверках изолированного HTTP-сервера."""
     cfg.roles["small"] = cfg.roles["coder"]
+    tags = tags or {"вымышленный взрослый рыцарь": "adult fictional knight", "арт": "art"}
 
     class ScriptedRouter:
         def chat(self, role, messages, **options):
-            answer = {"вымышленный взрослый рыцарь": "adult fictional knight", "арт": "art"}
-            return ChatResult(role, "fake", answer[messages[-1]["content"]])
+            return ChatResult(role, "fake", tags[messages[-1]["content"]])
 
     router = ScriptedRouter()
     router.cfg = cfg

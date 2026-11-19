@@ -20,7 +20,7 @@ from agentos.comfyui import (
 from agentos.config import ComfyUICfg, Config
 from agentos.panel import create_app
 from agentos.png_meta import a1111_text, with_text
-from tests.test_comfyui import server
+from tests.test_comfyui import isolated_router, server
 
 PRESETS = ComfyUICfg().presets
 PONY = "ponyDiffusionV6XL_v6StartWithThisOne.safetensors"
@@ -115,7 +115,9 @@ def test_history_export_and_repeat_through_api(tmp_path):
     with server() as (provider, _state):
         cfg = Config.model_validate({"roles": {"coder": {"model": "fake"}},
                                      "comfyui": {"enabled": True, "endpoint": provider.endpoint}})
-        app = create_app(type("Router", (), {"cfg": cfg})(), tmp_path / "data", token="test")
+        router = isolated_router(cfg, {"замок на скале": "castle on a cliff", "лес ночью": "forest at night",
+                                       "люди": "people", "секретный проект Б": "private project B"})
+        app = create_app(router, tmp_path / "data", token="test")
         with app.state.worker.store.connection() as db:
             for name in ("a", "b"):
                 (tmp_path / name).mkdir()
@@ -141,17 +143,19 @@ def test_history_export_and_repeat_through_api(tmp_path):
             generate("a", "лес ночью", 79, negative_prompt="люди")
             generate("b", "секретный проект Б", 80)
             history = client.get("/images/prompts", headers=headers, params={"project_id": "a"}).json()["prompts"]
-            assert [item["prompt"] for item in history] == ["лес ночью", "замок на скале"]
+            assert [item["prompt"] for item in history] == ["forest at night", "castle on a cliff"]
+            assert [item["description"] for item in history] == ["лес ночью", "замок на скале"]
             assert history[1]["count"] == 2 and "seed" not in history[1]["options"]
-            assert history[0]["options"]["negative_prompt"] == "люди" and history[0]["provider"] == "comfyui"
-            assert all("Б" not in item["prompt"] for item in history)  # история другого проекта не видна
+            assert history[0]["options"]["negative_prompt"] == "people" and history[0]["provider"] == "comfyui"
+            assert all("private project B" not in item["prompt"] for item in history)  # История другого проекта не видна.
             assert client.get("/images/prompts", headers=headers, params={"project_id": "zzz"}).status_code == 404
 
             task = first["id"]
             parameters = client.get(f"/media/{task}/parameters.json", headers=headers)
             assert parameters.headers["content-disposition"] == 'attachment; filename="image-77.json"'
             data = parameters.json()
-            assert (data["prompt"], data["seed"], data["preset"], data["steps"]) == ("замок на скале", 77, "sdxl-basic", 20)
+            assert (data["prompt"], data["seed"], data["preset"], data["steps"]) == ("castle on a cliff", 77, "sdxl-basic", 20)
+            assert data["description"] == "замок на скале"
             assert data["checkpoint"] == "test.safetensors" and data["generator"] == "Agent-OS"
             exported = client.get(f"/media/{task}/export.png", headers=headers)
             plain = client.get(f"/media/{task}/image.png", headers=headers).content
