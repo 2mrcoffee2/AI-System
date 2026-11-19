@@ -98,6 +98,7 @@ def test_api_ignores_request_flag_and_requires_project_consent(tmp_path):
     body = {"provider": "comfyui", "prompt": "рыцарь", "adult_fictional": True}
     denied = client.post("/images/tasks", headers=HEADERS, json=body)
     assert denied.status_code == 403 and "один раз для проекта" in denied.json()["detail"]
+    assert denied.json()["code"] == "consent_required"
     status = client.get("/art-consent", headers=HEADERS).json()
     assert status == {"project_id": None, "confirmed": False, "confirmed_at": None, "text": CONSENT_TEXT}
     assert client.post("/art-consent", headers=HEADERS, json={"text": "ok"}).status_code == 422
@@ -105,7 +106,11 @@ def test_api_ignores_request_flag_and_requires_project_consent(tmp_path):
     assert client.post("/images/tasks", headers=HEADERS, json={**body, "adult_fictional": False}).status_code == 201
     for prompt in (MINORS[0], REAL_PEOPLE[0]):
         assert client.post("/images/tasks", headers=HEADERS, json={**body, "prompt": prompt}).status_code == 403
+    assert client.delete("/art-consent?project_id=foreign", headers=HEADERS).status_code == 404
     assert client.delete("/art-consent", headers=HEADERS).json() == {"confirmed": False}
+    with app.state.worker.store.connection() as db:
+        actions = db.execute("SELECT action FROM project_audit ORDER BY id").fetchall()
+    assert [row["action"] for row in actions] == ["art_consent_confirmed", "art_consent_revoked"]
     assert client.post("/images/tasks", headers=HEADERS, json=body).status_code == 403
 
 

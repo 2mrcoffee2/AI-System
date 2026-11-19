@@ -37,7 +37,7 @@ export const queueReasons = {
 };
 
 export class ApiError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, code) { super(message); this.status = status; this.code = code; }
 }
 
 /** Запрос к локальному API с токеном из sessionStorage. */
@@ -60,7 +60,7 @@ export async function api(path, options = {}) {
   if (!response.ok) {
     const problem = await response.json().catch(() => ({}));
     const detail = typeof problem.detail === 'string' ? problem.detail : 'Запрос не выполнен';
-    throw new ApiError(response.status, detail + ' (HTTP ' + response.status + ')');
+    throw new ApiError(response.status, detail + ' (HTTP ' + response.status + ')', problem.code);
   }
   if (raw) return response;
   const type = response.headers.get('content-type') || '';

@@ -43,11 +43,17 @@ class ArtConsent:
         with self.store.connection() as db:
             db.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                        (self.key(project_id), json.dumps(value)))
+            self.audit(db, project_id, "art_consent_confirmed")
         return value
 
     def revoke(self, project_id: str | None) -> None:
         with self.store.connection() as db:
             db.execute("DELETE FROM settings WHERE key=?", (self.key(project_id),))
+            self.audit(db, project_id, "art_consent_revoked")
+
+    def audit(self, db, project_id, action):
+        db.execute("INSERT INTO project_audit(project_id,timestamp,action,details) VALUES(?,?,?,?)",
+                   (project_id or "unassigned", self.store.now(), action, "{}"))
 
 
 def digest(text: str) -> str:

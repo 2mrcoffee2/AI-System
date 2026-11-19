@@ -113,7 +113,10 @@ async function handle(route, w) {
         retries_per_task: null, strategy_changes: 0, stages: {}, roles: {}});
   }
   if (p === '/art-consent') {
-    return json(route, {project_id: url.searchParams.get('project_id'), confirmed: false, confirmed_at: null,
+    if (method === 'POST') w.artConfirmed = true;
+    if (method === 'DELETE') w.artConfirmed = false;
+    return json(route, {project_id: url.searchParams.get('project_id'), confirmed: Boolean(w.artConfirmed),
+      confirmed_at: w.artConfirmed ? '2026-11-19T00:00:00Z' : null,
       text: 'Персонажи в запросах изображений этого проекта — вымышленные совершеннолетние.'});
   }
   if (p === '/stacks') {
@@ -279,6 +282,15 @@ async function main() {
   check(await page.getByRole('button', {name: 'Подтвердить для проекта'}).count() === 1,
     'подтверждение условия на уровне проекта вместо флажка в запросе');
   check(await page.locator('#image-adult').count() === 0, 'флажка в каждом запросе больше нет');
+  const generate = page.getByRole('button', {name: 'Сгенерировать серию'});
+  const confirmProject = page.getByRole('button', {name: 'Подтвердить для проекта'});
+  await confirmProject.waitFor();
+  check(await generate.isDisabled(), 'генерация недоступна до подтверждения');
+  page.once('dialog', dialog => dialog.accept());
+  await confirmProject.click();
+  await page.getByRole('button', {name: 'Отозвать'}).waitFor();
+  check(await generate.isEnabled() && (await page.locator('#image-consent').innerText()).includes('2026'),
+    'после подтверждения видна дата, генерация доступна');
   const presetNames = await page.locator('#image-preset option').allInnerTexts();
   check(presetNames[0] === 'Авто: Pony V6 XL: базовый' && presetNames.includes('Pony: пейзаж') && presetNames.includes('SDXL: черновик (быстро)'),
     'пресеты для выбранной модели: авто и библиотека');

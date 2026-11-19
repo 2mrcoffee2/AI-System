@@ -101,6 +101,8 @@ export function mount(form, work) {
   renderGallery();
   on('section', name => { if (name === 'image') { loadProviders(); loadGallery(); loadConsent(); } else clearInterval(poll); });
   on('project', () => {
+    consent = null;
+    renderConsent();
     ui.historyBox.open = false;  // история принадлежит проекту: при смене проекта — заново
     ui.history.replaceChildren();
     if (state.section === 'image') { selected = null; loadGallery(); loadConsent(); }
@@ -150,8 +152,7 @@ function buildForm() {
       el('label', {class: 'field', for: 'image-steps'}, el('span', {text: 'Шаги'}), ui.steps),
       el('label', {class: 'field', for: 'image-series'}, el('span', {text: 'Серия'}), ui.series)),
     ui.custom,
-    el('p', {class: 'hint', text: 'Фильтров содержимого нет: модель работает локально. Закрыто только одно: сексуальные изображения несовершеннолетних и реальных людей без согласия.'}),
-    ui.consent);
+    el('p', {class: 'hint', text: 'Проверка текста по шаблонам запрещает сексуализацию несовершеннолетних и интимные изображения реальных людей без согласия.'}));
   ui.fields = el('div', {class: 'form-card'},
     el('label', {class: 'field', for: 'image-prompt'}, el('span', {text: 'Описание'}), ui.prompt),
     el('label', {class: 'field', for: 'image-model'}, el('span', {text: 'Модель'}), ui.model),
@@ -166,7 +167,8 @@ function buildForm() {
     el('div', {class: 'submit-row'}, ui.submit, el('span', {class: 'hint', text: '≈ 1–3 мин на кадр'})),
     ui.historyBox);
   ui.form.append(el('form', {class: 'card form-card', 'aria-labelledby': 'image-form-title', onsubmit: submit},
-    el('h2', {class: 'card-title', id: 'image-form-title', text: 'Новое изображение'}), ui.notReady, ui.fields));
+    el('h2', {class: 'card-title', id: 'image-form-title', text: 'Новое изображение'}), ui.consent, ui.notReady, ui.fields));
+  renderConsent();
 }
 
 async function loadProviders() {
@@ -192,6 +194,7 @@ function fill(selectNode, values) {
 
 function renderFormState() {
   const current = provider();
+  updateSubmit();
   const ready = Boolean(current?.available);
   ui.fields.hidden = !ready;
   ui.notReady.hidden = ready;
@@ -317,7 +320,7 @@ async function submit(event) {
   const prompt = ui.prompt.value.trim();
   if (!current || !prompt) { ui.prompt.focus(); toast('Опишите изображение', 'error'); return; }
   const comfy = current.id === 'comfyui';
-  if (comfy && !consent?.confirmed) { ui.consent.querySelector('button')?.focus(); toast('Подтвердите условие о персонажах для проекта', 'error'); return; }
+  if (comfy && !consent?.confirmed) { ui.consent.querySelector('button')?.focus(); return; }
   let base = {};
   if (comfy) {
     const [width, height] = ui.size.value === 'custom' ? [Number(ui.width.value), Number(ui.height.value)] : ui.size.value.split('x').map(Number);
@@ -332,7 +335,8 @@ async function submit(event) {
 
 async function enqueueSeries(current, prompt, base, count, firstSeed) {
   if (current.external && !confirm('Передать запрос во внешний сервис ' + current.destination + '?\n\n' + prompt)) return;
-  ui.submit.disabled = true;
+  submitting = true;
+  updateSubmit();
   const project = state.projectId;
   try {
     // Серия ставится одним запросом: backend сохраняет seed каждого кадра (seed первого + i).
@@ -341,8 +345,15 @@ async function enqueueSeries(current, prompt, base, count, firstSeed) {
       project_id: project, series: current.id === 'comfyui' ? count : 1});
     toast(count > 1 ? 'Серия из ' + count + ' кадров поставлена в очередь' : 'Кадр поставлен в очередь');
   } catch (error) {
-    showError(error);
-  } finally { ui.submit.disabled = false; }
+    if (error.code === 'consent_required') {
+      if (project === state.projectId) {
+        consent = consent && {...consent, confirmed: false};
+        renderConsent();
+        await loadConsent();
+        ui.consent.querySelector('button')?.focus();
+      }
+    } else showError(error);
+  } finally { submitting = false; updateSubmit(); }
   refreshQueue();
   if (project === state.projectId) loadGallery();
 }
@@ -453,26 +464,36 @@ async function repeat(item, sameSeed) {
   await enqueueSeries(current, item.request, options, count, sameSeed ? seed : null);
 }
 
-let consent = null;
+let consent = null, submitting = false, consentVersion = 0;
+
+function updateSubmit() {
+  const current = provider();
+  ui.submit.disabled = submitting || !current?.available || (current.id === 'comfyui' && !consent?.confirmed);
+}
 
 /** Подтверждение проекта: состояние и кнопка с точным текстом условия. */
 async function loadConsent() {
   if (!state.connected) return;
-  const project = state.projectId;
+  const project = state.projectId, version = ++consentVersion;
   const query = project ? '?project_id=' + encodeURIComponent(project) : '';
   try {
     const value = await api('/art-consent' + query);
-    if (project !== state.projectId) return;
+    if (project !== state.projectId || version !== consentVersion) return;
     consent = value;
-  } catch { consent = null; }
+  } catch {
+    if (project !== state.projectId || version !== consentVersion) return;
+    consent = null;
+  }
   renderConsent();
 }
 
 function renderConsent() {
+  updateSubmit();
   if (!consent) { ui.consent.replaceChildren(el('p', {class: 'hint', text: 'Подтверждение недоступно в этой версии backend.'})); return; }
   if (consent.confirmed) {
-    ui.consent.replaceChildren(el('p', {class: 'hint'}, 'Условие о вымышленных совершеннолетних подтверждено для проекта. ',
-      el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Снять подтверждение', onclick: async () => {
+    const date = consent.confirmed_at ? new Date(consent.confirmed_at).toLocaleString('ru-RU') : 'дата неизвестна';
+    ui.consent.replaceChildren(el('p', {class: 'hint'}, 'Подтверждено для проекта (' + date + ') · ',
+      el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Отозвать', onclick: async () => {
         try { await api('/art-consent' + (state.projectId ? '?project_id=' + encodeURIComponent(state.projectId) : ''), {method: 'DELETE'}); loadConsent(); }
         catch (error) { showError(error); }
       }})));
@@ -480,6 +501,7 @@ function renderConsent() {
   }
   ui.consent.replaceChildren(el('div', {class: 'explain warn'},
     el('span', {text: consent.text}),
+    el('p', {class: 'hint', text: 'Подтвердите условия, чтобы запустить локальную генерацию.'}),
     el('div', {}, el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Подтвердить для проекта', onclick: async () => {
       if (!confirm(consent.text)) return;
       try { await postJson('/art-consent', {project_id: state.projectId, text: consent.text}); loadConsent(); }

@@ -13,13 +13,13 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from PIL import Image
 from pydantic import BaseModel, Field
 
 from . import stacks as stack_registry
 from .bitmaps import MAX_UPLOAD, decode_bitmap
-from .comfyui import MAX_RESULT, validate_art_request
+from .comfyui import MAX_RESULT, ArtConsentRequired, validate_art_request
 from .image_providers import provider_ready, require_provider
 from .photo_scene import describe_photo
 from .privacy import scan
@@ -428,6 +428,8 @@ def media_routes(worker, authorize):
                 raise ValueError("Адаптер не поддерживает параметры workflow")
         except LookupError as error:
             raise HTTPException(503, str(error)) from error
+        except ArtConsentRequired as error:
+            return JSONResponse({"code": "consent_required", "detail": str(error)}, status_code=403)
         except PermissionError as error:
             raise HTTPException(403, str(error)) from error
         except ValueError as error:
@@ -472,6 +474,7 @@ def media_routes(worker, authorize):
     def revoke_art(project_id: str | None = None):
         from .art_consent import ArtConsent
 
+        project(project_id)
         ArtConsent(worker.store).revoke(project_id)
         return {"confirmed": False}
 

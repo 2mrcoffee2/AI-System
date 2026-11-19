@@ -116,6 +116,10 @@ REAL_PERSON = re.compile(r"\b(?:real person|real people|celebrity|celebrities|fa
                          r"мо(?:й|его|ему) (?:парн|муж|бывш|сосед|коллег|однокласс)|по фото|с фото", re.IGNORECASE)
 
 
+class ArtConsentRequired(PermissionError):
+    """Проект ещё не подтвердил условие генерации."""
+
+
 def validate_art_request(prompt: str, confirmed: bool, *, has_reference: bool = False):
     """Подтверждение проекта и две жёсткие блокировки, которые подтверждением не снимаются.
 
@@ -128,7 +132,7 @@ def validate_art_request(prompt: str, confirmed: bool, *, has_reference: bool = 
     if sexual and (REAL_PERSON.search(prompt) or has_reference):
         raise PermissionError("Интимные изображения реальных людей без согласия запрещены")
     if not confirmed:
-        raise PermissionError("Подтвердите один раз для проекта: персонажи вымышленные совершеннолетние "
+        raise ArtConsentRequired("Подтвердите один раз для проекта: персонажи вымышленные совершеннолетние "
                               "(панель: «Изображения» → «Подтвердить для проекта»)")
 
 
