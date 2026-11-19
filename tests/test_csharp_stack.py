@@ -71,7 +71,10 @@ def test_registry_entry_and_passed_count(tmp_path):
     ProjectRegistry._create_template(tmp_path, "csharp", "my shop")
     assert stacks.has_tests(stack, tmp_path)
     assert "Calc/Calculator.cs:5:58 CS0103" in stacks.failure_feedback(stack, log("compile"))
-    assert stacks.failure_feedback(stacks.get("python"), "x") is None
+    # T19.9: у Python теперь тоже короткая сводка с классом ошибки, а не JSON всего вывода.
+    python = stacks.failure_feedback(stacks.get("python"), "E   assert 2 == 3\nFAILED t.py::test_a - assert 2 == 3")
+    assert python.startswith("Тип ошибки: тест не прошёл") and "FAILED t.py::test_a" in python and "stdout" not in python
+    assert "[name]" in stacks.failure_feedback(stack, log("compile"))  # первая ошибка — CS0103
     hint = stacks.prompt_hint(stack, Path(__file__).parents[1] / "skills")
     assert "agentos-dotnet test" in hint and "xunit 2.9.2" in hint
     assert stacks.prompt_hint(stacks.get("python"), Path("skills")) == ""

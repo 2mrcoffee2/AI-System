@@ -51,6 +51,9 @@ CONFIG_POLICY = (
     "У песочницы нет сети. Для сетевого скрипта отдели запуск у пользователя от разработки "
     "и проверяй обработку ответов на локальных тестовых данных."
 )
+SELF_CHECK = ("Самопроверка перед finish: после последней правки файлов ты не запускал проверку. "
+              "Запусти тесты командой run_command (например, python -m pytest -q), прочитай вывод, "
+              "сверь результат с критериями задачи и только потом вызови finish снова.")
 
 
 class ApprovalExpired(ToolError):
@@ -306,6 +309,7 @@ class TaskService:
         verify_attempts = 0
         failing_tests: list[str] = []   # T19.5: упавшие в прошлой проверке — первыми в точечной ступени
         guard = gates.LoopGuard()
+        checked_since_change, self_check_reminded, self_check_pending = True, False, False
         policy = CONFIG_POLICY
         if read_only_workspace:
             policy += (" Файлы проекта меняй через write_file и edit_file. "
@@ -374,6 +378,15 @@ class TaskService:
                             if not parsed.success:
                                 self.store.transition(task, "gave_up")
                                 return task
+                            if (verify == "auto" and stack_spec.tests != "none"
+                                    and not checked_since_change and not self_check_reminded):
+                                # T19.9: самопроверка — один раз за задачу просим запустить тесты самому,
+                                # прежде чем объявлять готовность. Проверка движка после finish остаётся.
+                                self_check_reminded = self_check_pending = True
+                                messages.append({"role": "tool", "tool_name": "finish", "content": SELF_CHECK})
+                                with self.store.connection() as db:
+                                    self.store._event(db, task, "self_check", {"step": step})
+                                break
                             finish_requested = True
                             break
                         key = json.dumps([name, args], sort_keys=True)
@@ -406,6 +419,21 @@ class TaskService:
                         previous_key = key
                         if repeat_count in {3, 4}:
                             messages.append({"role": "user", "content": "Вы повторяете одинаковое действие без изменений файлов. Смените подход."})
+                        if repeat_count == 4 and "escalate" not in guard.used:
+                            # T19.9: зацикливание на одном действии — задачу берёт более сильная роль.
+                            stronger = _stronger(role, set(self.router.cfg.roles))
+                            if stronger != role:
+                                guard.used.append("escalate")
+                                with self.store.connection() as db:
+                                    self.store._event(db, task, "strategy_change", {
+                                        "strategy": "escalate", "reason": "loop", "role": role, "to_role": stronger})
+                                role = stronger
+                                messages.append({"role": "user", "content": f"Смена роли: дальше задачу ведёт {role}, "
+                                                 "потому что одно и то же действие повторилось 4 раза."})
+                        if result.ok and name in {"write_file", "edit_file"}:
+                            checked_since_change = False
+                        elif name == "run_command":
+                            checked_since_change = True
                         error_streak = error_streak + 1 if not result.ok else 0
                         if error_streak == 3:
                             messages.append({"role": "user", "content": "Три ошибки инструментов подряд. Смените подход."})
@@ -439,6 +467,10 @@ class TaskService:
                 snaps.snapshot(f"ход {step}")
                 if indexer is not None:
                     indexer.update_from_snapshot(snaps, before)
+                if self_check_pending:
+                    self_check_pending = False
+                    self.store.save_checkpoint(task, step, messages)
+                    continue
                 if not finish_requested:
                     initial = snaps.baseline()
                     if not snaps.diff_since(initial):
@@ -551,7 +583,7 @@ class TaskService:
                 if verify_attempts >= max_verify_attempts:
                     self.store.transition(task, "verify_failed")
                     return task
-                feedback = stacks.failure_feedback(stack_spec, output)
+                feedback = stacks.failure_feedback(stack_spec, output, timed_out=result.timed_out)
                 if remarks:
                     feedback = (feedback or "") + "\nЗамечания правил Unity (исправь каждое):\n" + "\n".join(
                         "- " + remark for remark in remarks[:30])

@@ -1,0 +1,23 @@
+код возврата: 1
+F                                                                        [100%]
+=================================== FAILURES ===================================
+__________________________________ test_total __________________________________
+
+    def test_total():
+>       assert total([1, 2]) == 3
+               ^^^^^^^^^^^^^
+
+test_app.py:4: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+values = [1, 2]
+
+    def total(values):
+>       open('/var/tmp/cache.txt', 'w').write('x')
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       OSError: [Errno 30] Read-only file system: '/var/tmp/cache.txt'
+
+app.py:2: OSError
+=========================== short test summary info ============================
+FAILED test_app.py::test_total - OSError: [Errno 30] Read-only file system: '...
+1 failed in 0.02s

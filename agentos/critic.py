@@ -17,9 +17,48 @@ class Issue(BaseModel):
     description: str
 
 
+class CriterionCheck(BaseModel):
+    """T19.9: вердикт по одному критерию приёмки с доказательством."""
+    criterion: str
+    met: bool
+    evidence: str = ""
+
+
 class Verdict(BaseModel):
     passed: bool = Field(alias="pass")
     issues: list[Issue] = Field(default_factory=list)
+    criteria: list[CriterionCheck] = Field(default_factory=list)
+
+
+def split_criteria(text: str) -> list[str]:
+    """Критерии приёмки по отдельности: строки, пункты списка или «;»."""
+    parts = []
+    for line in (text or "").replace(";", "\n").splitlines():
+        item = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip()
+        if item:
+            parts.append(item)
+    return parts
+
+
+def apply_criteria(verdict: Verdict, criteria: list[str]) -> Verdict:
+    """Невыполненный или пропущенный критерий — провал с понятным замечанием.
+
+    Если Critic не вернул разбор по критериям совсем, вердикт остаётся прежним
+    (старые модели и подставные ответы), но пропуск части критериев не прощается.
+    """
+    if not verdict.criteria:
+        return verdict
+    for check in verdict.criteria:
+        if not check.met:
+            verdict.passed = False
+            verdict.issues.append(Issue(file="<критерии>", line=0,
+                                        description=f"Критерий не выполнен: {check.criterion}. {check.evidence}".strip()))
+    covered = " ".join(check.criterion.lower() for check in verdict.criteria)
+    for criterion in criteria:
+        if criterion.lower()[:40] not in covered:
+            verdict.passed = False
+            verdict.issues.append(Issue(file="<критерии>", line=0, description=f"Критерий не проверен: {criterion}"))
+    return verdict
 
 
 def _issue_from_output(command: str, output: str) -> Issue:
@@ -55,10 +94,16 @@ def review_step(spec: Spec, diff: str, workspace: str | Path, executor: Executor
         outputs.append(f"{command}: код {result.exit_code}\n{output[:2000]}")
         if result.exit_code != 0 or result.timed_out:
             failures.append(_issue_from_output(command, output))
-    messages = [{"role": "system", "content": "Ты независимый проверяющий. Не используй рассуждения автора. Оцени diff по критериям и верни JSON по схеме."},
-                {"role": "user", "content": "Критерии: " + repr(spec.acceptance_criteria)
+    criteria = [item for text in spec.acceptance_criteria for item in split_criteria(text)]
+    listed = "\n".join(f"{index}. {item}" for index, item in enumerate(criteria, 1)) or "(критерии не заданы)"
+    messages = [{"role": "system", "content": (
+                    "Ты независимый проверяющий. Не используй рассуждения автора. Оцени diff по критериям и верни "
+                    "JSON по схеме. Для каждого критерия приёмки верни отдельный элемент criteria: criterion "
+                    "(текст критерия), met (выполнен ли) и evidence (файл и строка или вывод проверки). "
+                    "pass=true только если выполнены все критерии и проверки прошли.")},
+                {"role": "user", "content": "Критерии приёмки:\n" + listed
                  + "\nИзменения:\n" + diff[:12000] + "\nПроверки:\n" + "\n".join(outputs)}]
-    verdict = router.chat(role, messages, schema=Verdict, think=False).parsed
+    verdict = apply_criteria(router.chat(role, messages, schema=Verdict, think=False).parsed, criteria)
     if failures:
         verdict.passed = False
         verdict.issues.extend(failures)

@@ -242,10 +242,16 @@ def static_issues(stack: Stack, root: Path) -> list[str]:
     return []
 
 
-def failure_feedback(stack: Stack, output: str) -> str | None:
-    """Короткий текст ошибки проверки для модели; None — прежний формат (JSON результата)."""
+def failure_feedback(stack: Stack, output: str, *, timed_out: bool = False) -> str | None:
+    """Короткий текст ошибки проверки для модели: класс провала (T19.9) и сводка.
+
+    Для .NET сводку строит разбор dotnet; для остальных стеков — общая сводка
+    (упавшие тесты, строки E, места ошибок, замечания линтера) вместо JSON всего вывода.
+    """
+    from .failures import feedback
+
     if stack.image == DOTNET_IMAGE:
         from .dotnet import summarize
 
-        return summarize(output)
-    return None
+        return feedback(output, timed_out=timed_out, summary=summarize(output))
+    return feedback(output, timed_out=timed_out)

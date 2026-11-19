@@ -159,6 +159,12 @@ def register_fs_tools(reg: ToolRegistry, ws: Workspace) -> None:
         if p.is_dir():
             raise ToolError(f"'{a.path}' это папка.")
         existed = p.exists()
+        if existed and p.is_file() and p.stat().st_size <= MAX_READ_BYTES:
+            with ws.open_file(a.path) as source:
+                if source.read() == a.content:
+                    # T19.9: перезапись тем же текстом ничего не меняет и только тратит ход.
+                    raise ToolError(f"{a.path} уже содержит ровно этот текст: изменений нет. Найдите причину "
+                                    "ошибки в выводе проверки и измените нужный фрагмент через edit_file.")
         with ws.open_file(a.path, "w", create_parents=True) as target:
             target.write(a.content)
         n = a.content.count("\n") + (0 if a.content.endswith("\n") or not a.content else 1)
