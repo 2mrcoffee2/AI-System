@@ -19,6 +19,7 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 from . import stacks as stack_registry
+from .art_review import OFFLINE_WARNING, review
 from .bitmaps import MAX_UPLOAD, decode_bitmap
 from .comfyui import (
     MAX_RESULT,
@@ -150,9 +151,17 @@ class PanelMedia:
         confirmed = ArtConsent(self.worker.store).confirmed(project_id) if needs_consent else True
         validate_art_request(prompt, confirmed, has_reference=has_reference)
 
+    def review_art(self, prompt, cancel=None):
+        router = self.worker.router
+        if not isinstance(router, Router) or not local_ollama(router) or "small" not in router.cfg.roles:
+            return OFFLINE_WARNING
+        with self.worker.gpu.model_work(cancel=cancel):
+            return review(router, prompt)
+
     def compose(self, value: ComposeImageInput) -> dict:
         router = self.worker.router
         validate_art_request(value.description, True)
+        warning = self.review_art(value.description)
         if not value.description.strip():
             raise ValueError("Введите описание изображения")
         if not local_ollama(router):
@@ -178,12 +187,13 @@ class PanelMedia:
         presets = router.cfg.comfyui.presets
         prompt = prompt_with_prefix(tags, find_preset(value.checkpoint, presets))
         validate_art_request(prompt, True)
+        warning = self.review_art(prompt) or warning
         if len(prompt) > 4000:
             raise ValueError("Составленный запрос длиннее 4000 знаков")
         options = apply_preset({"checkpoint": value.checkpoint}, presets)
         return {"prompt": prompt, "negative_prompt": options.get("negative_prompt", ""),
                 "width": options.get("width", 1024), "height": options.get("height", 1024),
-                "steps": options.get("steps", 25)}
+                "steps": options.get("steps", 25), "safety_warning": warning}
 
     def unload_ollama(self) -> list[str] | str:
         """Выгрузить модели Ollama перед кадром; недоступная Ollama не мешает генерации."""
@@ -234,6 +244,10 @@ class PanelMedia:
             adapter = self.image_provider({**job, "prompt": task["request"]}, project, reference)
             if adapter.external and adapter.destination != job.get("destination"):
                 raise PermissionError("Адрес провайдера изменился. Нужно новое согласие.")
+            self.check_art(task["request"], task["project_id"], adapter, reference is not None)
+            warning = self.review_art(task["request"], cancel)
+            if warning:
+                self.event(task_id, "art_review", {"warning": warning})
             local = not adapter.external
             # Локальный генератор занимает видеопамять: ждём задачи с моделью Ollama и выгружаем её модели.
             gpu = (self.worker.gpu.image_work(
@@ -424,6 +438,14 @@ def media_routes(worker, authorize):
                 "coder": roles.get("coder", False), "critic": roles.get("heavy", False),
                 "vision": roles.get("vision", False)}
 
+    @routes.get("/images/safety")
+    def art_review_status():
+        try:
+            ready = installed_roles(worker.router).get("small", False)
+        except (httpx.HTTPError, ValueError, TypeError, KeyError):
+            ready = False
+        return {"warning": None if ready else OFFLINE_WARNING}
+
     @routes.get("/images/presets")
     def list_presets():
         return [{"name": item.name, "title": item.title} for item in worker.router.cfg.comfyui.presets]
@@ -496,6 +518,7 @@ def media_routes(worker, authorize):
         try:
             adapter = await run_in_threadpool(media.image_provider, value.model_dump(), selected_project, reference)
             media.check_art(value.prompt, value.project_id, adapter, reference is not None)
+            warning = await run_in_threadpool(media.review_art, value.prompt)
             if hasattr(adapter, "generate_job"):
                 value.options = await run_in_threadpool(adapter.validate, value.options)
             elif value.options:
@@ -509,7 +532,8 @@ def media_routes(worker, authorize):
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
         if value.series == 1:
-            return enqueue("image", value, reference, destination=adapter.destination)
+            result = enqueue("image", value, reference, destination=adapter.destination)
+            return {**result, **({"safety_warning": warning} if warning else {})}
         if "seed" not in value.options:
             raise HTTPException(422, "Серия поддерживается только для провайдера с seed (ComfyUI)")
         series_id, base, ids = uuid.uuid4().hex, int(value.options["seed"]), []
@@ -520,7 +544,8 @@ def media_routes(worker, authorize):
             options = frame.model_dump(exclude={"prompt", "project_id", "reference", "mime"})
             options.update(frame_options, destination=adapter.destination)
             ids.append(worker.enqueue(frame.prompt, "", frame.project_id, "image", options, reference))
-        return {"id": ids[0], "ids": ids, "series_id": series_id}
+        return {"id": ids[0], "ids": ids, "series_id": series_id,
+                **({"safety_warning": warning} if warning else {})}
 
     @routes.get("/art-consent")
     def art_consent(project_id: str | None = None):

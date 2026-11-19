@@ -145,6 +145,7 @@ function buildForm() {
   ui.composeGenerate = el('button', {type: 'button', class: 'btn btn-outline', text: 'Составить и сгенерировать',
     onclick: () => compose(true)});
   ui.composeStatus = el('p', {class: 'hint', role: 'status'});
+  ui.safetyWarning = el('p', {class: 'hint', role: 'status'});
   ui.negative = el('textarea', {id: 'image-negative', class: 'short', maxlength: '4000', placeholder: 'размытость, лишние пальцы, текст'});
   ui.size = el('select', {id: 'image-size'},
     el('option', {value: '832x1216', text: '832×1216'}), el('option', {value: '1024x1024', text: '1024×1024'}),
@@ -175,7 +176,7 @@ function buildForm() {
   ui.notReady = el('div', {class: 'form-card'});
   ui.comfy = el('div', {class: 'form-card'},
     el('label', {class: 'field', for: 'image-description'}, el('span', {text: 'Опишите словами, что хотите'}), ui.description),
-    el('div', {class: 'actions'}, ui.compose, ui.composeGenerate), ui.composeStatus,
+    el('div', {class: 'actions'}, ui.compose, ui.composeGenerate), ui.composeStatus, ui.safetyWarning,
     el('label', {class: 'field', for: 'image-preset'}, el('span', {text: 'Пресет'}), ui.preset),
     ui.presetHint,
     el('label', {class: 'field', for: 'image-negative'}, el('span', {text: 'Что исключить (negative)'}), ui.negative),
@@ -213,6 +214,8 @@ async function loadProviders() {
   if (project !== state.projectId) return;
   providers = available;
   ui.loadError = message;
+  api('/images/safety').then(value => { if (project === state.projectId) ui.safetyWarning.textContent = value.warning || ''; })
+    .catch(() => {});
   const previous = ui.provider.value;
   ui.provider.replaceChildren(...providers.map(item => el('option', {value: item.id, text: item.name + (item.available ? '' : ' · недоступен'),
     disabled: !item.available || (item.external && currentProject()?.privacy !== 'open')})));
@@ -372,6 +375,7 @@ async function compose(generate) {
     if (project !== state.projectId || checkpoint !== ui.model.value || description !== ui.description.value.trim()) return;
     ui.prompt.value = result.prompt;
     ui.negative.value = result.negative_prompt;
+    if (result.safety_warning) ui.safetyWarning.textContent = result.safety_warning;
     ui.steps.value = result.steps;
     ui.width.value = result.width;
     ui.height.value = result.height;
@@ -418,6 +422,7 @@ async function enqueueSeries(current, prompt, base, count, firstSeed, descriptio
     const created = await postJson('/images/tasks', {provider: current.id, confirmed: Boolean(current.external), prompt, options,
       project_id: project, description, series: current.id === 'comfyui' ? count : 1});
     toast(count > 1 ? 'Серия из ' + count + ' кадров поставлена в очередь' : 'Кадр поставлен в очередь');
+    if (project === state.projectId && created.safety_warning) ui.safetyWarning.textContent = created.safety_warning;
     showQueued(created.id);
   } catch (error) {
     if (error.code === 'consent_required') {
