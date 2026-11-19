@@ -114,6 +114,7 @@ async function handle(route, w) {
   }
   if (p === '/art-consent') {
     const key = project || route.request().postDataJSON()?.project_id || 'none';
+    if (method === 'POST' && w.failConsent) return json(route, {detail: 'Проверочный сбой'}, 503);
     if (method === 'POST') { w.consent[key] = true; w.consentPosts.push(route.request().postDataJSON()?.project_id ?? null); }
     if (method === 'DELETE') w.consent[key] = false;
     return json(route, {project_id: project, confirmed: Boolean(w.consent[key]),
@@ -428,67 +429,57 @@ async function main() {
   check(await page.locator('#section-switch button[data-section="image"]').getAttribute('aria-pressed') === 'true', 'стрелки переключают раздел');
   await page.getByText('seed 418230').waitFor().then(() => check(true, 'галерея показывает seed'), () => check(false, 'галерея показывает seed'));
   check((await text()).includes('2 готово · 1 готовится'), 'счётчик галереи');
-  check(await page.getByRole('button', {name: 'Подтвердить для проекта'}).count() === 1,
-    'подтверждение условия на уровне проекта вместо флажка в запросе');
-  check(await page.locator('#image-adult').count() === 0, 'флажка в каждом запросе больше нет');
   const generate = page.getByRole('button', {name: 'Сгенерировать серию'});
-  const confirmProject = page.getByRole('button', {name: 'Подтвердить для проекта'});
-  const agree = page.getByLabel('Согласен с условием для этого проекта');
   const consentBox = page.locator('#image-consent');
-  // Подтверждение не должно зависеть от нативных диалогов: в браузерах, где они подавлены, кнопка «молчала».
+  const agree = consentBox.getByRole('checkbox');
+  const hint = consentBox.getByText('Отметьте галочку, чтобы генерировать в этом проекте');
   const dialogs = [];
   const onDialog = dialog => { dialogs.push(dialog.type()); dialog.dismiss(); };
   page.on('dialog', onDialog);
-  await confirmProject.waitFor();
-  check(await generate.isDisabled(), 'генерация недоступна до подтверждения');
-  w.consentPosts.length = 0;
-  await confirmProject.click();
-  await consentBox.getByRole('alert').filter({hasText: 'Отметьте'}).waitFor({timeout: 3000})
-    .then(() => check(true, 'клик без отметки согласия объясняет, что сделать'), () => check(false, 'клик без отметки согласия объясняет, что сделать'));
-  check(w.consentPosts.length === 0 && await agree.evaluate(node => node === document.activeElement),
-    'без отметки запрос не уходит, фокус на отметке согласия');
+  await agree.waitFor();
+  check(await agree.count() === 1 && await consentBox.getByRole('button').count() === 0, 'только один чекбокс согласия');
+  await page.locator('#image-prompt').fill('lighthouse');
+  const writes = () => w.calls.filter(call => call === 'POST /images/tasks').length;
+  const before = writes();
+  await generate.click();
+  await hint.waitFor();
+  check(writes() === before && await agree.evaluate(node => node === document.activeElement), 'без согласия видна подсказка и запроса нет');
+  w.failConsent = true;
   await agree.check();
-  await confirmProject.focus();
-  await page.keyboard.press('Enter');
-  await page.getByRole('button', {name: 'Отозвать'}).waitFor({timeout: 3000})
-    .then(() => check(true, 'Enter на кнопке подтверждает без перезагрузки'), () => check(false, 'Enter на кнопке подтверждает без перезагрузки'));
-  check(JSON.stringify(w.consentPosts) === '["game"]', 'ровно один запрос подтверждения с project_id game: ' + JSON.stringify(w.consentPosts));
-  check(await generate.isEnabled() && (await consentBox.innerText()).includes('Подтверждено для проекта (')
-    && (await consentBox.innerText()).includes('2026'), 'после подтверждения видна дата, генерация доступна');
+  await consentBox.getByText(/Не удалось сохранить согласие/).waitFor();
+  check(!(await agree.isChecked()), 'при сбое чекбокс возвращается в прежнее состояние');
+  w.failConsent = false;
+  await agree.check();
+  await consentBox.locator('input:checked:enabled').waitFor();
+  check(JSON.stringify(w.consentPosts) === '["game"]', 'ровно один запрос согласия с project_id game');
   await page.reload();
-  await page.getByRole('button', {name: 'Отозвать'}).waitFor({timeout: 5000})
-    .then(() => check(true, 'после перезагрузки страницы подтверждение сохранено'), () => check(false, 'после перезагрузки страницы подтверждение сохранено'));
-  // Проект B не наследует подтверждение проекта A.
+  await consentBox.locator('input:checked:enabled').waitFor();
   await page.getByRole('button', {name: /printer-parts/}).click();
-  await page.locator('#project-title').filter({hasText: 'printer-parts'}).waitFor({timeout: 5000});
-  await page.locator('#section-switch button[data-section="image"]').click();
-  await confirmProject.waitFor({timeout: 5000}).then(() => check(true, 'подтверждение game не действует на printer-parts'),
-    () => check(false, 'подтверждение game не действует на printer-parts'));
+  await page.locator('#project-title').filter({hasText: 'printer-parts'}).waitFor();
+  await consentBox.locator('input:not(:checked)').waitFor();
   await page.getByRole('button', {name: /game-assets/}).click();
-  await page.getByRole('button', {name: 'Отозвать'}).waitFor({timeout: 5000});
-  await page.locator('#image-prompt').fill('маяк');
+  await consentBox.locator('input:checked:enabled').waitFor();
   const deniedBefore = w.denied || 0;
   await generate.click();
   await page.getByText('Серия из 4 кадров поставлена в очередь').waitFor();
-  check((w.denied || 0) === deniedBefore, 'генерация после подтверждения проходит без 403');
-  await page.getByRole('button', {name: 'Отозвать'}).click();
-  await confirmProject.waitFor({timeout: 3000}).then(() => check(true, 'отзыв возвращает плашку подтверждения'), () => check(false, 'отзыв возвращает плашку подтверждения'));
-  check(w.consent.game === false, 'отзыв ушёл на backend');
-  w.consent.game = true;   // устаревшее состояние интерфейса: backend уже отозвал, панель ещё нет
-  await page.reload();
-  await page.getByRole('button', {name: 'Отозвать'}).waitFor();
-  w.consent.game = false;
-  await page.locator('#image-prompt').fill('маяк');
+  check((w.denied || 0) === deniedBefore, 'генерация с согласием проходит');
+  await agree.uncheck();
+  await consentBox.locator('input:not(:checked):enabled').waitFor();
+  check(w.consent.game === false && w.calls.filter(x => x === 'DELETE /art-consent?project_id=game').length === 1, 'чекбокс отозвал согласие');
+  const after = writes();
   await generate.click();
-  await confirmProject.waitFor();
-  check(await generate.isDisabled(), '403 после отзыва возвращает плашку и блокирует кнопку');
-  check((await consentBox.getByRole('alert').innerText()).includes('Генерация не запущена'), 'причина 403 показана в самой плашке');
+  await hint.waitFor();
+  check(writes() === after, 'после отзыва генерация заблокирована');
   await agree.check();
-  await confirmProject.focus();
+  await consentBox.locator('input:checked:enabled').waitFor();
+  w.consent.game = false;
+  await generate.click();
+  await hint.waitFor();
+  check(await generate.isEnabled() && !(await agree.isChecked()), '403 возвращает подсказку и снимает галочку');
+  await agree.focus();
   await page.keyboard.press('Space');
-  await page.getByRole('button', {name: 'Отозвать'}).waitFor({timeout: 3000})
-    .then(() => check(true, 'пробел на кнопке подтверждает'), () => check(false, 'пробел на кнопке подтверждает'));
-  check(dialogs.length === 0, 'подтверждение не открывает нативных диалогов: ' + JSON.stringify(dialogs));
+  await consentBox.locator('input:checked:enabled').waitFor();
+  check(dialogs.length === 0, 'согласие работает с клавиатуры без нативных диалогов');
 
   const presetNames = await page.locator('#image-preset option').allInnerTexts();
   check(presetNames[0] === 'Авто: Pony V6 XL: базовый' && presetNames.includes('Pony: пейзаж') && presetNames.includes('SDXL: черновик (быстро)'),
