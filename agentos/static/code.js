@@ -65,6 +65,10 @@ export function resetDraft() {
   renderAll(); renderTabs(); renderSync();
 }
 export function restoreDraft(value) {
+  if (!('code-stack' in value) && state.stacks?.stacks.some(stack => stack.name === currentProject()?.stack)) {
+    ui.stack.value = currentProject().stack;
+    updateStackHint();
+  }
   tab = TABS.some(([key]) => key === value.tab) ? value.tab : 'report';
   renderTabs();
   selectLatest(value.taskId);

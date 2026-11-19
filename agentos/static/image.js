@@ -126,6 +126,7 @@ export function resetDraft() {
   renderGallery();
 }
 export function restoreDraft(value) {
+  ui.defaultPreset = 'image-preset' in value ? '' : currentProject()?.preset;
   selected = value.taskId || null;
   if (state.section === 'image') loadGallery();
 }
@@ -218,6 +219,11 @@ async function loadProviders() {
   const usable = providers.filter(item => item.available && !(item.external && currentProject()?.privacy !== 'open'));
   ui.provider.value = usable.some(item => item.id === previous) ? previous : usable.find(item => item.id === 'comfyui')?.id || usable[0]?.id || '';
   renderFormState();
+  if (ui.defaultPreset && [...ui.preset.options].some(item => item.value === ui.defaultPreset)) {
+    ui.preset.value = ui.defaultPreset;
+    ui.defaultPreset = '';
+    applyPreset();
+  }
   applyDraftChoices('image');
 }
 

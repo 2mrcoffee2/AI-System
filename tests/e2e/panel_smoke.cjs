@@ -144,7 +144,19 @@ async function handle(route, w) {
       project_id: 'shop', kind: 'image', project_name: 'shop', waiting: {text: 'Ждёт вашего подтверждения задачи t1code'}}] : [],
     approvals: w.activity ? [{...codeTask(w), status: 'awaiting_approval', project_name: 'shop', approval_id: 'ap1',
       stage: 'run_command', age_s: 10}] : []}) + '\n\n'});
-  if (p === '/projects' && method === 'GET') return json(route, projectsList(w));
+  if (p === '/fs/check') return json(route, {exists: true, allowed: true, path: 'D:\\Projects\\temp', wsl_path: '/mnt/d/projects/temp'});
+  if (p === '/projects' && method === 'POST') {
+    const body = route.request().postDataJSON();
+    w.temp = {id: 'tmp', name: body.name, description: '', stack: 'python', preset: '', windows_path: body.path,
+      mode_sync: body.mode, privacy: 'confidential', archived: 0};
+    return json(route, w.temp);
+  }
+  if (p === '/projects' && method === 'GET') return json(route, [...projectsList(w),
+    ...(w.temp && (!w.temp.archived || url.searchParams.has('include_archived')) ? [w.temp] : [])]);
+  if (p === '/projects/tmp' && method === 'PATCH') { Object.assign(w.temp, route.request().postDataJSON()); return json(route, w.temp); }
+  if (p === '/projects/tmp' && method === 'DELETE') { w.temp = null; return json(route, {ok: true}); }
+  if (p === '/projects/tmp') return json(route, w.temp);
+  if (p === '/projects/tmp/archive') { w.temp.archived = 1; return json(route, w.temp); }
   if (/^\/projects\/[^/]+\/use$/.test(p)) return json(route, {});
   if (p === '/projects/shop/changes' && method === 'GET') return json(route, w.syncApplied ? {digest: 'd2', changes: []} : syncPlan);
   if (p === '/projects/shop/changes' && method === 'POST') { w.syncApplied = true; return json(route, {applied: 2, conflicts: ['shop/models.py'], declined: false}); }
@@ -408,6 +420,26 @@ async function main() {
   await page.locator('#approval-title').waitFor();
   check(await page.locator('#project-title').innerText() === 'shop', 'уведомление открыло проект и карточку решения');
   w.activity = false;
+  await page.locator('#new-project').click();
+  await page.locator('#np-path').fill('D:\\Projects\\temp');
+  await page.getByRole('button', {name: 'Проверить доступ'}).click();
+  await page.locator('#np-name').fill('Временный проект');
+  await page.getByRole('button', {name: 'Создать проект', exact: true}).click();
+  await page.locator('#project-title').filter({hasText: 'Временный проект'}).waitFor();
+  await page.getByRole('button', {name: 'Управление проектом'}).click();
+  const manage = page.locator('#manage-project-dialog');
+  await manage.getByLabel('Имя', {exact: true}).fill('Переименован');
+  await manage.getByRole('button', {name: 'Сохранить проект'}).click();
+  await page.locator('#project-title').filter({hasText: 'Переименован'}).waitFor();
+  await page.getByRole('button', {name: 'Управление проектом'}).click();
+  await manage.getByRole('button', {name: 'Архивировать проект'}).click();
+  await page.getByRole('button', {name: 'Архив проектов'}).click();
+  await manage.getByRole('button', {name: 'Переименован'}).click();
+  await manage.getByRole('button', {name: 'Удалить данные Agent-OS'}).click();
+  await manage.getByLabel('Введите имя «Переименован»').fill('Переименован');
+  await manage.getByRole('button', {name: 'Подтвердить'}).click();
+  await manage.waitFor({state: 'hidden'});
+  check(w.temp === null, 'панель создала, переименовала, архивировала и удалила проект');
   await page.getByRole('button', {name: /printer-parts/}).click();
 
   // 6. Пустая галерея, сервис не готов, раздел «Система».

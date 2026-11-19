@@ -424,6 +424,10 @@ def media_routes(worker, authorize):
                 "coder": roles.get("coder", False), "critic": roles.get("heavy", False),
                 "vision": roles.get("vision", False)}
 
+    @routes.get("/images/presets")
+    def list_presets():
+        return [{"name": item.name, "title": item.title} for item in worker.router.cfg.comfyui.presets]
+
     @routes.get("/images/providers")
     def image_providers():
         providers = []

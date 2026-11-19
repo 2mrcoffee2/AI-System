@@ -4,6 +4,7 @@ import * as activity from './activity.js';
 import * as code from './code.js';
 import * as scene from './scene.js';
 import * as image from './image.js';
+import {mountProjectAdmin} from './project-admin.js';
 import * as system from './system.js';
 import {projectDrafts} from './project-drafts.js';
 
@@ -277,7 +278,7 @@ export async function connect(silent = false) {
 
 /* ---------- Проекты ---------- */
 
-async function loadProjects() {
+export async function loadProjects() {
   state.projects = await api('/projects');
   const stored = sessionStorage.getItem('agentos-project');
   const known = id => state.projects.some(project => project.id === id);
@@ -693,6 +694,7 @@ function boot() {
   work.prepend(systemRoot);
   system.mount(systemRoot, document.getElementById('system-list'));
   activity.mount(document.getElementById('activity'));
+  mountProjectAdmin();
 
   const switcher = document.getElementById('section-switch');
   switcher.addEventListener('click', event => {

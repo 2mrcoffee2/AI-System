@@ -43,6 +43,7 @@ from .panel_media import PanelMedia, installed_roles, local_ollama, media_routes
 from .panel_system import system_routes
 from .paths import ProjectPathError, to_windows_path, to_wsl_path
 from .project import ProjectRegistry
+from .project_admin import PANEL_PROJECT_LOCK, ProjectAdmin, ProjectConflict
 from .state import STATES, Store, gpu_group, pick_candidate
 from .tools import Snapshots, Workspace
 from .tools.base import ToolError
@@ -157,6 +158,23 @@ class NewProject(BaseModel):
     template: str = Field(default="empty", min_length=1, max_length=40)
 
 
+class ProjectEdit(BaseModel):
+    model_config = {"extra": "forbid"}
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=4000)
+    stack: str = "python"
+    preset: str = ""
+    mode_sync: Literal["mirror", "direct"]
+    privacy: Literal["confidential", "open"]
+    confirm_open: bool = False
+    confirm_sync: bool = False
+
+
+class ProjectDeletion(BaseModel):
+    name: str
+    detach: bool = False
+
+
 class ApprovalDecision(BaseModel):
     approval_id: str
     approved: bool
@@ -225,7 +243,12 @@ class PanelWorker:
         return self.enqueue(task.request, task.criteria, task.project_id, "code", task.model_dump())
 
     def enqueue(self, request, criteria, project_id, kind, options, reference=None):
-        with self.store.connection() as db:
+        with PANEL_PROJECT_LOCK, self.store.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if project_id and db.execute("SELECT 1 FROM projects WHERE id=? AND archived=1 UNION ALL "
+                                         "SELECT 1 FROM project_audit WHERE project_id=? AND action='project_deleted'",
+                                         (project_id, project_id)).fetchone():
+                raise ValueError("Проект недоступен")
             task_id = self.store.insert_task(db, request, criteria, project_id, kind)
             if options.get("chat_id"):
                 History(self.store).attach(db, task_id, options["chat_id"], project_id, kind, request)
@@ -582,6 +605,7 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
         raise ValueError("Задайте AGENTOS_PANEL_TOKEN в .env")
     worker = PanelWorker(router, Path(data_dir).expanduser().resolve(), image_providers)
     projects = ProjectRegistry(worker.store, worker.data_dir, router.cfg)
+    administration = ProjectAdmin(projects)
     @asynccontextmanager
     async def lifespan(_app):
         worker.start()
@@ -699,17 +723,18 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             return dict.fromkeys(router.cfg.roles, False)
 
     @app.get("/projects", dependencies=[Depends(authorize)])
-    def list_projects() -> list[dict]:
+    def list_projects(include_archived: bool = False) -> list[dict]:
         with worker.store.connection() as db:
             counts = {row["project_id"]: row["count"] for row in db.execute(
                 "SELECT project_id,COUNT(*) AS count FROM tasks WHERE status IN "
                 "('queued','running','awaiting_approval','cancel_requested') GROUP BY project_id")}
-        return [{**row, "active_tasks": counts.get(row["id"], 0),
+            metadata = {item["project_id"]: dict(item) for item in db.execute("SELECT * FROM project_metadata")}
+        return [{**row, **metadata.get(row["id"], {}), "active_tasks": counts.get(row["id"], 0),
                  "available": Path(row["wsl_path"]).is_dir(),
                  "sync": ("direct" if row["mode_sync"] == "direct" else
                           "ready" if (worker.data_dir / "projects" / row["id"] / "sync-manifest.json").is_file()
                           else "missing")}
-                for row in projects.list()]
+                for row in projects.list(include_archived)]
 
     @app.get("/status", dependencies=[Depends(authorize)])
     def backend_status() -> dict:
@@ -753,6 +778,42 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
                     "root": windows_parent, "allow_command": allow_command}
         except (ProjectPathError, OSError) as error:
             raise HTTPException(400, str(error)) from error
+
+    def manage_project(operation, *args):
+        try:
+            return operation(*args)
+        except KeyError as error:
+            raise HTTPException(404, "Проект не найден") from error
+        except PermissionError as error:
+            raise HTTPException(403, str(error)) from error
+        except (ProjectConflict, sqlite3.IntegrityError) as error:
+            detail = str(error) if isinstance(error, ProjectConflict) else "Имя проекта уже используется"
+            raise HTTPException(409, detail) from error
+        except (ValueError, RuntimeError) as error:
+            raise HTTPException(400, str(error)) from error
+        except OSError as error:
+            raise HTTPException(409, "Внутренняя папка проекта недоступна") from error
+
+    @app.get("/projects/{project_id}", dependencies=[Depends(authorize)])
+    def project_details(project_id: str):
+        return manage_project(administration.details, project_id)
+
+    @app.patch("/projects/{project_id}", dependencies=[Depends(authorize)])
+    def edit_project(project_id: str, value: ProjectEdit):
+        return manage_project(administration.update, project_id, value)
+
+    @app.post("/projects/{project_id}/archive", dependencies=[Depends(authorize)])
+    def archive_project(project_id: str):
+        return manage_project(administration.archive, project_id, True)
+
+    @app.post("/projects/{project_id}/restore", dependencies=[Depends(authorize)])
+    def restore_project(project_id: str):
+        return manage_project(administration.archive, project_id, False)
+
+    @app.delete("/projects/{project_id}", dependencies=[Depends(authorize)])
+    def delete_project(project_id: str, value: ProjectDeletion):
+        manage_project(administration.delete, project_id, value.name, value.detach)
+        return {"ok": True}
 
     @app.post("/projects/{project_id}/use", dependencies=[Depends(authorize)])
     def use_project(project_id: str) -> dict:
@@ -984,8 +1045,8 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
     @app.post("/projects/{project_id}/changes", dependencies=[Depends(authorize)])
     def apply_changes(project_id: str, decision: SyncDecision) -> dict:
         try:
-            return project_sync(project_id).sync_out(decision.digest,
-                                                       lambda _: decision.approved)
+            with PANEL_PROJECT_LOCK:
+                return project_sync(project_id).sync_out(decision.digest, lambda _: decision.approved)
         except KeyError as error:
             raise HTTPException(404, "Проект не найден") from error
         except (ValueError, RuntimeError) as error:

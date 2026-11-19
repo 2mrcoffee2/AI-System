@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 STATES = frozenset(["queued", "running", "awaiting_approval", "pause_requested", "cancel_requested", "paused", "interrupted", "completed", "failed", "cancelled", "done", "gave_up", "verify_failed", "unverified", "stuck", "budget_steps", "budget_time", "context_exhausted", "error"])
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 _CHANGES: dict[str, int] = {}
 INDEXES = (
     "CREATE INDEX IF NOT EXISTS actions_task ON actions(task_id,status)",
@@ -112,6 +112,9 @@ class Store:
               windows_path TEXT NOT NULL, wsl_path TEXT NOT NULL,
               mode_sync TEXT NOT NULL, privacy TEXT NOT NULL,
               created TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0)""",
+                """CREATE TABLE IF NOT EXISTS project_metadata(
+              project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+              description TEXT NOT NULL DEFAULT '', stack TEXT NOT NULL DEFAULT 'python', preset TEXT NOT NULL DEFAULT '')""",
                 """CREATE TABLE IF NOT EXISTS project_ui_state(
               project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
               section TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(project_id,section))""",
