@@ -32,6 +32,9 @@ def migrate(db):
             user_id TEXT NOT NULL, external_chat TEXT NOT NULL, project_key TEXT NOT NULL,
             kind TEXT NOT NULL, chat_id TEXT NOT NULL REFERENCES chats(id), contact_id TEXT NOT NULL,
             PRIMARY KEY(user_id,external_chat,project_key,kind))""",
+        """CREATE TABLE IF NOT EXISTS telegram_owner_audit(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, body_sha256 TEXT NOT NULL,
+            timestamp TEXT NOT NULL, result TEXT NOT NULL)""",
         """CREATE TABLE IF NOT EXISTS telegram_updates(
             update_id INTEGER PRIMARY KEY, task_id TEXT REFERENCES tasks(id),
             contact_id TEXT NOT NULL, reply_draft TEXT, result_draft TEXT)""",

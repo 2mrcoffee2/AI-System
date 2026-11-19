@@ -157,6 +157,7 @@ class ImagesCfg(BaseModel):
 
 class TelegramCfg(BaseModel):
     enabled: bool = False
+    auto_reply_owner: bool = False
     polling: bool = False
     owner_id: StrictInt | None = Field(default=None, gt=0)
     allowed_ids: list[StrictInt] = Field(default_factory=list)

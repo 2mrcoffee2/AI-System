@@ -14,6 +14,7 @@ from .conversations import History
 from .outbox import Outbox
 from .panel_media import local_ollama
 from .privacy import scan
+from .telegram_owner import deliver_owner
 
 
 def recipient_key(identifier):
@@ -38,11 +39,11 @@ class TelegramBot:
         self.comm = CommStore(worker.data_dir / "communications.sqlite")
         self.outbox = Outbox(self.comm)
 
-    def dispatch(self, update):
+    def dispatch(self, update, *, client=None):
         if not self.cfg.enabled:
             raise PermissionError("Telegram выключен")
         if self.cfg.owner_id is not None or self.cfg.allowed_ids:
-            return self.dispatch_configured(update)
+            return self.dispatch_configured(update, client=client)
         message = update.get("message", {})
         user, external = message.get("from", {}).get("id"), message.get("chat", {}).get("id")
         if user not in self.cfg.allowed_users or external not in self.cfg.allowed_chats:
@@ -125,7 +126,7 @@ class TelegramBot:
                        (str(user), str(external), key, kind, chat["id"], contact_id))
         return chat["id"], contact_id
 
-    def dispatch_configured(self, update):
+    def dispatch_configured(self, update, *, client=None):
         callback_query = update.get("callback_query")
         message = update.get("message") or {}
         if isinstance(callback_query, dict):
@@ -171,30 +172,36 @@ class TelegramBot:
         if not claimed:
             raise ValueError("Обновление уже обработано")
         task_id, callback = None, None
+        template, items = None, []
         if command == "/new":
             from .panel import NewTask
 
             task_id = self.worker.add(NewTask(request=description.strip(), project_id=project_id,
                                                chat_id=dialog, autonomy="ask-always"))
             reply = "Задача поставлена в очередь: " + task_id
+            template, items = "accepted", [(task_id, "queued")]
         elif command in {"/status", "/tasks"}:
             active = {"queued", "running", "awaiting_approval", "cancel_requested"}
-            reply = "\n".join(f"Задача {t['id']} · {t['status']}" for t in tasks
-                              if command == "/tasks" or t["status"] in active) or "Задач нет."
+            items = [(t['id'], t['status']) for t in tasks if command == "/tasks" or t['status'] in active]
+            template = command[1:]
+            reply = "\n".join(f"Задача {identifier} · {status}" for identifier, status in items) or "Задач нет."
         elif command == "/cancel":
             if argument.strip() not in {t["id"] for t in tasks}:
                 raise PermissionError("Можно отменять только свои задачи")
             self.worker.cancel(argument.strip())
             reply = "Отмена запрошена."
+            template = "cancel"
         elif command in {"/approve", "/reject"}:
             reply, callback = self.decide(command, argument, tasks)
         else:
             reply = "/status, /tasks, /new <проект>: <описание>, /cancel <id>, /approve <id>, /reject <id>. Ответы проверяются в Outbox."
-        draft = self.comm.draft(contact, reply, callback=callback)
+        automatic = (template and user == external == self.cfg.owner_id and chat.get("type") == "private"
+                     and deliver_owner(self.cfg, self.store, self.comm, contact, template, items, client=client))
+        draft = "auto" if automatic else self.comm.draft(contact, reply, callback=callback)
         with self.store.connection() as db:
             db.execute("UPDATE telegram_updates SET task_id=?,reply_draft=? WHERE update_id=?",
                        (task_id, draft, identifier))
-        return {"task_id": task_id, "reply_draft": draft}
+        return {"task_id": task_id, "reply_draft": None if automatic else draft}
 
     def decide(self, command, argument, tasks):
         from .panel import ApprovalDecision, ApprovalStale
@@ -221,7 +228,7 @@ class TelegramBot:
             raise ValueError("Разрешение устарело, проверьте действие заново") from error
         return ("Решение принято." if decided else "Действие больше не ожидает решения."), None
 
-    def collect_ready(self):
+    def collect_ready(self, *, client=None):
         with self.store.connection() as db:
             rows = db.execute("SELECT * FROM telegram_updates WHERE task_id IS NOT NULL AND result_draft IS NULL").fetchall()
         count = 0
@@ -236,7 +243,8 @@ class TelegramBot:
                 with self.store.connection() as db:
                     first = db.execute("INSERT OR IGNORE INTO settings VALUES(?,?)",
                                        ("telegram_wait:" + task["id"], "1")).rowcount
-                if first:
+                if first and not deliver_owner(self.cfg, self.store, self.comm, row["contact_id"], "notice",
+                                               [(task["id"], task["status"])], client=client):
                     self.comm.draft(row["contact_id"], "Задача " + task["id"] + " ждёт подтверждения.")
             if task["status"] in {"queued", "running", "awaiting_approval", "cancel_requested"}:
                 continue
@@ -247,7 +255,9 @@ class TelegramBot:
             project = self.worker.projects.show(task["project_id"]) if task["project_id"] else None
             private = project and project["privacy"] != "open"
             if configured:
-                draft = self.comm.draft(row["contact_id"], "Задача " + task["id"] + " · " + task["status"])
+                automatic = deliver_owner(self.cfg, self.store, self.comm, row["contact_id"], "notice",
+                                          [(task["id"], task["status"])], client=client)
+                draft = "auto" if automatic else self.comm.draft(row["contact_id"], "Задача " + task["id"] + " · " + task["status"])
             elif task["kind"] == "image" and task["status"] == "done" and not private:
                 with self.worker.media.workspace(task["id"]).open_file("image.png", "rb") as stream:
                     data = stream.read(5_000_001)
@@ -296,14 +306,14 @@ class TelegramBot:
             count = 0
             for update in data["result"][:10]:
                 try:
-                    self.dispatch(update)
+                    self.dispatch(update, client=client)
                     count += 1
                 except (PermissionError, ValueError, KeyError):
                     pass
                 with self.store.connection() as db:
                     db.execute("INSERT OR REPLACE INTO settings VALUES('telegram_offset',?)",
                                (str(int(update["update_id"]) + 1),))
-            self.collect_ready()
+            self.collect_ready(client=client)
             return count
         except (httpx.HTTPError, ValueError, TypeError, KeyError):
             raise RuntimeError("Не удалось прочитать Telegram updates; секретные детали скрыты") from None

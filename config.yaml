@@ -107,6 +107,7 @@ scheduling:
 # Пресеты по checkpoint только меняют параметры фиксированного графа, узлов не добавляют.
 telegram:
   enabled: false
+  auto_reply_owner: false
   polling: false
   owner_id: null
   allowed_ids: []
