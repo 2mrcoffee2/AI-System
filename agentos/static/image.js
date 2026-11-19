@@ -116,6 +116,8 @@ export function mount(form, work) {
 export function draftSelection() { return {taskId: selected}; }
 export function resetDraft() {
   galleryVersion++;
+  composeVersion++;
+  composing = false;
   clearInterval(poll);
   gallery = []; selected = null;
   for (const url of thumbs.values()) URL.revokeObjectURL(url);
@@ -145,6 +147,7 @@ function buildForm() {
   ui.composeGenerate = el('button', {type: 'button', class: 'btn btn-outline', text: 'Составить и сгенерировать',
     onclick: () => compose(true)});
   ui.composeStatus = el('p', {class: 'hint', role: 'status'});
+  ui.autoCompose = el('input', {id: 'image-auto-compose', type: 'checkbox'});
   ui.safetyWarning = el('p', {class: 'hint', role: 'status'});
   ui.negative = el('textarea', {id: 'image-negative', class: 'short', maxlength: '4000', placeholder: 'размытость, лишние пальцы, текст'});
   ui.size = el('select', {id: 'image-size'},
@@ -176,7 +179,11 @@ function buildForm() {
   ui.notReady = el('div', {class: 'form-card'});
   ui.comfy = el('div', {class: 'form-card'},
     el('label', {class: 'field', for: 'image-description'}, el('span', {text: 'Опишите словами, что хотите'}), ui.description),
-    el('div', {class: 'actions'}, ui.compose, ui.composeGenerate), ui.composeStatus, ui.safetyWarning,
+    el('div', {class: 'actions'}, ui.compose, ui.composeGenerate),
+    el('details', {class: 'more'}, el('summary', {text: 'Настройки изображений'}),
+      el('label', {for: 'image-auto-compose'}, ui.autoCompose, ' Сразу запускать после составления'),
+      el('p', {class: 'hint', text: 'Если включено, «Составить и сгенерировать» ставит проверенный запрос в очередь. Иначе сначала откроется запрос для правки.'})),
+    ui.composeStatus, ui.safetyWarning,
     el('label', {class: 'field', for: 'image-preset'}, el('span', {text: 'Пресет'}), ui.preset),
     ui.presetHint,
     el('label', {class: 'field', for: 'image-negative'}, el('span', {text: 'Что исключить (negative)'}), ui.negative),
@@ -365,6 +372,7 @@ function useHistory(item) {
 
 async function compose(generate) {
   const project = state.projectId, checkpoint = ui.model.value, description = ui.description.value.trim();
+  const version = ++composeVersion, automatic = generate && ui.autoCompose.checked;
   if (!description || !checkpoint) { ui.description.focus(); return; }
   if (generate && !consent?.confirmed) { ui.consent.querySelector('button')?.focus(); return; }
   composing = true;
@@ -372,7 +380,8 @@ async function compose(generate) {
   ui.composeStatus.textContent = 'Составляем запрос локально…';
   try {
     const result = await postJson('/images/compose', {project_id: project, checkpoint, description});
-    if (project !== state.projectId || checkpoint !== ui.model.value || description !== ui.description.value.trim()) return;
+    if (version !== composeVersion || project !== state.projectId || checkpoint !== ui.model.value
+        || description !== ui.description.value.trim()) return;
     ui.prompt.value = result.prompt;
     ui.negative.value = result.negative_prompt;
     if (result.safety_warning) ui.safetyWarning.textContent = result.safety_warning;
@@ -385,15 +394,23 @@ async function compose(generate) {
     ui.preset.value = '';
     renderPresetHint();
     ui.prompt.dispatchEvent(new Event('input', {bubbles: true}));
-    ui.composeStatus.textContent = generate ? 'Проверьте запрос и нажмите «Сгенерировать серию».' : 'Запрос готов к правке.';
-    (generate ? ui.submit : ui.prompt).focus();
+    if (automatic && ui.autoCompose.checked && consent?.confirmed) {
+      ui.composeStatus.textContent = 'Запрос составлен. Ставим серию в очередь.';
+      await submit({preventDefault() {}});
+    } else {
+      ui.composeStatus.textContent = generate ? 'Проверьте запрос и нажмите «Сгенерировать серию».' : 'Запрос готов к правке.';
+      (generate ? ui.submit : ui.prompt).focus();
+    }
   } catch (error) {
-    if (project === state.projectId) ui.composeStatus.textContent = error.message + ' Запрос можно ввести вручную.';
-  } finally { composing = false; updateSubmit(); }
+    if (version === composeVersion && project === state.projectId) {
+      ui.composeStatus.textContent = error.message + ' Запрос можно ввести вручную.';
+    }
+  } finally { if (version === composeVersion) { composing = false; updateSubmit(); } }
 }
 
 async function submit(event) {
   event.preventDefault();
+  if (submitting) return;
   const current = provider();
   const prompt = ui.prompt.value.trim();
   if (!current || !prompt) { ui.prompt.focus(); toast('Опишите изображение', 'error'); return; }
@@ -480,6 +497,8 @@ function renderGallery() {
   const seriesActive = series && gallery.some(item => item.series?.id === series.id && ACTIVE.includes(item.status));
   const params = current?.media_result?.parameters;
   ui.gallery.replaceChildren(head, grid,
+    current ? el('details', {class: 'more'}, el('summary', {text: 'Запрос кадра'}),
+      el('p', {text: current.request})) : null,
     params ? el('details', {class: 'more'}, el('summary', {text: 'Параметры кадра' + (series ? ' · кадр ' + (series.index + 1) + ' из ' + series.size : '')}),
       el('pre', {text: JSON.stringify(params, null, 2)})) : null,
     el('div', {class: 'actions'},
@@ -547,7 +566,7 @@ async function repeat(item, sameSeed) {
   await enqueueSeries(current, item.request, options, count, sameSeed ? seed : null, result.description);
 }
 
-let consent = null, submitting = false, composing = false, consentVersion = 0;
+let consent = null, submitting = false, composing = false, consentVersion = 0, composeVersion = 0;
 
 function updateSubmit() {
   const current = provider();

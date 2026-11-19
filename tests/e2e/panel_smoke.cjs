@@ -202,6 +202,7 @@ async function handle(route, w) {
     return json(route, {id: 'smoke-image'}, 201);
   }
   if (p === '/images/compose') {
+    if (w.composeBlocked) return json(route, {detail: 'Запрос заблокирован проверкой'}, 403);
     if (w.composeOffline) return json(route, {detail: 'Ollama недоступна. Введите запрос вручную.'}, 503);
     return json(route, {prompt: 'lighthouse, fog', negative_prompt: 'blurry', width: 1024, height: 1024, steps: 25});
   }
@@ -315,6 +316,7 @@ async function main() {
   await page.getByRole('button', {name: 'README.md'}).waitFor().then(() => check(true, 'вкладка «Файлы»'), () => check(false, 'вкладка «Файлы»'));
   if (screenshots) { w.codeStatus = 'awaiting_approval'; w.syncApplied = false; await page.reload(); await page.getByText('Требуется подтверждение').waitFor(); }
 
+  await page.locator('#code-request').fill('сохранённый черновик shop');
   // 5. Переключение проектов и разделов.
   await page.getByRole('button', {name: /game-assets/}).click();
   await page.locator('#project-title').filter({hasText: 'game-assets'}).waitFor({timeout: 5000})
@@ -375,6 +377,26 @@ async function main() {
   await page.getByText(/Ollama недоступна/).last().waitFor();
   check(await page.locator('#image-prompt').isEditable(), 'без Ollama доступен ручной ввод');
   w.composeOffline = false;
+  const composeAndGenerate = page.getByRole('button', {name: 'Составить и сгенерировать', exact: true});
+  const imagePosts = () => w.calls.filter(call => call.startsWith('POST /images/tasks')).length;
+  const imageCount = imagePosts();
+  await composeAndGenerate.click();
+  await page.getByText('Проверьте запрос и нажмите «Сгенерировать серию».').waitFor();
+  check(imagePosts() === imageCount, 'без автозапуска запрос остаётся в форме');
+  await page.getByText('Настройки изображений', {exact: true}).click();
+  const auto = page.getByRole('checkbox', {name: 'Сразу запускать после составления'});
+  check(!(await auto.isChecked()), 'автозапуск выключен по умолчанию');
+  for (const enabled of [false, true]) {
+    await auto.setChecked(enabled);
+    w.composeBlocked = true;
+    await composeAndGenerate.click();
+    await page.getByText(/Запрос заблокирован проверкой/).last().waitFor();
+    check(imagePosts() === imageCount, 'срабатывает блокировка при автозапуске ' + (enabled ? 'включён' : 'выключен'));
+  }
+  w.composeBlocked = false;
+  await composeAndGenerate.click();
+  await page.getByText('Серия из 4 кадров поставлена в очередь').waitFor();
+  check(imagePosts() === imageCount + 1, 'автозапуск ставит одну серию в очередь');
   const go = name => page.getByRole('button', {name, exact: true}).click();
   const draftReady = () => page.locator('.form-col-inner[data-section="image"]:not([inert])').waitFor({state: 'attached'});
   const choose = async (name, title) => {
@@ -390,6 +412,7 @@ async function main() {
   check(await words.inputValue() === '', 'проект B не получил описание изображения A');
   await choose(/game-assets/, 'game-assets');
   check(await words.inputValue() === 'маяк проекта A', 'описание A восстановилось после возврата');
+  check(await auto.isChecked(), 'настройка автозапуска восстановлена из черновика проекта');
   await go('Код');
   check(await page.locator('#code-request').inputValue() === 'черновик задачи A', 'текст кода A восстановился');
   await page.waitForTimeout(450);
@@ -421,6 +444,8 @@ async function main() {
   await page.locator('[data-activity="ap1"]').click();
   await page.locator('#approval-title').waitFor();
   check(await page.locator('#project-title').innerText() === 'shop', 'уведомление открыло проект и карточку решения');
+  check(await page.locator('#code-request').inputValue() === 'сохранённый черновик shop',
+    'уведомление восстановило черновик собственного проекта');
   w.activity = false;
   await page.locator('#new-project').click();
   await page.locator('#np-path').fill('D:\\Projects\\temp');
