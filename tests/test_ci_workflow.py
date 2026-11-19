@@ -18,17 +18,17 @@ def test_ci_workflow_keeps_required_jobs_and_images():
                for step in test_job["steps"])
 
     sandbox = workflow["jobs"]["sandbox"]
-    built_tags = {
-        step["with"]["tags"]
+    built_images = {
+        step["with"]["tags"]: step["with"]["file"]
         for step in sandbox["steps"]
         if step.get("uses") == "docker/build-push-action@v6"
     }
-    assert built_tags == {
-        "agentos-sandbox:py",
-        "agentos-sandbox:node",
-        "agentos-sandbox:build-tools",
-        "agentos-sandbox:dotnet",
-        "agentos-sandbox:3d",
+    assert built_images == {
+        "agentos-sandbox:py": "sandbox/Dockerfile",
+        "agentos-sandbox:node": "sandbox/Dockerfile.node",
+        "agentos-sandbox:build-tools": "sandbox/Dockerfile.build-tools",
+        "agentos-sandbox:dotnet": "sandbox/Dockerfile.dotnet",
+        "agentos-sandbox:3d": "sandbox/Dockerfile.3d",
     }
     commands = [step.get("run", "") for step in sandbox["steps"]]
     assert any("agentos sandbox check --all" in command for command in commands)

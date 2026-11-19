@@ -35,7 +35,7 @@ def test_tracked_files_have_expected_executable_modes():
                 has_shebang = False
             if not has_shebang:
                 violations.append(f"{path}: исполняемый Python-файл без shebang")
-        elif file_path.suffix.lower() in {".md", ".yaml", ".json", ".js", ".css", ".html"}:
+        elif file_path.suffix.lower() in {".md", ".yaml", ".yml", ".json", ".js", ".css", ".html"}:
             violations.append(f"{path}: документ или веб-файл исполняемый")
 
     assert not violations, "\n".join(violations)
