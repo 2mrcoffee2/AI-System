@@ -156,6 +156,8 @@ async function handle(route, w) {
   if (p === '/projects/tmp' && method === 'PATCH') { Object.assign(w.temp, route.request().postDataJSON()); return json(route, w.temp); }
   if (p === '/projects/tmp' && method === 'DELETE') { w.temp = null; return json(route, {ok: true}); }
   if (p === '/projects/tmp') return json(route, w.temp);
+  if (p === '/projects/tmp/overview') return json(route, {...w.temp, sync_status: 'копия синхронизирована',
+    counts: {tasks: 0, images: 0}, recent: [], activity_at: null});
   if (p === '/projects/tmp/archive') { w.temp.archived = 1; return json(route, w.temp); }
   if (/^\/projects\/[^/]+\/use$/.test(p)) return json(route, {});
   if (p === '/projects/shop/changes' && method === 'GET') return json(route, w.syncApplied ? {digest: 'd2', changes: []} : syncPlan);
@@ -426,6 +428,10 @@ async function main() {
   await page.locator('#np-name').fill('Временный проект');
   await page.getByRole('button', {name: 'Создать проект', exact: true}).click();
   await page.locator('#project-title').filter({hasText: 'Временный проект'}).waitFor();
+  await page.getByRole('button', {name: 'Обзор', exact: true}).click();
+  await page.getByText('В проекте пока нет задач.', {exact: true}).waitFor();
+  check(await page.locator('#project-overview').isVisible(), 'обзор показывает пустое состояние проекта');
+  await page.getByRole('button', {name: 'Код', exact: true}).click();
   await page.getByRole('button', {name: 'Управление проектом'}).click();
   const manage = page.locator('#manage-project-dialog');
   await manage.getByLabel('Имя', {exact: true}).fill('Переименован');

@@ -5,6 +5,7 @@ import * as code from './code.js';
 import * as scene from './scene.js';
 import * as image from './image.js';
 import {mountProjectAdmin} from './project-admin.js';
+import {mountOverview} from './project-overview.js';
 import * as system from './system.js';
 import {projectDrafts} from './project-drafts.js';
 
@@ -628,6 +629,8 @@ export function setSection(name) {
   if (changed && state.view === 'section') recordDraft(state.section);
   state.section = name;
   state.view = 'section';
+  document.getElementById('project-overview').hidden = true;
+  document.getElementById('overview-button').setAttribute('aria-pressed', 'false');
   sessionStorage.setItem('agentos-section', name);
   for (const button of document.querySelectorAll('#section-switch button')) {
     button.setAttribute('aria-pressed', String(button.dataset.section === name));
@@ -641,7 +644,22 @@ export function setSection(name) {
   emit('section', name);
 }
 
+export function showOverviewView() {
+  if (state.view === 'section') recordDraft(state.section);
+  state.view = 'overview';
+  for (const root of Object.values(roots)) { root.form.hidden = true; root.work.hidden = true; }
+  system.hideView();
+  document.getElementById('project-overview').hidden = false;
+  document.getElementById('overview-button').setAttribute('aria-pressed', 'true');
+  for (const button of document.querySelectorAll('#section-switch button')) button.setAttribute('aria-pressed', 'false');
+  emit('section', 'overview');
+}
+
 export function showSystemView() {
+  document.getElementById('project-overview').hidden = true;
+  document.getElementById('overview-button').setAttribute('aria-pressed', 'false');
+  const form = roots[state.section]?.form;
+  if (form) form.hidden = false;
   state.view = 'system';
   for (const root of Object.values(roots)) root.work.hidden = true;
   closeRail();
@@ -695,6 +713,7 @@ function boot() {
   system.mount(systemRoot, document.getElementById('system-list'));
   activity.mount(document.getElementById('activity'));
   mountProjectAdmin();
+  mountOverview(form, work);
 
   const switcher = document.getElementById('section-switch');
   switcher.addEventListener('click', event => {

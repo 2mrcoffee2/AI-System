@@ -798,6 +798,10 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
     def project_details(project_id: str):
         return manage_project(administration.details, project_id)
 
+    @app.get("/projects/{project_id}/overview", dependencies=[Depends(authorize)])
+    def project_overview(project_id: str):
+        return manage_project(administration.overview, project_id)
+
     @app.patch("/projects/{project_id}", dependencies=[Depends(authorize)])
     def edit_project(project_id: str, value: ProjectEdit):
         return manage_project(administration.update, project_id, value)

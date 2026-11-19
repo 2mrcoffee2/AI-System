@@ -47,3 +47,23 @@ def test_project_management_preserves_windows_and_checks_activity(tmp_path):
         assert [r["action"] for r in db.execute("SELECT action FROM project_audit")] == [
             "privacy_changed", "project_updated", "project_archived", "project_restored", "project_deleted",
         ]
+
+
+def test_overview_exposes_project_local_counts_and_empty_state(tmp_path):
+    app = create_app(FakeRouter(), tmp_path, token="t")
+    client = TestClient(app, headers=HEADERS)
+    worker = app.state.worker
+    with worker.store.connection() as db:
+        for identifier in ("a", "b"):
+            db.execute("INSERT INTO projects VALUES(?,?,?,?,?,?,?,0)",
+                       (identifier, identifier, identifier, str(tmp_path), "direct", "confidential", worker.store.now()))
+    task = worker.enqueue("Кадр", "", "a", "image", {})
+    worker.store.transition(task, "running")
+    worker.store.transition(task, "done")
+    a = client.get("/projects/a/overview").json()
+    b = client.get("/projects/b/overview").json()
+    assert a["counts"] == {"tasks": 1, "images": 1}
+    assert a["recent"][0]["id"] == task and a["activity_at"]
+    assert b["recent"] == [] and b["activity_at"] is None
+    assert b["counts"] == {"tasks": 0, "images": 0}
+    assert client.get("/projects/foreign/overview").status_code == 404

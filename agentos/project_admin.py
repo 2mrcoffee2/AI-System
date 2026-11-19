@@ -68,6 +68,24 @@ class ProjectAdmin:
         return {**project, "detached": project["windows_path"].startswith("detached:"),
                 **(dict(meta) if meta else {"description": "", "stack": "python", "preset": ""})}
 
+    def overview(self, identifier):
+        project = self.details(identifier)
+        with self.store.connection() as db:
+            counts = dict(db.execute("SELECT count(*) AS tasks, "
+                                     "count(CASE WHEN kind='image' AND status='done' THEN 1 END) AS images "
+                                     "FROM tasks WHERE project_id=? AND archived=0", (identifier,)).fetchone())
+            recent = [dict(row) for row in db.execute("""SELECT t.id,t.project_id,t.request,t.kind,t.chat_id,t.status,
+                COALESCE((SELECT timestamp FROM events WHERE task_id=t.id ORDER BY sequence DESC LIMIT 1),t.created) AS updated
+                FROM tasks t WHERE t.project_id=? AND t.archived=0 ORDER BY updated DESC,t.id LIMIT 6""", (identifier,))]
+        sync = "отвязана" if project["detached"] else "прямой доступ"
+        if not project["detached"] and project["mode_sync"] == "mirror":
+            try:
+                sync = "ожидает переноса" if self.sync(project).plan()["changes"] else "копия синхронизирована"
+            except (ValueError, RuntimeError, OSError):
+                sync = "копия недоступна"
+        return {**project, "counts": counts, "recent": recent, "activity_at": recent[0]["updated"] if recent else None,
+                "sync_status": sync}
+
     def update(self, identifier, value):
         name = value.name.strip()
         if not re.fullmatch(r"[^/\\\x00-\x1f]{1,100}", name):
