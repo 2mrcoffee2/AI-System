@@ -603,12 +603,14 @@ async function main() {
   await page.locator('#project-title').filter({hasText: 'Переименован'}).waitFor();
   await page.getByRole('button', {name: 'Управление проектом'}).click();
   const saveProject = manage.getByRole('button', {name: 'Сохранить проект'});
+  await manage.waitFor({state: 'visible'});
   await manage.getByLabel('Синхронизация').selectOption('direct');
   await exerciseDialog(page, w, saveProject, 'Изменение проекта', 'PATCH /projects/tmp',
     'Синхронизация: mirror → direct');
   check(w.temp.mode_sync === 'direct' && w.temp.confirm_sync, 'подтверждён точный режим синхронизации');
   await manage.waitFor({state: 'hidden'});
   await page.getByRole('button', {name: 'Управление проектом'}).click();
+  await manage.waitFor({state: 'visible'});
   await manage.getByLabel('Приватность').selectOption('open');
   await exerciseDialog(page, w, saveProject, 'Изменение проекта', 'PATCH /projects/tmp',
     'Приватность: confidential → open');
