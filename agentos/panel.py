@@ -285,9 +285,17 @@ class PanelWorker:
     def counts(self) -> dict:
         """Число задач по активным состояниям во всех проектах."""
         with self.store.connection() as db:
-            rows = db.execute("SELECT status, COUNT(*) AS count FROM tasks WHERE archived=0 AND status IN "
-                              "('queued','running','awaiting_approval','cancel_requested') GROUP BY status")
-            return {row["status"]: row["count"] for row in rows}
+            rows = db.execute("SELECT id,status FROM tasks WHERE archived=0 AND status IN "
+                              "('queued','running','awaiting_approval','cancel_requested')").fetchall()
+            counts: dict[str, int] = {}
+            for row in rows:
+                status = row["status"]
+                if status == "running":
+                    event = db.execute(GPU_WAIT_SQL, (row["id"],)).fetchone()
+                    if event and json.loads(event[0]).get("stage") == "gpu_wait":
+                        status = "blocked"
+                counts[status] = counts.get(status, 0) + 1
+            return counts
 
     def health(self) -> dict:
         alive = self.thread is not None and self.thread.is_alive()
@@ -504,7 +512,8 @@ class PanelWorker:
                          name="agentos-prewarm").start()
 
     def store_prewarm(self, task_id: str, role: str) -> None:
-        done, reason = self.planner.prewarm(role)
+        with self.gpu.idle_image_lock() as idle:
+            done, reason = (self.planner.prewarm(role) if idle else (False, "видеопамять занята"))
         with self.store.connection() as db:
             self.store._event(db, task_id, "prewarm", {"role": role, "done": done, "reason": reason})
 
@@ -955,6 +964,7 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             return {**task, "approvals": [], "current_action": media_stage, "report": None,
                     "media_result": worker.media.result(task_id), "progress": progress,
                     "series": worker.media.series(task_id),
+                    "art_review": worker.media.latest(task_id, "art_review") if task["kind"] == "image" else None,
                     "backend_cancellation": worker.media.latest(task_id, "comfy_cancel")}
         root = worker.data_dir / "projects" / task_id
         report = None

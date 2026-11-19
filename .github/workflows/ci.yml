@@ -106,6 +106,14 @@ jobs:
           push: false
           cache-from: type=gha,scope=sandbox-3d
           cache-to: type=gha,mode=max,scope=sandbox-3d
+      - name: Освободить место после сборки образов
+        run: |
+          set -o pipefail
+          df -h | tee ci-logs/disk-before.txt
+          docker buildx prune --all --force | tee ci-logs/buildx-prune.txt
+          docker system df | tee ci-logs/docker-disk.txt
+          df -h | tee ci-logs/disk-after.txt
+          df -i | tee ci-logs/inodes-after.txt
       - name: Проверка всех образов
         run: |
           set -o pipefail

@@ -461,7 +461,7 @@ export async function refreshQueue() {
     state.worker = worker;
     const counts = worker.counts || {};
     const running = (counts.running || 0) + (counts.cancel_requested || 0);
-    const parts = [running + ' выполняется', (counts.queued || 0) + ' ждут'];
+    const parts = [running + ' выполняется', ((counts.queued || 0) + (counts.blocked || 0)) + ' ждут'];
     if (counts.awaiting_approval) parts.push(counts.awaiting_approval + ' ждёт решения');
     parts.push(worker.alive ? 'один проект — одна задача записи' : 'worker остановлен, перезапустите панель');
     text.textContent = parts.join(' · ');
@@ -740,7 +740,11 @@ function boot() {
   setInterval(() => { if (state.connected) refreshQueue(); }, 4000);
   setInterval(async () => {
     if (!state.connected) return;
-    try { await loadProjects(); renderTopbar(); } catch { /* сообщит api() */ }
+    try {
+      const previous = state.projectId;
+      await loadProjects(); renderTopbar();
+      if (state.projectId !== previous) await changeProjectView();
+    } catch { /* сообщит api() */ }
   }, 15000);
   connect();
 }

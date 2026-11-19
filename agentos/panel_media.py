@@ -158,11 +158,11 @@ class PanelMedia:
         confirmed = ArtConsent(self.worker.store).confirmed(project_id) if needs_consent else True
         validate_art_request(prompt, confirmed, has_reference=has_reference)
 
-    def review_art(self, prompt, cancel=None):
+    def review_art(self, prompt, cancel=None, on_wait=None):
         router = self.worker.router
         if not isinstance(router, Router) or not local_ollama(router) or "small" not in router.cfg.roles:
             return OFFLINE_WARNING
-        with self.worker.gpu.model_work(cancel=cancel):
+        with self.worker.gpu.model_work(cancel=cancel, on_wait=on_wait):
             return review(router, prompt)
 
     def compose(self, value: ComposeImageInput) -> dict:
@@ -252,7 +252,12 @@ class PanelMedia:
             if adapter.external and adapter.destination != job.get("destination"):
                 raise PermissionError("Адрес провайдера изменился. Нужно новое согласие.")
             self.check_art(task["request"], task["project_id"], adapter, reference is not None)
-            warning = self.review_art(task["request"], cancel)
+            try:
+                warning = self.review_art(task["request"], cancel, on_wait=lambda reason: self.event(
+                    task_id, "stage", {"stage": "gpu_wait", "reason": reason}))
+            except PermissionError as error:
+                self.event(task_id, "art_review", {"blocked": str(error)})
+                raise
             if warning:
                 self.event(task_id, "art_review", {"warning": warning})
             local = not adapter.external
@@ -530,7 +535,7 @@ def media_routes(worker, authorize):
         try:
             adapter = await run_in_threadpool(media.image_provider, value.model_dump(), selected_project, reference)
             media.check_art(value.prompt, value.project_id, adapter, reference is not None)
-            warning = await run_in_threadpool(media.review_art, value.prompt)
+
             if hasattr(adapter, "generate_job"):
                 value.options = await run_in_threadpool(adapter.validate, value.options)
             elif value.options:
@@ -544,8 +549,7 @@ def media_routes(worker, authorize):
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
         if value.series == 1:
-            result = enqueue("image", value, reference, destination=adapter.destination)
-            return {**result, **({"safety_warning": warning} if warning else {})}
+            return enqueue("image", value, reference, destination=adapter.destination)
         if "seed" not in value.options:
             raise HTTPException(422, "Серия поддерживается только для провайдера с seed (ComfyUI)")
         series_id, base, ids = uuid.uuid4().hex, int(value.options["seed"]), []
@@ -556,8 +560,7 @@ def media_routes(worker, authorize):
             options = frame.model_dump(exclude={"prompt", "project_id", "reference", "mime"})
             options.update(frame_options, destination=adapter.destination)
             ids.append(worker.enqueue(frame.prompt, "", frame.project_id, "image", options, reference))
-        return {"id": ids[0], "ids": ids, "series_id": series_id,
-                **({"safety_warning": warning} if warning else {})}
+        return {"id": ids[0], "ids": ids, "series_id": series_id}
 
     @routes.get("/art-consent")
     def art_consent(project_id: str | None = None):

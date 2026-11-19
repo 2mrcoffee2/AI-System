@@ -67,3 +67,30 @@ def test_overview_exposes_project_local_counts_and_empty_state(tmp_path):
     assert b["recent"] == [] and b["activity_at"] is None
     assert b["counts"] == {"tasks": 0, "images": 0}
     assert client.get("/projects/foreign/overview").status_code == 404
+
+
+@pytest.mark.security
+def test_pending_mirror_changes_block_delete_and_switch(tmp_path, monkeypatch):
+    from agentos.project import ProjectRegistry
+    from agentos.project_sync import ProjectSync
+
+    app = create_app(FakeRouter(), tmp_path / "data", token="t")
+    client = TestClient(app, headers=HEADERS)
+    worker = app.state.worker
+    source = tmp_path / "windows"
+    source.mkdir()
+    (source / "keep.txt").write_text("исходник", encoding="utf-8")
+    folder = worker.data_dir / "projects" / "p"
+    work = folder / "work"
+    ProjectSync(source, work, folder).sync_in()
+    monkeypatch.setattr("agentos.project_admin.to_wsl_path", lambda *args, **kwargs: source)
+    monkeypatch.setattr(ProjectRegistry, "allowed_roots", lambda _: [tmp_path])
+    with worker.store.connection() as db:
+        db.execute("INSERT INTO projects VALUES(?,?,?,?,?,?,?,0)",
+                   ("p", "Проект", "D:\\project", str(work), "mirror", "confidential", worker.store.now()))
+    (work / "keep.txt").write_text("неподтверждённая правка", encoding="utf-8")
+    assert client.request("DELETE", "/projects/p", json={"name": "Проект"}).status_code == 409
+    edit = {"name": "Проект", "mode_sync": "direct", "privacy": "confidential", "confirm_sync": True}
+    assert client.patch("/projects/p", json=edit).status_code == 409
+    assert (source / "keep.txt").read_text(encoding="utf-8") == "исходник"
+    assert (work / "keep.txt").read_text(encoding="utf-8") == "неподтверждённая правка"

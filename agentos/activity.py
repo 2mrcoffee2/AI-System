@@ -11,6 +11,19 @@ from .task_view import public_status
 
 def waiting(worker, task, stage=None, queue=None):
     if stage and stage.get("stage") == "gpu_wait":
+        from .task_view import GPU_WAIT_SQL
+
+        with worker.store.connection() as db:
+            candidates = db.execute("""SELECT t.id,t.project_id,t.kind,t.status,p.name FROM tasks t
+                LEFT JOIN projects p ON p.id=t.project_id WHERE t.id!=? AND t.status='running'
+                AND (t.kind='image')!=? ORDER BY t.created,t.id""", (task["id"], task["kind"] == "image")).fetchall()
+            for owner in candidates:
+                event = db.execute(GPU_WAIT_SQL, (owner["id"],)).fetchone()
+                if event and json.loads(event[0]).get("stage") == "gpu_wait":
+                    continue
+                project = owner["name"] or "Без проекта"
+                return {"code": "gpu", "text": f"Ждёт видеокарту: задача {owner['id'][:8]} в проекте «{project}»",
+                        "blocker": dict(owner)}
         return {"code": "gpu", "text": "Ждёт видеокарту. " + stage.get("reason", ""), "blocker": None}
     if not queue:
         return None
@@ -46,7 +59,8 @@ def snapshot(worker):
                  AND component='state' AND json_extract(payload,'$.status')='running'),0)
              ORDER BY sequence DESC LIMIT 1) AS stage,
             (SELECT payload FROM actions WHERE task_id=t.id AND status='running' ORDER BY rowid DESC LIMIT 1) AS action
-            FROM tasks t LEFT JOIN projects p ON p.id=t.project_id WHERE t.archived=0 """
+            FROM tasks t LEFT JOIN projects p ON p.id=t.project_id
+            WHERE t.archived=0 AND (t.project_id IS NULL OR p.archived=0 OR p.id IS NULL) """
         active_states = "('queued','running','awaiting_approval','pause_requested','cancel_requested')"
         active = db.execute(columns + f"AND t.status IN {active_states} ORDER BY t.created,t.id").fetchall()
         recent = db.execute(columns + f"AND t.status NOT IN {active_states} ORDER BY updated DESC,t.created DESC LIMIT 12").fetchall()

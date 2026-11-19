@@ -156,3 +156,18 @@ CLI сейчас содержит `run`, `run-report`, `eval`, `queue`, `skills`
 | T19.12 Tool-Forge: версии и проверка | да, c799ff8 | tests/test_tool_versions.py, tests/test_forge.py | 6 инструментов проверены в Docker: агент 2026-11-19 |
 | T19.13 Telegram на подставном API | да, 544e839 | tests/test_telegram_mock_api.py (security) | нет (подставной API) — человек с настоящим ботом |
 | T19.14 подтверждения | да, 252aa89 (до S19) | tests/test_panel_api.py, tests/test_conversations.py, tests/test_engine.py | нет — человек |
+
+## S20. Прозрачность очереди и управление проектами
+
+| Задача | Реализовано | Протестировано | Проверено вживую |
+| --- | --- | --- | --- |
+| T20.1 Ресурсы при подтверждении | Да | tests/test_s20_queue.py, tests/test_gpu_lock.py | Владелец |
+| T20.2 Центр активности | Да | tests/test_s20_queue.py, браузерный смоук | Владелец |
+| T20.3 Управление проектами | Да | tests/test_project_admin.py, браузерный смоук | Владелец |
+| T20.4 Изоляция черновиков | Проверена реализация H.4 | tests/test_project_ui_state.py, tests/e2e/project_drafts.cjs, браузерный смоук | Владелец |
+| T20.5 Обзор проекта | Да | tests/test_project_admin.py, браузерный смоук | Владелец |
+| T20.6 Состояния и время кадра | Да | tests/test_task_view_s20.py, браузерный смоук | Владелец |
+| T20.7 Решения владельца | Да | tests/test_s20_pony.py, tests/test_s20_art_review.py, tests/test_scheduling.py, tests/test_tool_forge.py, tests/test_mesh_checks.py | Владелец |
+| T20.8 Документация и приёмка | Да | check_state.py и проверки чистого клона | GitHub после пуша владельца |
+| T20.9 Автоответы в Telegram | Да, по умолчанию выключены | tests/test_telegram_auto_owner.py с MockTransport | Владелец |
+| T20.10 Автозапуск кадра | Да, по умолчанию выключен | браузерный смоук и тесты API изображений | Владелец |

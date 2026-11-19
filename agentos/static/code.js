@@ -65,8 +65,10 @@ export function resetDraft() {
   renderAll(); renderTabs(); renderSync();
 }
 export function restoreDraft(value) {
-  if (!('code-stack' in value) && state.stacks?.stacks.some(stack => stack.name === currentProject()?.stack)) {
-    ui.stack.value = currentProject().stack;
+  ui.projectStack = 'code-stack' in value ? null : currentProject()?.stack;
+  if ([...ui.stack.options].some(option => option.value === ui.projectStack)) {
+    ui.stack.value = ui.projectStack;
+    ui.projectStack = null;
     updateStackHint();
   }
   tab = TABS.some(([key]) => key === value.tab) ? value.tab : 'report';
@@ -139,7 +141,9 @@ async function loadStacks() {
     const previous = ui.stack.value;
     state.stacks = registry;
     ui.stack.replaceChildren(...registry.stacks.map(item => el('option', {value: item.name, text: item.title})));
-    ui.stack.value = registry.stacks.some(item => item.name === previous) ? previous : registry.default;
+    const desired = ui.projectStack || previous;
+    ui.stack.value = registry.stacks.some(item => item.name === desired) ? desired : registry.default;
+    ui.projectStack = null;
     if (registry.unity?.version && ui.unityVersion.value === '2022.3') ui.unityVersion.value = registry.unity.version;
     applyDraftChoices('code');
   } catch { /* старый backend без /stacks: остаётся стек по умолчанию */ }

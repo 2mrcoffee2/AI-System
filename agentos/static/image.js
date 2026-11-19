@@ -497,6 +497,7 @@ function renderGallery() {
   const seriesActive = series && gallery.some(item => item.series?.id === series.id && ACTIVE.includes(item.status));
   const params = current?.media_result?.parameters;
   ui.gallery.replaceChildren(head, grid,
+    current?.art_review?.warning ? el('p', {class: 'hint', text: current.art_review.warning}) : null,
     current ? el('details', {class: 'more'}, el('summary', {text: 'Запрос кадра'}),
       el('p', {text: current.request})) : null,
     params ? el('details', {class: 'more'}, el('summary', {text: 'Параметры кадра' + (series ? ' · кадр ' + (series.index + 1) + ' из ' + series.size : '')}),
@@ -548,7 +549,8 @@ function tile(item) {
     frame.append(el('span', {class: 'hint', text: statusLabel(status)}));
     if (status === 'running') frame.append(progress);
   } else {
-    caption = FAILED.includes(item.status) ? 'ошибка' + (item.error_type ? ' · ' + item.error_type : '') : statusLabel(item.status);
+    caption = item.art_review?.blocked || (FAILED.includes(item.status)
+      ? 'ошибка' + (item.error_type ? ' · ' + item.error_type : '') : statusLabel(item.status));
     frame.append(el('span', {class: 'hint', text: item.status === 'done' ? 'файл удалён' : statusLabel(item.status)}));
   }
   return el('button', {type: 'button', class: 'tile', 'aria-pressed': String(item.id === selected),

@@ -148,13 +148,20 @@ class TaskService:
         ollama = getattr(getattr(getattr(self.router, "cfg", None), "ollama", None), "base_url", None)
         resume = kwargs.get("resume")
 
+        waited = False
+
         def waiting(reason):
+            nonlocal waited
+            waited = True
             if resume:
                 with self.store.connection() as db:
                     self.store._event(db, resume, "gpu_wait", {"reason": reason})
 
         gpu = GpuCoordinator(self.root, ollama)
         with gpu.model_work(on_wait=waiting, cancel=kwargs.get("cancel_event")):
+            if waited and resume:
+                with self.store.connection() as db:
+                    self.store._event(db, resume, "stage", {"stage": "model"})
             task = self._run(*args, **kwargs)
         if resume and kwargs.get("confirm") and self.store.task(task)["status"] == "awaiting_approval":
             self._release_paused_model(gpu)
