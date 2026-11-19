@@ -150,3 +150,7 @@ bash, подбирающий осиротевшие процессы), зате�
 Шесть инструментов репозитория проверены этой командой (тесты прошли в
 `agentos-sandbox:py`) и получили отпечатки. Пределы по умолчанию: 300 с на вызов
 (не больше `sandbox.max_timeout_s`) и 256 КБ ответа.
+
+## CI: сборка Docker-образов
+
+Workflow собирает каждый образ отдельным вызовом `docker/build-push-action` с `load: true` и независимым кэшем `type=gha`. Это использует штатный кэш GitHub Actions и оставляет образы загруженными в локальный Docker daemon для `agentos sandbox check --all` и интеграционных тестов. CLI `agentos sandbox build --all` не используем в CI: он вызывает обычный `docker build` без экспорта/восстановления кэша GHA. Образ 3D включён, потому что `integration_tests/test_mesh_checks.py` проверяет его в обязательном docker-наборе.

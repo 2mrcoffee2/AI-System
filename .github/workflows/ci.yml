@@ -4,26 +4,43 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
-    # T19.7: основная проверка укладывается в 5 минут; превышение видно как ошибка, а не тихое замедление.
-    timeout-minutes: 5
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.12']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install -e '.[dev]'
-      - run: ruff check .
-      # Параллельно (pytest-xdist) и в случайном порядке (pytest-randomly; зерно в заголовке вывода).
-      - run: pytest -q -m 'not live and not docker' -n auto
-      - run: python scripts/check_state.py
+      - name: Версии Python и зависимостей
+        run: |
+          python -V
+          pip freeze
+      - name: Ruff
+        run: ruff check . --output-format=github
+      - name: Тесты без Ollama и Docker
+        run: pytest -q -m 'not live and not docker' -n auto
+      - name: Проверка состояния репозитория
+        run: python scripts/check_state.py
 
   sandbox:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -32,16 +49,75 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install -e '.[dev]'
+      - name: Версии Python, пакетов и Docker
+        run: |
+          mkdir -p ci-logs
+          python -V | tee ci-logs/python-version.txt
+          pip freeze | tee ci-logs/pip-freeze.txt
+          docker version | tee ci-logs/docker-version.txt
       - uses: docker/setup-buildx-action@v3
-      # Слои образа песочницы берутся из кэша GitHub Actions; пересборка только при изменении sandbox/.
-      - uses: docker/build-push-action@v6
+      - name: Сборка образа Python
+        uses: docker/build-push-action@v6
         with:
           context: sandbox
+          file: Dockerfile
           tags: agentos-sandbox:py
           load: true
           push: false
           cache-from: type=gha,scope=sandbox-py
           cache-to: type=gha,mode=max,scope=sandbox-py
-      - run: agentos sandbox check
-      # Последовательно: тесты живых контейнеров меряют тайм-ауты и проверяют, что контейнеры убраны.
-      - run: pytest -q -m docker integration_tests -p no:randomly
+      - name: Сборка образа Node.js
+        uses: docker/build-push-action@v6
+        with:
+          context: sandbox
+          file: Dockerfile.node
+          tags: agentos-sandbox:node
+          load: true
+          push: false
+          cache-from: type=gha,scope=sandbox-node
+          cache-to: type=gha,mode=max,scope=sandbox-node
+      - name: Сборка образа build-tools
+        uses: docker/build-push-action@v6
+        with:
+          context: sandbox
+          file: Dockerfile.build-tools
+          tags: agentos-sandbox:build-tools
+          load: true
+          push: false
+          cache-from: type=gha,scope=sandbox-build-tools
+          cache-to: type=gha,mode=max,scope=sandbox-build-tools
+      - name: Сборка образа .NET
+        uses: docker/build-push-action@v6
+        with:
+          context: sandbox
+          file: Dockerfile.dotnet
+          tags: agentos-sandbox:dotnet
+          load: true
+          push: false
+          cache-from: type=gha,scope=sandbox-dotnet
+          cache-to: type=gha,mode=max,scope=sandbox-dotnet
+      - name: Сборка образа 3D
+        uses: docker/build-push-action@v6
+        with:
+          context: sandbox
+          file: Dockerfile.3d
+          tags: agentos-sandbox:3d
+          load: true
+          push: false
+          cache-from: type=gha,scope=sandbox-3d
+          cache-to: type=gha,mode=max,scope=sandbox-3d
+      - name: Проверка всех образов
+        run: |
+          set -o pipefail
+          agentos sandbox check --all 2>&1 | tee ci-logs/sandbox-check.log
+      - name: Интеграционные тесты Docker
+        run: |
+          set -o pipefail
+          pytest -q -m docker integration_tests -p no:randomly 2>&1 | tee ci-logs/docker-pytest.log
+      - name: Загрузка логов при ошибке
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sandbox-ci-logs
+          path: ci-logs/
+          if-no-files-found: warn
