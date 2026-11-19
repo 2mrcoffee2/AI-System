@@ -31,7 +31,7 @@ def test_forge_writes_tests_before_implementation(tmp_path):
 
     registry = GeneratedRegistry(tmp_path / "generated", tmp_path / "index.sqlite", FakeModel())
     ws = Workspace(tmp_path / "work")
-    manifest = ToolManifest(name="sample", version="0.1.0", description="пример",
+    manifest = ToolManifest(name="sample", version="0.1.0", description="пример инструмента",
                             input_schema={"type": "object"}, output_schema={"type": "object"})
     order = []
 

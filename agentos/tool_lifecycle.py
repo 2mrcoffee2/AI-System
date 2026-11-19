@@ -10,6 +10,7 @@ from pathlib import Path
 
 import yaml
 
+from .forge import load_generated_tool
 from .generated_registry import GeneratedRegistry
 from .state import Store
 from .tools.base import ToolError
@@ -42,7 +43,7 @@ class ToolLifecycle:
         self._git("commit", "--only", "-m", f"tool {name}: {action}", "--", relative)
 
     def _set_status(self, name: str, status: str) -> None:
-        manifest = self.registry.manifests[name]
+        manifest = load_generated_tool(self.registry.directory / name)
         path = self.registry.directory / name / "manifest.yaml"
         original = path.read_text(encoding="utf-8")
         updated = manifest.model_copy(update={"status": status})
@@ -57,6 +58,8 @@ class ToolLifecycle:
             raise
 
     def promote(self, name: str, confirm: Callable[[str], bool], min_successes: int = 3) -> None:
+        if name in self.registry.unverified:
+            raise ToolError(f"Инструмент не включён: {self.registry.unverified[name]}")
         manifest = self.registry.manifests.get(name)
         if manifest is None or manifest.status != "experimental":
             raise ToolError("Повысить можно только экспериментальный инструмент")
@@ -67,9 +70,15 @@ class ToolLifecycle:
         self._set_status(name, "trusted")
 
     def revoke(self, name: str) -> None:
-        if name not in self.registry.manifests:
+        """Отключить инструмент. Файлы и история версий остаются: завершённые задачи и их журнал не меняются."""
+        if name not in self.registry.manifests and name not in self.registry.unverified:
             raise ToolError("Инструмент не найден")
         self._set_status(name, "revoked")
+
+    def verify(self, name: str, forge) -> None:
+        """Перепроверить инструмент (ToolForge.verify) и сохранить отпечаток отдельным коммитом."""
+        verified = forge.verify(name)
+        self._commit(name, f"проверен {verified.version}")
 
     def rollback(self, name: str, ref: str) -> None:
         if not REF_RE.fullmatch(ref) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", name):

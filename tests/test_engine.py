@@ -277,9 +277,13 @@ def test_find_tool_exposes_only_selected_generated_schema(tmp_path):
     directory = tmp_path / "tools" / "generated" / "sample_tool"
     (directory / "tests").mkdir(parents=True)
     (directory / "main.py").write_text("print('{}')")
+    from agentos.forge import tool_digest
+
+    # T19.12: в модель попадает только проверенный инструмент с внятным описанием.
     (directory / "manifest.yaml").write_text(
-        "name: sample_tool\nversion: 0.1.0\ndescription: parser\n"
-        "input_schema: {type: object}\noutput_schema: {type: object}\n")
+        "name: sample_tool\nversion: 0.1.0\ndescription: parser of log files\n"
+        "input_schema: {type: object}\noutput_schema: {type: object}\n"
+        f"verified_sha256: {tool_digest(directory)}\nverified_version: 0.1.0\n")
     script = iter([
         {"role": "assistant", "content": "план"},
         {"role": "assistant", "content": "", "tool_calls": [{"function": {

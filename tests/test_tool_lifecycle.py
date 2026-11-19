@@ -3,6 +3,7 @@ import subprocess
 import pytest
 
 from agentos import tool_lifecycle as lifecycle_module
+from agentos.forge import tool_digest
 from agentos.generated_registry import GeneratedRegistry
 from agentos.state import Store
 from agentos.tool_lifecycle import ToolLifecycle
@@ -19,8 +20,9 @@ def test_promotion_requires_uses_and_human_confirmation(tmp_path, monkeypatch):
     (directory / "tests").mkdir(parents=True)
     (directory / "main.py").write_text("print('{}')")
     (directory / "manifest.yaml").write_text(
-        "name: sample\nversion: 0.1.0\ndescription: пример\n"
-        "input_schema: {type: object}\noutput_schema: {type: object}\n", encoding="utf-8")
+        "name: sample\nversion: 0.1.0\ndescription: пример инструмента\n"
+        "input_schema: {type: object}\noutput_schema: {type: object}\n"
+        f"verified_sha256: {tool_digest(directory)}\nverified_version: 0.1.0\n", encoding="utf-8")
     store = Store(tmp_path / "state.sqlite")
     registry = GeneratedRegistry(root, tmp_path / "index.sqlite", Fake())
     registry.load_all()

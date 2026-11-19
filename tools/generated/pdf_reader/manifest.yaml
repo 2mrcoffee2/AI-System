@@ -3,8 +3,20 @@ version: 0.1.0
 description: Извлекать текст страниц PDF-файла
 input_schema:
   type: object
-  properties: {path: {type: string}}
-  required: [path]
-output_schema: {type: object}
-rights: {network: false, files: [$path]}
+  properties:
+    path:
+      type: string
+  required:
+  - path
+output_schema:
+  type: object
+rights:
+  network: false
+  files:
+  - $path
+limits:
+  timeout_s: 300
+  max_output_kb: 256
 status: experimental
+verified_sha256: e516887ab1f551983d3d92abf84ad4b79a3059bda2e8dccdc4a930800a91faee
+verified_version: 0.1.0

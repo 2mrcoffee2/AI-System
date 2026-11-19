@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -42,16 +43,31 @@ class ToolRights(BaseModel):
         return values
 
 
+class ToolLimits(BaseModel):
+    """T19.12: пределы одного вызова; итог — не больше sandbox.max_timeout_s."""
+    model_config = ConfigDict(extra="forbid")
+
+    # Раньше вызов ограничивал только sandbox.max_timeout_s (1800 с); 300 с хватает архивам и PDF.
+    timeout_s: int = Field(default=300, ge=1, le=600)
+    max_output_kb: int = Field(default=256, ge=1, le=4096)
+
+
 class ToolManifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
-    version: str
-    description: str = Field(min_length=1)
+    # T19.12: версия семантическая; после изменения кода её нужно повысить перед проверкой.
+    version: str = Field(pattern=r"^\d+\.\d+\.\d+$")
+    # Описание видит модель при выборе инструмента: не пустая отписка и не простыня.
+    description: str = Field(min_length=10, max_length=500)
     input_schema: dict
     output_schema: dict
     rights: ToolRights = Field(default_factory=ToolRights)
+    limits: ToolLimits = Field(default_factory=ToolLimits)
     status: Literal["experimental", "trusted", "revoked"] = "experimental"
+    # Отпечаток main.py и тестов, прошедших статическую проверку и тесты в Docker, и их версия.
+    verified_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    verified_version: str | None = None
 
     @field_validator("name")
     @classmethod
@@ -66,6 +82,27 @@ class ToolManifest(BaseModel):
         if not value or "type" not in value:
             raise ValueError("Нужна JSON-схема с полем type")
         return value
+
+
+def tool_digest(directory: str | Path) -> str:
+    """Отпечаток кода инструмента: main.py и все файлы tests/ (пути и содержимое)."""
+    root = Path(directory)
+    digest = hashlib.sha256()
+    files = [root / "main.py", *sorted(path for path in (root / "tests").rglob("*")
+                                       if path.is_file() and "__pycache__" not in path.parts)]
+    for path in files:
+        digest.update(path.relative_to(root).as_posix().encode("utf-8") + b"\0")
+        digest.update(path.read_bytes() + b"\0")
+    return digest.hexdigest()
+
+
+def verification_problem(directory: str | Path, manifest: ToolManifest) -> str | None:
+    """Почему инструмент нельзя включать: None — код совпадает с проверенным."""
+    if not manifest.verified_sha256:
+        return f"не проверен: agentos tools verify {manifest.name}"
+    if tool_digest(directory) != manifest.verified_sha256:
+        return f"код изменён после проверки: повысьте version и выполните agentos tools verify {manifest.name}"
+    return None
 
 
 def load_generated_tool(directory: str | Path) -> ToolManifest:
@@ -95,6 +132,9 @@ def run_generated_tool(directory: str | Path, ws: Workspace, sandbox_cfg, argume
     manifest = load_generated_tool(directory)
     if manifest.status == "revoked":
         raise ToolError("Инструмент отозван")
+    problem = verification_problem(directory, manifest)
+    if problem:
+        raise ToolError(f"Инструмент {manifest.name} {problem}")
     if manifest.input_schema.get("type") != "object" or manifest.output_schema.get("type") != "object":
         raise ToolError("Инструмент должен принимать и возвращать JSON-объект.")
     required = manifest.input_schema.get("required", [])
@@ -111,10 +151,15 @@ def run_generated_tool(directory: str | Path, ws: Workspace, sandbox_cfg, argume
             allowed_files.append(value)
         else:
             allowed_files.append(entry)
+    timeout = min(manifest.limits.timeout_s, sandbox_cfg.max_timeout_s)
     result = executor.run_tool_json(Path(directory), json.dumps(arguments, ensure_ascii=False),
-                                    sandbox_cfg.max_timeout_s, allowed_files)
-    if result.exit_code != 0 or result.timed_out:
+                                    timeout, allowed_files)
+    if result.timed_out:
+        raise ToolError(f"Инструмент не уложился в {timeout} с (limits.timeout_s)")
+    if result.exit_code != 0:
         raise ToolError(f"Инструмент завершился с кодом {result.exit_code}: {result.stderr[:400]}")
+    if len(result.stdout.encode("utf-8")) > manifest.limits.max_output_kb * 1024:
+        raise ToolError(f"Ответ инструмента больше {manifest.limits.max_output_kb} КБ (limits.max_output_kb)")
     try:
         output = json.loads(result.stdout)
     except json.JSONDecodeError as error:

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from .forge import ToolManifest
+from .forge import ToolManifest, load_generated_tool, tool_digest
 from .generated_registry import GeneratedRegistry
 from .tools import DockerExecutor, Workspace
 from .tools.base import ToolError
@@ -19,14 +19,19 @@ from .tools.base import ToolError
 BANNED_IMPORTS = {"subprocess", "socket", "requests", "httpx", "urllib", "ftplib",
                   "smtplib", "ctypes", "importlib", "pickle", "marshal", "os"}
 BANNED_CALLS = {"eval", "exec", "compile", "__import__"}
+# T19.12: тесты инструмента запускают main.py отдельным процессом, как его вызывает Agent-OS
+# (JSON в stdin, JSON из stdout). Тесты выполняются только в Docker без сети и без проекта,
+# поэтому в них разрешён ровно один модуль сверх общего правила — subprocess. main.py — по-прежнему строго.
+TEST_ALLOWED_IMPORTS = frozenset({"subprocess"})
 
 
-def scan_generated_source(source: str) -> None:
+def scan_generated_source(source: str, *, allowed: frozenset[str] = frozenset()) -> None:
     """Отклонить опасные импорты и динамическое выполнение до запуска в Docker."""
     try:
         tree = ast.parse(source)
     except SyntaxError as error:
         raise ToolError(f"Синтаксическая ошибка сгенерированного кода: {error}") from error
+    banned = BANNED_IMPORTS - allowed
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             names = [alias.name.split(".")[0] for alias in node.names]
@@ -34,7 +39,7 @@ def scan_generated_source(source: str) -> None:
             names = [(node.module or "").split(".")[0]]
         else:
             names = []
-        if any(name in BANNED_IMPORTS for name in names):
+        if any(name in banned for name in names):
             raise ToolError(f"Запрещённый импорт в строке {node.lineno}")
         if isinstance(node, ast.Call):
             name = node.func.id if isinstance(node.func, ast.Name) else ""
@@ -96,7 +101,40 @@ class ToolForge:
             if not critic(staged):
                 raise ToolError("Critic отклонил инструмент")
             events.append("critic")
+            write_manifest(staged, manifest.model_copy(update={
+                "verified_sha256": tool_digest(staged), "verified_version": manifest.version}))
             shutil.move(str(staged), str(target))
         self.registry.register(target)
         events.append("register")
         return ForgeResult(manifest, False, events)
+
+    def verify(self, name: str) -> ToolManifest:
+        """T19.12: перепроверить инструмент перед включением — анализ кода и тестов, тесты в Docker.
+
+        Код изменился после прошлой проверки, а версия та же — отказ: сначала повысить version.
+        """
+        directory = self.registry.directory / name
+        manifest = load_generated_tool(directory)
+        if manifest.status == "revoked":
+            raise ToolError("Отозванный инструмент не проверяется: сначала откатите или создайте новую версию")
+        digest = tool_digest(directory)
+        if (manifest.verified_sha256 and manifest.verified_sha256 != digest
+                and manifest.verified_version == manifest.version):
+            raise ToolError(f"Код {name} изменён после проверки версии {manifest.version}: повысьте version")
+        scan_generated_source((directory / "main.py").read_text(encoding="utf-8"))
+        for test in sorted((directory / "tests").rglob("*.py")):
+            scan_generated_source(test.read_text(encoding="utf-8"), allowed=TEST_ALLOWED_IMPORTS)
+        executor = self.executor_factory(self.workspace, self.sandbox_cfg.image,
+                                         self.sandbox_cfg.memory, self.sandbox_cfg.cpus, False)
+        result = executor.run_tool_tests(directory, self.sandbox_cfg.max_timeout_s)
+        if result.exit_code != 0 or result.timed_out:
+            raise ToolError(f"Тесты инструмента не прошли: {result.stderr[:400] or result.stdout[:400]}")
+        verified = manifest.model_copy(update={"verified_sha256": digest, "verified_version": manifest.version})
+        write_manifest(directory, verified)
+        self.registry.register(directory)
+        return verified
+
+
+def write_manifest(directory: Path, manifest: ToolManifest) -> None:
+    (directory / "manifest.yaml").write_text(
+        yaml.safe_dump(manifest.model_dump(), allow_unicode=True, sort_keys=False), encoding="utf-8", newline="\n")

@@ -412,6 +412,12 @@ class TaskService:
                             except (ToolError, ValueError) as error:
                                 result = ToolResult(False, str(error))
                             ToolLifecycle(generated, self.store, self.router.cfg.root).record_use(name, result.ok)
+                            # T19.12: задача помнит, какой версией инструмента пользовалась.
+                            used = active_generated[name]
+                            with self.store.connection() as db:
+                                self.store._event(db, task, "generated_tool", {
+                                    "name": name, "version": used.version, "sha256": used.verified_sha256,
+                                    "ok": result.ok})
                         else:
                             result = reg.call(name, args)
                         changed = (before_diff is not None and snaps.diff_since() != before_diff)

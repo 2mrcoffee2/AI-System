@@ -144,6 +144,12 @@ def cmd_tools(router: Router, args) -> int:
             lifecycle.promote(args.name, confirm)
         elif args.action == "revoke":
             lifecycle.revoke(args.name)
+        elif args.action == "verify":
+            from .tool_forge import ToolForge
+
+            # Тесты инструмента идут в Docker без сети; рабочая папка — служебная, не проект.
+            forge = ToolForge(registry, Workspace(store.path.parent / "tool-verify"), router.cfg.sandbox)
+            lifecycle.verify(args.name, forge)
         else:
             lifecycle.rollback(args.name, args.ref)
         print(f"Обновлён инструмент {args.name}")
@@ -152,6 +158,17 @@ def cmd_tools(router: Router, args) -> int:
     print(f"Рабочая папка: {ws.root}\n")
     for name, desc, risky in reg.describe():
         print(f"{name:<12}{'[risky]' if risky else '':<8}{desc}")
+    generated_dir = router.cfg.root / "tools" / "generated"
+    if generated_dir.is_dir():
+        from .generated_registry import GeneratedRegistry
+
+        generated = GeneratedRegistry(generated_dir, ws.root / ".generated-index.sqlite", router, use_memory=False)
+        generated.load_all()
+        print("\nСгенерированные инструменты:")
+        for name, manifest in sorted(generated.manifests.items()):
+            print(f"{name:<16}{manifest.version:<8}{manifest.status:<13}{manifest.description}")
+        for name, reason in sorted(generated.unverified.items()):
+            print(f"{name:<16}{'':<8}{'выключен':<13}{reason}")
     return 0
 
 
@@ -833,7 +850,7 @@ def main(argv: list[str] | None = None) -> int:
     k.set_defaults(fn=cmd_cloud)
 
     t = sub.add_parser("tools", help="список инструментов агента")
-    t.add_argument("action", nargs="?", choices=["promote", "revoke", "rollback"])
+    t.add_argument("action", nargs="?", choices=["promote", "revoke", "rollback", "verify"])
     t.add_argument("name", nargs="?")
     t.add_argument("--ref", default="HEAD~1")
     t.add_argument("--workspace")

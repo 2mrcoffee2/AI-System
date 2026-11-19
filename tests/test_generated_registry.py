@@ -1,3 +1,4 @@
+from agentos.forge import tool_digest
 from agentos.generated_registry import GeneratedRegistry
 
 
@@ -17,7 +18,8 @@ def test_registry_returns_at_most_eight_relevant_schemas(tmp_path):
         description = "target parser" if i == 17 else f"generic utility {i}"
         (directory / "manifest.yaml").write_text(
             f"name: {name}\nversion: 0.1.0\ndescription: {description}\n"
-            "input_schema: {type: object}\noutput_schema: {type: object}\n")
+            "input_schema: {type: object}\noutput_schema: {type: object}\n"
+            f"verified_sha256: {tool_digest(directory)}\nverified_version: 0.1.0\n")
     registry.load_all()
     found = registry.search("target", top_k=20)
     specs = registry.ollama_specs(found)

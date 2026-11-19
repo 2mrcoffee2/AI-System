@@ -4,23 +4,25 @@ import subprocess
 import pytest
 
 from agentos.config import SandboxCfg
-from agentos.forge import load_generated_tool, run_generated_tool
+from agentos.forge import load_generated_tool, run_generated_tool, tool_digest
 from agentos.tools import ToolError, Workspace
 from agentos.tools import sandbox as sandbox_mod
 
 
-def make_tool(tmp_path, manifest):
+def make_tool(tmp_path, manifest, verified=True):
     root = tmp_path / "sample_tool"
     (root / "tests").mkdir(parents=True)
     (root / "main.py").write_text("print('{}')")
-    (root / "manifest.yaml").write_text(manifest, encoding="utf-8")
+    # T19.12: запускается только проверенный код — отпечаток main.py и тестов в манифесте.
+    stamp = f"verified_sha256: {tool_digest(root)}\nverified_version: 0.1.0\n" if verified else ""
+    (root / "manifest.yaml").write_text(manifest + stamp, encoding="utf-8")
     return root
 
 
 def test_valid_generated_tool_manifest(tmp_path):
     root = make_tool(tmp_path, """name: sample_tool
 version: 0.1.0
-description: Пример
+description: Пример инструмента
 input_schema: {type: object}
 output_schema: {type: object}
 rights: {network: false, files: [data.txt]}
@@ -38,7 +40,7 @@ status: experimental
 def test_invalid_generated_tool_manifest(tmp_path, field):
     base = """name: sample_tool
 version: 0.1.0
-description: Пример
+description: Пример инструмента
 input_schema: {type: object}
 output_schema: {type: object}
 """
@@ -49,7 +51,7 @@ output_schema: {type: object}
 def test_generated_tool_receives_only_allowed_files_and_no_network(tmp_path, monkeypatch):
     root = make_tool(tmp_path, """name: sample_tool
 version: 0.1.0
-description: Пример
+description: Пример инструмента
 input_schema: {type: object, required: [query]}
 output_schema: {type: object}
 rights: {network: false, files: [allowed.txt]}
@@ -79,7 +81,7 @@ rights: {network: false, files: [allowed.txt]}
 def test_dynamic_file_right_rejects_escape(tmp_path):
     root = make_tool(tmp_path, """name: sample_tool
 version: 0.1.0
-description: Пример
+description: Пример инструмента
 input_schema: {type: object, required: [path]}
 output_schema: {type: object}
 rights: {network: false, files: [$path]}
