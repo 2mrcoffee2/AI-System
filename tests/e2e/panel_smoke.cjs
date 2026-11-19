@@ -164,9 +164,15 @@ async function handle(route, w) {
   if (p === '/projects/shop/changes' && method === 'POST') { w.syncApplied = true; return json(route, {applied: 2, conflicts: ['shop/models.py'], declined: false}); }
   if (/^\/projects\/[^/]+\/changes$/.test(p)) return json(route, {digest: 'e', changes: []});
   if (/^\/projects\/[^/]+\/files$/.test(p)) return json(route, {path: '', entries: ['README.md', 'shop', 'tests']});
-  if (/^\/projects\/[^/]+\/memory$/.test(p)) return json(route, {enabled: false, notes: []});
+  if (p === '/projects/game/memory/n1' && method === 'DELETE') { w.noteDeleted = true; return json(route, {ok: true}); }
+  if (/^\/projects\/[^/]+\/memory$/.test(p)) return json(route, {enabled: false,
+    notes: w.dialogCases && p === '/projects/game/memory' && !w.noteDeleted
+      ? [{id: 'n1', content: 'Проверочная заметка', source: 'user', updated: now}] : []});
   if (p === '/chats') return json(route, []);
   if (p === '/evals') return json(route, []);
+  if (p === '/tasks/t1code/queue' && method === 'DELETE') { w.codeStatus = 'cancelled'; return json(route, {ok: true}); }
+  if (p === '/tasks/t1code/history' && method === 'DELETE') { w.taskArchived = true; return json(route, {ok: true}); }
+  if (p === '/tasks/t1code/cancel' && method === 'POST') { w.codeStatus = 'cancelled'; return json(route, {ok: true}); }
   if (p === '/tasks' && method === 'GET') {
     if (kind === 'code' && project === 'shop') return json(route, url.searchParams.get('status') === 'done' ? [] : [codeTask(w)]);
     if (kind === 'code' && project === 'game' && w.created) return json(route, [w.created]);
@@ -192,12 +198,15 @@ async function handle(route, w) {
     return route.fulfill({status: 200, contentType: 'text/event-stream', body: 'id: 1\nevent: update\ndata: ' + JSON.stringify({sequence: 1, task_id: id, timestamp: now, component: 'state', payload: '{"status":"running"}'}) + '\n\n'});
   }
   const image = imageTasks.find(item => p === '/tasks/' + item.id);
-  if (image) return json(route, image);
+  if (image) return json(route, w.dialogCases ? {...image, series: {id: 'series-test', index: 0, size: 3}} : image);
   if (p === '/tasks/sc1') return json(route, sceneTask);
   if (p === '/media/sc1/model.stl') return route.fulfill({status: 200, contentType: 'application/octet-stream', body: cubeStl()});
+  if (p === '/images/series/series-test/cancel' && method === 'POST') return json(route, {cancelled: ['img3']});
+  if (p === '/media/img1/image.png' && method === 'DELETE') return json(route, {ok: true});
   if (/^\/media\/[^/]+\/(image|preview)\.png$/.test(p)) return route.fulfill({status: 200, contentType: 'image/png', body: PNG});
   if (p === '/images/tasks' && method === 'POST') {
     const body = route.request().postDataJSON();
+    if (body.provider === 'external-test') { w.externalBody = body; return json(route, {id: 'external-task'}, 201); }
     if (!w.consent[body.project_id || 'none']) {
       w.denied = (w.denied || 0) + 1;
       return json(route, {code: 'consent_required', detail: 'Нужно подтверждение'}, 403);
@@ -215,6 +224,9 @@ async function handle(route, w) {
         options: {checkpoint: 'sdxl_base.safetensors', width: 1024, height: 1024, steps: 30, sampler: 'euler', negative_prompt: 'люди'}}]});
   }
   if (p === '/scene/capabilities') return json(route, {docker_image: 'agentos-sandbox:3d', image_available: true, coder: true, critic: true, vision: false});
+  if (p === '/images/providers' && w.dialogCases) return json(route, {providers: [
+    {id: 'external-test', name: 'Внешний тестовый сервис', destination: 'images.example.test', external: true, available: true},
+  ]});
   if (p === '/images/providers') {
     return json(route, {providers: w.comfy ? [{id: 'comfyui', name: 'ComfyUI · локально', destination: '127.0.0.1', external: false, accepts_reference: false, available: true,
       capabilities: {online: true, checkpoints: ['ponyDiffusionV6XL.safetensors', 'sdxl_base.safetensors'], samplers: ['euler', 'euler_ancestral'], workflows: ['basic-v1', 'sdxl-pony-v1'],
@@ -225,6 +237,88 @@ async function handle(route, w) {
       : [{id: 'comfyui', name: 'ComfyUI · локально', destination: '127.0.0.1', external: false, accepts_reference: false, available: false, capabilities: {online: false, checkpoints: [], message: 'ComfyUI недоступен'}}]});
   }
   return json(route, {detail: 'нет в подставном API'}, 404);
+}
+
+async function exerciseDialog(page, w, trigger, title, signature, preview) {
+  const dialog = page.locator('#action-dialog');
+  const count = () => w.calls.filter(call => call === signature).length;
+  const before = count();
+  await trigger.click();
+  await dialog.getByRole('heading', {name: title}).waitFor();
+  check(await dialog.getAttribute('aria-modal') === 'true' && (!preview || (await dialog.innerText()).includes(preview)),
+    title + ' показывает встроенный диалог и нужный текст');
+  check(count() === before, title + ' не отправляет запрос при открытии');
+  await dialog.getByRole('button', {name: 'Отмена', exact: true}).click();
+  await dialog.waitFor({state: 'detached'});
+  check(count() === before, title + ': «Отмена» ничего не отправляет');
+  await trigger.click();
+  const [method, path] = signature.split(' ');
+  await Promise.all([
+    page.waitForResponse(response => response.request().method() === method && new URL(response.url()).pathname === path),
+    dialog.getByRole('button', {name: 'Подтвердить', exact: true}).click(),
+  ]);
+  await dialog.waitFor({state: 'detached'});
+  check(count() === before + 1, title + ': подтверждение отправляет один запрос');
+}
+
+async function checkActionDialogs(page, w, choose, go) {
+  w.dialogCases = true;
+  await choose(/game-assets/, 'game-assets');
+  await go('Изображения');
+  await page.locator('#image-provider option[value="external-test"]').waitFor({state: 'attached'});
+  const text = 'маяк <b>точный текст</b>\nв тумане';
+  await page.locator('#image-prompt').fill(text);
+  const generate = page.getByRole('button', {name: 'Сгенерировать серию', exact: true});
+  const dialog = page.locator('#action-dialog');
+  const before = w.calls.filter(call => call === 'POST /images/tasks').length;
+  await generate.click();
+  await dialog.getByRole('heading', {name: 'Внешняя отправка'}).waitFor();
+  check((await dialog.locator('#action-dialog-message').textContent()).endsWith('?\n\n' + text)
+    && await dialog.locator('#action-dialog-message b').count() === 0, 'внешний запрос показан дословно как текст');
+  const cancel = dialog.getByRole('button', {name: 'Отмена', exact: true});
+  const accept = dialog.getByRole('button', {name: 'Подтвердить', exact: true});
+  const focused = locator => locator.evaluate(node => document.activeElement === node);
+  check(await focused(cancel), 'первый фокус на безопасной кнопке');
+  await page.keyboard.press('Tab');
+  check(await focused(accept), 'Tab переводит фокус на подтверждение');
+  await page.keyboard.press('Tab');
+  check(await focused(cancel), 'Tab с последней кнопки остаётся в диалоге');
+  await page.keyboard.press('Shift+Tab');
+  check(await focused(accept), 'Shift+Tab с первой кнопки остаётся в диалоге');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state: 'detached'});
+  check(await focused(generate) && w.calls.filter(call => call === 'POST /images/tasks').length === before,
+    'Esc закрывает диалог и возвращает фокус, запрос не отправлен');
+  await exerciseDialog(page, w, generate, 'Внешняя отправка', 'POST /images/tasks', 'images.example.test');
+  check(w.externalBody.prompt === text && w.externalBody.confirmed && w.externalBody.project_id === 'game',
+    'во внешний сервис подтверждён точный текст и проект');
+
+  await exerciseDialog(page, w, page.getByRole('button', {name: 'Отменить серию', exact: true}),
+    'Отмена серии', 'POST /images/series/series-test/cancel');
+  await exerciseDialog(page, w, page.getByRole('button', {name: 'Удалить', exact: true}),
+    'Удаление кадра', 'DELETE /media/img1/image.png');
+
+  w.codeStatus = 'queued';
+  await choose(/shop/, 'shop');
+  await go('Код');
+  await page.getByRole('button', {name: 'Открыть историю'}).click();
+  const history = page.locator('#history-dialog');
+  await exerciseDialog(page, w, history.getByRole('button', {name: 'Убрать из очереди', exact: true}),
+    'Удаление из очереди', 'DELETE /tasks/t1code/queue');
+  await exerciseDialog(page, w, history.getByRole('button', {name: 'В архив', exact: true}),
+    'Архивация задачи', 'DELETE /tasks/t1code/history');
+  await history.getByRole('button', {name: 'Закрыть'}).click();
+  w.codeStatus = 'running';
+  await page.reload();
+  await exerciseDialog(page, w, page.getByRole('button', {name: 'Отменить', exact: true}),
+    'Отмена задачи', 'POST /tasks/t1code/cancel');
+
+  await choose(/game-assets/, 'game-assets');
+  await page.locator('#system-list').getByRole('button', {name: /Образ 3D/}).click();
+  const note = page.locator('.history-row').filter({hasText: 'Проверочная заметка'});
+  await exerciseDialog(page, w, note.getByRole('button', {name: 'Удалить', exact: true}),
+    'Удаление заметки памяти', 'DELETE /projects/game/memory/n1');
+  w.dialogCases = false;
 }
 
 async function main() {
@@ -393,7 +487,7 @@ async function main() {
   await page.getByRole('button', {name: 'Отозвать'}).waitFor({timeout: 3000})
     .then(() => check(true, 'пробел на кнопке подтверждает'), () => check(false, 'пробел на кнопке подтверждает'));
   check(dialogs.length === 0, 'подтверждение не открывает нативных диалогов: ' + JSON.stringify(dialogs));
-  page.off('dialog', onDialog);
+
   const presetNames = await page.locator('#image-preset option').allInnerTexts();
   check(presetNames[0] === 'Авто: Pony V6 XL: базовый' && presetNames.includes('Pony: пейзаж') && presetNames.includes('SDXL: черновик (быстро)'),
     'пресеты для выбранной модели: авто и библиотека');
@@ -506,12 +600,30 @@ async function main() {
   await manage.getByRole('button', {name: 'Сохранить проект'}).click();
   await page.locator('#project-title').filter({hasText: 'Переименован'}).waitFor();
   await page.getByRole('button', {name: 'Управление проектом'}).click();
+  const saveProject = manage.getByRole('button', {name: 'Сохранить проект'});
+  await manage.getByLabel('Синхронизация').selectOption('direct');
+  await exerciseDialog(page, w, saveProject, 'Изменение проекта', 'PATCH /projects/tmp',
+    'Синхронизация: mirror → direct');
+  check(w.temp.mode_sync === 'direct' && w.temp.confirm_sync, 'подтверждён точный режим синхронизации');
+  await manage.waitFor({state: 'hidden'});
+  await page.getByRole('button', {name: 'Управление проектом'}).click();
+  await manage.getByLabel('Приватность').selectOption('open');
+  await exerciseDialog(page, w, saveProject, 'Изменение проекта', 'PATCH /projects/tmp',
+    'Приватность: confidential → open');
+  check(w.temp.privacy === 'open' && w.temp.confirm_open, 'подтверждён точный режим приватности');
+  await manage.waitFor({state: 'hidden'});
+  await page.getByRole('button', {name: 'Управление проектом'}).click();
   await manage.getByRole('button', {name: 'Архивировать проект'}).click();
   await page.getByRole('button', {name: 'Архив проектов'}).click();
   await manage.getByRole('button', {name: 'Переименован'}).click();
   await manage.getByRole('button', {name: 'Удалить данные Agent-OS'}).click();
-  await manage.getByLabel('Введите имя «Переименован»').fill('Переименован');
-  await manage.getByRole('button', {name: 'Подтвердить'}).click();
+  const deleteDialog = page.locator('#action-dialog');
+  const projectName = deleteDialog.getByLabel('Введите имя «Переименован»');
+  const deleteProject = deleteDialog.getByRole('button', {name: 'Подтвердить'});
+  await projectName.fill('другое имя');
+  check(await deleteProject.isDisabled(), 'удаление проекта требует точного имени');
+  await projectName.fill('Переименован');
+  await deleteProject.click();
   await manage.waitFor({state: 'hidden'});
   check(w.temp === null, 'панель создала, переименовала, архивировала и удалила проект');
   await page.getByRole('button', {name: /printer-parts/}).click();
@@ -539,6 +651,11 @@ async function main() {
   if (screenshots) await shoot(page, 'system-stats', 'light', 1440);
   w.stats = false;
   w.comfy = true;
+
+  // Подтверждения работают и при подавленных диалогах браузера.
+  await checkActionDialogs(page, w, choose, go);
+  check(dialogs.length === 0, 'во всех действиях нет нативных диалогов');
+  page.off('dialog', onDialog);
 
   // 7. Нет проектов и нет связи.
   w.projects = false;

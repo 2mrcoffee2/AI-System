@@ -3,6 +3,7 @@ import {
   api, closeSystemView, commandLine, el, fmtTime, on, postJson, showError, showSystemView, state, toast,
 } from './panel.js';
 import {notificationSetting} from './activity.js';
+import {confirmAction} from './dialog.js';
 
 const RAIL = ['ollama', 'docker', 'comfyui', 'image_3d', 'vision'];
 const STATE_TEXT = {ok: 'работает', warn: 'требует внимания', error: 'не готов', unknown: 'недоступно'};
@@ -193,7 +194,7 @@ function memoryCard() {
       list.replaceChildren(...(result.notes.length ? result.notes.map(item => el('div', {class: 'history-row'},
         el('div', {class: 'open'}, el('span', {text: item.content}), el('span', {text: item.source + ' · ' + item.updated})),
         el('button', {type: 'button', class: 'btn btn-danger btn-small', text: 'Удалить', onclick: async () => {
-          if (!confirm('Удалить только эту заметку памяти?')) return;
+          if (!await confirmAction('Удаление заметки памяти', 'Удалить только эту заметку памяти?')) return;
           try { await api('/projects/' + encodeURIComponent(project) + '/memory/' + encodeURIComponent(item.id), {method: 'DELETE'}); load(); }
           catch (error) { showError(error); }
         }}))) : [el('p', {class: 'empty', text: 'Заметок пока нет.'})]));

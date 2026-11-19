@@ -5,7 +5,8 @@ import {
 } from './panel.js';
 import {showQueued} from './activity.js';
 import {fixBlock, openSystem, refreshSystem} from './system.js';
-import {askText, readReference, referenceZone} from './image.js';
+import {askText} from './dialog.js';
+import {readReference, referenceZone} from './image.js';
 
 const STAGES = {model: 'Модель пишет сцену', render: 'Рендер и геометрия', vision: 'Визуальная проверка',
   describe_photo: 'Описание фото', prepare_result: 'Подготовка результата'};

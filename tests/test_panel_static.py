@@ -57,6 +57,13 @@ def test_static_never_inserts_html_from_data():
     assert "<script>" not in (ROOT / "panel.html").read_text(encoding="utf-8")
 
 
+def test_static_has_no_native_browser_dialogs():
+    calls = re.compile(r"\b(?:confirm|alert|prompt)\s*\(")
+    offenders = [path.relative_to(STATIC).as_posix() for path in STATIC.rglob("*.js")
+                 if calls.search(path.read_text(encoding="utf-8"))]
+    assert offenders == []
+
+
 def test_vendor_three_is_local_with_license():
     assert (STATIC / "vendor" / "three.module.min.js").stat().st_size > 100_000
     assert "MIT" in (STATIC / "vendor" / "three.license.txt").read_text(encoding="utf-8")

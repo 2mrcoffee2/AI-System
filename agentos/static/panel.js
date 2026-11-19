@@ -2,6 +2,7 @@
 // Данные пользователя и модели выводятся только через textContent.
 import * as activity from './activity.js';
 import * as code from './code.js';
+import {confirmAction} from './dialog.js';
 import * as scene from './scene.js';
 import * as image from './image.js';
 import {mountProjectAdmin} from './project-admin.js';
@@ -530,12 +531,12 @@ function historyRow(task, names, dialog, reload) {
   if (task.archived) return row;
   if (task.status === 'queued') {
     row.append(el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Убрать из очереди', onclick: async () => {
-      if (!confirm('Убрать задачу из очереди? История и файлы сохранятся.')) return;
+      if (!await confirmAction('Удаление из очереди', 'Убрать задачу из очереди? История и файлы сохранятся.')) return;
       try { await api('/tasks/' + task.id + '/queue', {method: 'DELETE'}); reload(); refreshQueue(); } catch (error) { showError(error); }
     }}));
   } else if (!ACTIVE.includes(task.status)) {
     row.append(el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'В архив', onclick: async () => {
-      if (!confirm('Скрыть запись задачи в архив? База, сообщения и артефакты сохранятся.')) return;
+      if (!await confirmAction('Архивация задачи', 'Скрыть запись задачи в архив? База, сообщения и артефакты сохранятся.')) return;
       try { await api('/tasks/' + task.id + '/history', {method: 'DELETE'}); reload(); } catch (error) { showError(error); }
     }}));
   }

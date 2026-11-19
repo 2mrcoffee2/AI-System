@@ -4,6 +4,7 @@ import {
   showError, state, statusLabel, toast,
 } from './panel.js';
 import {showQueued} from './activity.js';
+import {askText, confirmAction} from './dialog.js';
 import {fixBlock, openSystem, refreshSystem} from './system.js';
 
 const MAX_REFERENCE = 2000000;
@@ -67,23 +68,6 @@ export async function readReference(zone) {
     reader.readAsDataURL(file);
   });
   return {reference: data, mime: file.type};
-}
-
-/** Простой диалог ввода строки вместо window.prompt. */
-export function askText(title, labelText, value) {
-  const dialog = document.getElementById('prompt-dialog');
-  return new Promise(resolve => {
-    const input = el('input', {id: 'prompt-input', value, autocomplete: 'off', spellcheck: 'false'});
-    const done = result => { dialog.close(); resolve(result); };
-    dialog.replaceChildren(el('form', {class: 'dialog-body', onsubmit: event => { event.preventDefault(); done(input.value.trim() || null); }},
-      el('h2', {class: 'card-title', id: 'prompt-dialog-title', text: title}),
-      el('label', {class: 'field', for: 'prompt-input'}, el('span', {text: labelText}), input),
-      el('div', {class: 'actions'}, el('button', {type: 'submit', class: 'btn btn-primary', text: 'Сохранить'}),
-        el('button', {type: 'button', class: 'btn btn-outline', text: 'Отмена', onclick: () => done(null)}))));
-    dialog.addEventListener('cancel', () => resolve(null), {once: true});
-    dialog.showModal();
-    input.select();
-  });
 }
 
 function randomSeed() {
@@ -429,11 +413,14 @@ async function submit(event) {
 }
 
 async function enqueueSeries(current, prompt, base, count, firstSeed, description = '') {
-  if (current.external && !confirm('Передать запрос во внешний сервис ' + current.destination + '?\n\n' + prompt)) return;
-  submitting = true;
-  updateSubmit();
+  if (submitting) return;
   const project = state.projectId;
+  submitting = true;
   try {
+    if (current.external && !await confirmAction('Внешняя отправка',
+      'Передать запрос во внешний сервис ' + current.destination + '?\n\n' + prompt)) return;
+    if (project !== state.projectId) return;
+    updateSubmit();
     // Серия ставится одним запросом: backend сохраняет seed каждого кадра (seed первого + i).
     const options = current.id === 'comfyui' ? {...base, seed: firstSeed === null ? randomSeed() : firstSeed} : {};
     const created = await postJson('/images/tasks', {provider: current.id, confirmed: Boolean(current.external), prompt, options,
@@ -608,8 +595,7 @@ function consentAlert(text) {
 
 /**
  * Плашка подтверждения проекта. Подтверждение — отметка «Согласен» и одна кнопка в самой плашке.
- * Нативный confirm() не используется: в браузерах и встроенных панелях, где диалоги подавлены,
- * он сразу возвращает false, и кнопка «молча» ничего не делала (запрос не уходил).
+ * Условие и ошибка отображаются рядом с кнопкой, в том числе во встроенной панели.
  */
 function renderConsent() {
   updateSubmit();
@@ -679,7 +665,7 @@ function renderConsent() {
 }
 
 async function cancelSeries(seriesId) {
-  if (!confirm('Отменить оставшиеся кадры серии? Готовые кадры сохранятся.')) return;
+  if (!await confirmAction('Отмена серии', 'Отменить оставшиеся кадры серии? Готовые кадры сохранятся.')) return;
   try {
     const result = await postJson('/images/series/' + encodeURIComponent(seriesId) + '/cancel', {});
     toast('Отменено кадров: ' + result.cancelled.length);
@@ -699,7 +685,8 @@ async function download(item, name = 'image.png') {
 }
 
 async function remove(item) {
-  if (!confirm('Удалить этот кадр из галереи? Копия, сохранённая в проект, останется.')) return;
+  if (!await confirmAction('Удаление кадра',
+    'Удалить этот кадр из галереи? Копия, сохранённая в проекте, останется.')) return;
   try { await api('/media/' + encodeURIComponent(item.id) + '/image.png', {method: 'DELETE'}); loadGallery(); }
   catch (error) { showError(error); }
 }

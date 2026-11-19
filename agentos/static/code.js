@@ -4,6 +4,7 @@ import {
   openTask, postJson, projectQuery, queueReasons, refreshQueue, showError, state, statusLabel, toast, watchEvents,
 } from './panel.js';
 import {showQueued} from './activity.js';
+import {confirmAction} from './dialog.js';
 import {openSystem} from './system.js';
 
 const ERRORS = {
@@ -375,9 +376,11 @@ function explainBlock() {
 
 async function cancelTask() {
   if (!task) return;
-  const message = task.status === 'queued' ? 'Убрать задачу из очереди?' : 'Отменить задачу? Уже выполняемая команда завершится на безопасной границе.';
-  if (!confirm(message)) return;
-  try { await api('/tasks/' + task.id + '/cancel', {method: 'POST'}); refreshTask(controller); refreshQueue(); }
+  const {id, status} = task;
+  const queued = status === 'queued';
+  const message = queued ? 'Убрать задачу из очереди?' : 'Отменить задачу? Уже выполняемая команда завершится на безопасной границе.';
+  if (!await confirmAction(queued ? 'Удаление из очереди' : 'Отмена задачи', message)) return;
+  try { await api('/tasks/' + encodeURIComponent(id) + '/cancel', {method: 'POST'}); refreshTask(controller); refreshQueue(); }
   catch (error) { showError(error); }
 }
 

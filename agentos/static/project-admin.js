@@ -1,5 +1,6 @@
 // Редактирование реестра. Для опасных изменений требуется отдельное подтверждение.
 import {api, currentProject, el, loadProjects, on, postJson, selectProject, showError, state, toast} from './panel.js';
+import {confirmAction} from './dialog.js';
 
 const endpoint = id => '/projects/' + encodeURIComponent(id);
 const action = (text, onclick, style = 'btn-outline') => el('button', {type: 'button', class: 'btn ' + style, text, onclick});
@@ -16,27 +17,18 @@ async function refresh(id) {
   await selectProject(id && state.projects.some(project => project.id === id) ? id : null);
 }
 
-function confirmDelete(dialog, project, detach) {
-  const input = el('input', {required: true, autocomplete: 'off'});
-  const form = el('form', {class: 'stack', onsubmit: async event => {
-    event.preventDefault();
-    if (input.value !== project.name) { input.setCustomValidity('Введите точное имя проекта'); input.reportValidity(); return; }
-    try {
-      await api(endpoint(project.id), {method: 'DELETE', body: JSON.stringify({name: input.value, detach})});
-      dialog.close();
-      await refresh(null);
-      toast(detach ? 'Проект отвязан и архивирован' : 'Данные Agent-OS удалены');
-    } catch (error) { showError(error); }
-  }},
-  el('h2', {id: 'manage-project-title', text: detach ? 'Только отвязать папку' : 'Удалить данные Agent-OS'}),
-  el('p', {text: 'Файлы в папке Windows никогда не удаляются.'}),
-  el('p', {text: detach ? 'Данные остаются в архиве.' : 'Внутренняя копия, чаты, задачи, галерея и память будут удалены.'}),
-  field('Введите имя «' + project.name + '»', input),
-  el('div', {class: 'actions'}, el('button', {type: 'submit', class: 'btn btn-danger', text: 'Подтвердить'}),
-    action('Назад', () => open(dialog, project.id))));
-  input.addEventListener('input', () => input.setCustomValidity(''));
-  dialog.replaceChildren(form);
-  input.focus();
+async function confirmDelete(dialog, project, detach, button) {
+  const title = detach ? 'Только отвязать папку' : 'Удалить данные Agent-OS';
+  const detail = detach ? 'Данные остаются в архиве.' : 'Внутренняя копия, чаты, задачи, галерея и память будут удалены.';
+  if (!await confirmAction(title, 'Файлы в папке Windows никогда не удаляются.\n\n' + detail, {word: project.name})) return;
+  button.disabled = true;
+  try {
+    await api(endpoint(project.id), {method: 'DELETE', body: JSON.stringify({name: project.name, detach})});
+    dialog.close();
+    await refresh(null);
+    toast(detach ? 'Проект отвязан и архивирован' : 'Данные Agent-OS удалены');
+  } catch (error) { showError(error); }
+  finally { button.disabled = false; }
 }
 
 async function open(dialog, id) {
@@ -51,19 +43,30 @@ async function open(dialog, id) {
     const preset = select([['', 'Автоматически'], ...providers.map(item => [item.name, item.title])], project.preset);
     const mode = select([['mirror', 'Копия (mirror)'], ['direct', 'Прямой (direct)']], project.mode_sync);
     const privacy = select([['confidential', 'Закрытый'], ['open', 'Открытый']], project.privacy);
+    let saving = false;
     const form = el('form', {class: 'stack', onsubmit: async event => {
       event.preventDefault();
+      if (saving) return;
       const confirmSync = mode.value !== project.mode_sync;
-      const confirmOpen = privacy.value === 'open' && privacy.value !== project.privacy;
-      if (confirmSync && !window.confirm('Сменить режим синхронизации? В direct рабочая папка находится в Windows.')) return;
-      if (confirmOpen && !window.confirm('Открыть проект? Внешняя передача по-прежнему требует отдельного согласия.')) return;
+      const changePrivacy = privacy.value !== project.privacy;
+      const confirmOpen = changePrivacy && privacy.value === 'open';
+      const body = {name: name.value, description: description.value, stack: stack.value, preset: preset.value,
+        mode_sync: mode.value, privacy: privacy.value, confirm_open: confirmOpen, confirm_sync: confirmSync};
+      const questions = [];
+      if (confirmSync) questions.push('Сменить режим синхронизации? В direct рабочая папка находится в Windows.\n'
+        + 'Синхронизация: ' + project.mode_sync + ' → ' + body.mode_sync);
+      if (changePrivacy) questions.push((confirmOpen
+        ? 'Открыть проект? Внешняя передача по-прежнему требует отдельного согласия.'
+        : 'Закрыть проект?') + '\nПриватность: ' + project.privacy + ' → ' + body.privacy);
+      saving = true;
       try {
-        await api(endpoint(id), {method: 'PATCH', body: JSON.stringify({name: name.value, description: description.value,
-          stack: stack.value, preset: preset.value, mode_sync: mode.value, privacy: privacy.value,
-          confirm_open: confirmOpen, confirm_sync: confirmSync})});
+        if (questions.length && !await confirmAction('Изменение проекта',
+          'Проект: ' + project.name + '\n\n' + questions.join('\n\n'))) return;
+        await api(endpoint(id), {method: 'PATCH', body: JSON.stringify(body)});
         dialog.close();
         await refresh(id);
       } catch (error) { showError(error); }
+      finally { saving = false; }
     }},
     el('h2', {id: 'manage-project-title', text: 'Управление проектом'}),
     el('p', {class: 'mono', text: project.detached ? 'Папка отвязана' : project.windows_path}),
@@ -77,8 +80,8 @@ async function open(dialog, id) {
           dialog.close();
           await refresh(project.archived ? id : null);
         } catch (error) { showError(error); }
-      }), project.detached ? null : action('Только отвязать папку', () => confirmDelete(dialog, project, true)),
-      action('Удалить данные Agent-OS', () => confirmDelete(dialog, project, false), 'btn-danger'),
+      }), project.detached ? null : action('Только отвязать папку', event => confirmDelete(dialog, project, true, event.currentTarget)),
+      action('Удалить данные Agent-OS', event => confirmDelete(dialog, project, false, event.currentTarget), 'btn-danger'),
       action('Закрыть', () => dialog.close())));
     dialog.replaceChildren(form);
     if (!dialog.open) dialog.showModal();
