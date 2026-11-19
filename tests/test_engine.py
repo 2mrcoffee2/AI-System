@@ -33,7 +33,7 @@ def test_repair_loop(tmp_path):
     class TestExecutor(LocalExecutor):
         def run(self, cmd, timeout_s):
             executable = f'"{sys.executable}"' if sys.platform == "win32" else shlex.quote(sys.executable)
-            return super().run(cmd.replace("python -m", executable + " -m"), timeout_s)
+            return super().run(cmd.replace("python ", executable + " "), timeout_s)
     service = TaskService(Fake(), tmp_path / 'data')
     task = service.run('Создай сложение', executor_factory=TestExecutor,
                        confirm=lambda name, arguments: True)
