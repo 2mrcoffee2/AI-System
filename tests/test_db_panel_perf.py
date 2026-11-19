@@ -50,7 +50,7 @@ def test_panel_queries_use_indexes(tmp_path, name):
     store = Store(tmp_path / "state.sqlite")
     sql = PANEL_QUERIES[name][0]
     with store.connection() as db:
-        plan = " ".join(row["detail"] for row in db.execute("EXPLAIN QUERY PLAN " + sql, ("x",)))
+        plan = " ".join(row["detail"] for row in db.execute("EXPLAIN QUERY PLAN " + sql, {"id": "x"}))
     assert "SCAN actions" not in plan and "SCAN tasks" not in plan, plan
     assert "USING INDEX" in plan or "USING COVERING INDEX" in plan, plan
 

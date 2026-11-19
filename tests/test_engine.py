@@ -15,6 +15,7 @@ def fake_critic(monkeypatch):
     from agentos.critic import Verdict
     monkeypatch.setattr("agentos.critic.review_step", lambda *args, **kwargs: Verdict.model_validate({"pass": True}))
 
+@pytest.mark.slow
 def test_repair_loop(tmp_path):
     def calls(*items):
         return {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": n, "arguments": a}} for n,a in items]}

@@ -7,15 +7,19 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # T19.7: основная проверка укладывается в 5 минут; превышение видно как ошибка, а не тихое замедление.
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
           cache: pip
+          cache-dependency-path: pyproject.toml
       - run: pip install -e '.[dev]'
       - run: ruff check .
-      - run: pytest -q -m 'not live and not docker'
+      # Параллельно (pytest-xdist) и в случайном порядке (pytest-randomly; зерно в заголовке вывода).
+      - run: pytest -q -m 'not live and not docker' -n auto
       - run: python scripts/check_state.py
 
   sandbox:
@@ -26,7 +30,18 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
+          cache-dependency-path: pyproject.toml
       - run: pip install -e '.[dev]'
-      - run: docker build -t agentos-sandbox:py sandbox
+      - uses: docker/setup-buildx-action@v3
+      # Слои образа песочницы берутся из кэша GitHub Actions; пересборка только при изменении sandbox/.
+      - uses: docker/build-push-action@v6
+        with:
+          context: sandbox
+          tags: agentos-sandbox:py
+          load: true
+          push: false
+          cache-from: type=gha,scope=sandbox-py
+          cache-to: type=gha,mode=max,scope=sandbox-py
       - run: agentos sandbox check
-      - run: pytest -q -m docker integration_tests
+      # Последовательно: тесты живых контейнеров меряют тайм-ауты и проверяют, что контейнеры убраны.
+      - run: pytest -q -m docker integration_tests -p no:randomly

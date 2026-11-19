@@ -277,15 +277,15 @@ def sqlite_ops(*, source: str, count: int = 1000) -> list[Measurement]:
 PANEL_QUERIES = {
     "список задач проекта (50 новых)": (
         ("SELECT id,request,status,created,project_id,kind,chat_id,archived FROM tasks "
-         "WHERE project_id=? AND kind='code' AND archived=0 ORDER BY created DESC, rowid DESC LIMIT 50"), "project"),
+         "WHERE project_id=:id AND kind='code' AND archived=0 ORDER BY created DESC, rowid DESC LIMIT 50"), "project"),
     "карточка задачи: план и активное действие": (
-        ("SELECT (SELECT result FROM actions WHERE task_id=?1 AND status='finished' "
+        ("SELECT (SELECT result FROM actions WHERE task_id=:id AND status='finished' "
          "AND json_extract(payload,'$.stage')='plan' ORDER BY rowid DESC LIMIT 1), "
-         "(SELECT payload FROM actions WHERE task_id=?1 AND status='running' ORDER BY rowid DESC LIMIT 1)"), "task"),
+         "(SELECT payload FROM actions WHERE task_id=:id AND status='running' ORDER BY rowid DESC LIMIT 1)"), "task"),
     "журнал действий задачи (200)": (
-        "SELECT id,payload,status FROM actions WHERE task_id=? ORDER BY rowid DESC LIMIT 200", "task"),
+        "SELECT id,payload,status FROM actions WHERE task_id=:id ORDER BY rowid DESC LIMIT 200", "task"),
     "занят ли проект (активная задача)": (
-        "SELECT 1 FROM tasks WHERE project_id=? AND status IN ('running','awaiting_approval') LIMIT 1", "project"),
+        "SELECT 1 FROM tasks WHERE project_id=:id AND status IN ('running','awaiting_approval') LIMIT 1", "project"),
 }
 
 
@@ -308,7 +308,7 @@ def sqlite_queries(*, source: str, tasks: int = 3000, actions_per_task: int = 30
             for name, (sql, kind) in PANEL_QUERIES.items():
                 started = time.perf_counter()
                 for index in range(repeats):
-                    db.execute(sql, (f"p{index % 10}" if kind == "project" else f"t{(index * 37) % tasks}",)).fetchall()
+                    db.execute(sql, {"id": f"p{index % 10}" if kind == "project" else f"t{(index * 37) % tasks}"}).fetchall()
                 rows.append(Measurement("sqlite", f"{name}, база {tasks} задач / {tasks * actions_per_task} действий",
                                         round((time.perf_counter() - started) / repeats * 1000, 3), "мс", source))
     return rows
@@ -540,9 +540,12 @@ def collect(cfg, *, dry_run: bool, roles: list[str] | None, docker_runs: int, st
         rows += docker_overhead(cfg.sandbox.image, docker_runs, run_command=fakes.get("docker"), source=source)
         for warm in (False, True):
             rows += docker_series(cfg.sandbox.image, warm=warm, run_command=fakes.get("docker"), source=source)
-    rows += sqlite_ops(source="машина агента" if not dry_run else "dry-run (локально)")
-    rows += sse_latency(source="машина агента" if not dry_run else "dry-run (локально)")
-    rows += panel_load(source="машина агента" if not dry_run else "dry-run (локально)")
+    local = "машина агента" if not dry_run else "dry-run (локально)"
+    # В dry-run объёмы малы: это проверка сбора, а не измерение (T19.7: −25 с на прогон тестов).
+    rows += sqlite_ops(source=local, count=50 if dry_run else 1000)
+    rows += sqlite_queries(source=local, **({"tasks": 100, "actions_per_task": 5, "repeats": 5} if dry_run else {}))
+    rows += sse_latency(source=local, samples=2 if dry_run else 5)
+    rows += panel_load(source=local, requests=2 if dry_run else 20)
     rows += comfy_frames(cfg.comfyui.endpoint, transport=fakes.get("comfyui"), source=source)
     return rows
 

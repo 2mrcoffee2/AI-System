@@ -50,6 +50,7 @@ def test_decoder_limits(big_png):
     assert len(decode_bitmap(big_png, "image/png", max_bytes=16_000_000)) > MAX_UPLOAD
 
 
+@pytest.mark.slow
 def test_six_megabyte_png_accepted_as_result_rejected_as_reference(tmp_path, big_png):
     cfg = Config.model_validate({"roles": {"coder": {"model": "x"}}})
     assert cfg.comfyui.max_result_mb == 16

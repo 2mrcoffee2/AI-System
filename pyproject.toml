@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.8"]
+dev = ["pytest>=8", "ruff>=0.8", "pytest-xdist>=3.6,<4", "pytest-randomly>=3.16,<4"]
 
 [project.scripts]
 agentos = "agentos.cli:main"
@@ -35,4 +35,5 @@ markers = [
     "security: проверки инвариантов безопасности",
     "docker: проверки с работающим Docker",
     "live: проверки с реальной моделью",
+    "slow: долгие тесты (больше 1.5 с); в CI идут всегда, локально можно -m 'not slow'",
 ]

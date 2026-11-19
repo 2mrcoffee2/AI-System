@@ -317,6 +317,7 @@ def test_snapshot_ref_validation(ws):
 
 
 # ---------- критерий этапа 2: агент создаёт файл, запускает его и видит результат ----------
+@pytest.mark.slow
 def test_stage2_end_to_end(tmp_path):
     cfg = Config.model_validate({"roles": {"fast": {"model": "m"}}, "sandbox": {"mode": "local"}})
     reg, _, snaps = build_registry(cfg, tmp_path / "task")

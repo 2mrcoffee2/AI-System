@@ -174,6 +174,7 @@ def test_previously_failing_tests_run_first(tmp_path):
     assert targeted[1].split("cacheprovider ")[1].startswith("tests/test_calc.py::test_sum ")
 
 
+@pytest.mark.slow
 def test_three_identical_failures_change_strategy_then_ask_human(tmp_path):
     status, events, _, model = run_task(tmp_path, {"fast": "", "targeted": FAIL_SUM, "full": PASS}, max_steps=40)
     changes = kinds(events, "strategy_change")
@@ -189,6 +190,7 @@ def test_three_identical_failures_change_strategy_then_ask_human(tmp_path):
     assert fresh[1]["content"].startswith("Сумма") and "Проверка НЕ пройдена" in fresh[3]["content"]
 
 
+@pytest.mark.slow
 def test_without_stronger_role_fresh_context_comes_first(tmp_path):
     _, events, _, _ = run_task(tmp_path, {"fast": "", "targeted": FAIL_SUM, "full": PASS},
                                max_steps=40, roles=("coder",))

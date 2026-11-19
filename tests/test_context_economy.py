@@ -4,6 +4,8 @@ import io
 import json
 from contextlib import redirect_stdout
 
+import pytest
+
 from agentos.perf import context_benchmark
 from agentos.state import Store
 from agentos.tools import ToolRegistry, Workspace
@@ -74,6 +76,7 @@ def benchmark(tmp_path, enabled):
         return context_benchmark(tmp_path, read_cache=enabled, smart_truncate=enabled, edit_hint=enabled)
 
 
+@pytest.mark.slow
 def test_tokens_per_task_drop_on_fixed_scenario(tmp_path):
     before = benchmark(tmp_path / "before", False)
     after = benchmark(tmp_path / "after", True)
@@ -83,6 +86,7 @@ def test_tokens_per_task_drop_on_fixed_scenario(tmp_path):
     assert after["error_line_visible"] and not before["error_line_visible"]
 
 
+@pytest.mark.slow
 def test_system_prefix_is_stable_between_tasks(tmp_path):
     # Системное сообщение не зависит от задачи и времени: у двух прогонов оно совпадает байт в байт,
     # поэтому Ollama переиспользует кэш префикса.
