@@ -99,7 +99,7 @@ export function mount(form, work) {
   document.addEventListener('agentos-system', () => { if (state.section === 'image') renderFormState(); });
 }
 
-export function draftSelection() { return {taskId: selected}; }
+export function draftSelection() { return {taskId: selected, needsComposition: ui.needsComposition === true}; }
 export function resetDraft() {
   galleryVersion++;
   composeVersion++;
@@ -109,6 +109,7 @@ export function resetDraft() {
   for (const url of thumbs.values()) URL.revokeObjectURL(url);
   thumbs.clear();
   ui.composeStatus.textContent = '';
+  ui.needsComposition = false;
   ui.custom.hidden = ui.size.value !== 'custom';
   ui.sampler.removeAttribute('data-touched');
   ui.workflow.removeAttribute('data-touched');
@@ -117,6 +118,7 @@ export function resetDraft() {
 export function restoreDraft(value) {
   ui.defaultPreset = 'image-preset' in value ? '' : currentProject()?.preset;
   selected = value.taskId || null;
+  ui.needsComposition = value.needsComposition === true;
   if (state.section === 'image') loadGallery();
 }
 export function draftField(field) {
@@ -130,7 +132,10 @@ export function draftField(field) {
 function buildForm() {
   ui.prompt = el('textarea', {id: 'image-prompt', maxlength: '4000', placeholder: 'Портрет рыцаря в доспехах, мягкий свет, масляная живопись'});
   ui.model = el('select', {id: 'image-model'});
-  ui.description = el('textarea', {id: 'image-description', maxlength: '4000'});
+  ui.description = el('textarea', {id: 'image-description', maxlength: '4000', oninput: () => {
+    ui.needsComposition = Boolean(ui.description.value.trim());
+  }});
+  ui.prompt.addEventListener('input', () => { ui.needsComposition = false; });
   ui.compose = el('button', {type: 'button', class: 'btn btn-outline', text: 'Составить запрос', onclick: () => compose(false)});
   ui.composeGenerate = el('button', {type: 'button', class: 'btn btn-outline', text: 'Составить и сгенерировать',
     onclick: () => compose(true)});
@@ -350,6 +355,7 @@ function useHistory(item) {
   const options = item.options || {};
   ui.prompt.value = item.prompt;
   ui.description.value = item.description || '';
+  ui.needsComposition = false;
   if (options.checkpoint && [...ui.model.options].some(option => option.value === options.checkpoint)) {
     ui.model.value = options.checkpoint;
     renderFormState();
@@ -424,7 +430,7 @@ async function submit(event) {
   if (!current) return;
   const comfy = current.id === 'comfyui';
   if (comfy && !requireConsent()) return;
-  if (comfy && (!ui.prompt.value.trim() || CYRILLIC.test(ui.prompt.value))) {
+  if (comfy && (ui.needsComposition || !ui.prompt.value.trim() || CYRILLIC.test(ui.prompt.value))) {
     if (!await compose(false, true) || !requireConsent()) return;
   }
   const prompt = ui.prompt.value.trim();

@@ -492,7 +492,7 @@ async function main() {
 
   const description = page.locator('#image-description');
   const positive = page.locator('#image-prompt');
-  await positive.fill('');
+  await positive.fill('old lighthouse prompt');
   await description.fill('портрет рыцаря в доспехах, мягкий свет, масляная живопись');
   check(await page.locator('#image-workflow').inputValue() === 'sdxl-pony-v1', 'Pony выбирает граф с CLIP skip');
   w.composeOffline = true;
