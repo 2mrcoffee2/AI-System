@@ -12,7 +12,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from PIL import Image
 from pydantic import BaseModel, Field
@@ -33,6 +33,9 @@ EXPORT_LIMIT = 32_000_000
 ARTIFACT_TYPES = {
     "preview.png": "image/png", "image.png": "image/png", "model.stl": "application/octet-stream",
 }
+# T19.10: параметры, которые подставляются из истории (seed — нет: история даёт новый кадр).
+HISTORY_FIELDS = ("checkpoint", "workflow", "negative_prompt", "width", "height", "steps", "sampler", "cfg", "preset")
+EXPORT_FIELDS = (*HISTORY_FIELDS, "seed")
 
 
 class MediaInput(BaseModel):
@@ -280,6 +283,48 @@ class PanelMedia:
         return {"id": options["series_id"], "index": options.get("series_index", 0),
                 "size": options.get("series_size", 1), "seed": options.get("options", {}).get("seed")}
 
+    def prompt_history(self, project_id: str | None, limit: int = 20) -> list[dict]:
+        """T19.10: последние разные запросы изображений проекта с параметрами для повтора (без seed).
+
+        Только задачи этого проекта (или задачи без проекта при project_id=None): история
+        одного проекта не видна из другого.
+        """
+        with self.worker.store.connection() as db:
+            rows = db.execute(
+                "SELECT tasks.request, tasks.created, panel_jobs.options FROM tasks "
+                "JOIN panel_jobs ON panel_jobs.task_id=tasks.id WHERE tasks.kind='image' AND tasks.archived=0 "
+                "AND tasks.project_id IS ? ORDER BY tasks.created DESC, tasks.rowid DESC LIMIT 500",
+                (project_id,)).fetchall()
+        history: dict[str, dict] = {}
+        for row in rows:
+            entry = history.get(row["request"])
+            if entry is not None:
+                entry["count"] += 1
+                continue
+            if len(history) >= limit:
+                continue
+            job = json.loads(row["options"] or "{}")
+            options = {key: value for key, value in (job.get("options") or {}).items()
+                       if key in HISTORY_FIELDS}
+            history[row["request"]] = {"prompt": row["request"], "provider": job.get("provider"),
+                                       "options": options, "last_used": row["created"], "count": 1}
+        return list(history.values())
+
+    def export_parameters(self, task_id: str) -> dict:
+        """Параметры готового кадра для воспроизведения: запрос, отправленный текст, seed и граф."""
+        from .comfyui import prompt_with_prefix
+
+        task = self.artifact(task_id, "image.png")
+        result = self.result(task_id)
+        parameters = dict(result.get("parameters") or {})
+        presets = getattr(getattr(self.worker.router.cfg, "comfyui", None), "presets", [])
+        preset = next((item for item in presets if item.name == parameters.get("preset")), None)
+        return {"generator": "Agent-OS", "task_id": task_id, "created": task["created"],
+                "provider": result.get("provider"), "prompt": task["request"],
+                "prompt_sent": prompt_with_prefix(task["request"], preset) if preset else task["request"],
+                **{key: parameters.get(key) for key in EXPORT_FIELDS if key in parameters},
+                "dimensions": result.get("dimensions")}
+
     def latest(self, task_id, component):
         with self.worker.store.connection() as db:
             row = db.execute("SELECT payload FROM events WHERE task_id=? AND component=? "
@@ -427,6 +472,44 @@ def media_routes(worker, authorize):
         for row in rows:
             worker.cancel(row["id"])
         return {"cancelled": [row["id"] for row in rows]}
+
+    @routes.get("/images/prompts")
+    def prompt_history(project_id: str | None = None, limit: int = Query(20, ge=1, le=100)):
+        """T19.10: история запросов изображений проекта."""
+        project(project_id)
+        return {"project_id": project_id, "prompts": media.prompt_history(project_id, limit)}
+
+    @routes.get("/media/{task_id}/parameters.json")
+    def frame_parameters(task_id: str):
+        try:
+            parameters = media.export_parameters(task_id)
+        except KeyError as error:
+            raise HTTPException(404, "Кадр недоступен") from error
+        return Response(json.dumps(parameters, ensure_ascii=False, indent=2), media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="image-{parameters.get("seed", task_id[:8])}.json"',
+                                 "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+
+    @routes.get("/media/{task_id}/export.png")
+    def export_frame(task_id: str):
+        """Кадр с параметрами внутри PNG: parameters (формат A1111) и agentos (JSON). Пиксели не меняются."""
+        from .png_meta import a1111_text, with_text
+
+        try:
+            parameters = media.export_parameters(task_id)
+            with media.workspace(task_id).open_file("image.png", "rb") as stream:
+                content = stream.read(media.result_limit + 1)
+        except (KeyError, OSError, ToolError) as error:
+            raise HTTPException(404, "Кадр недоступен") from error
+        if len(content) > media.result_limit:
+            raise HTTPException(413, "Файл результата превышает лимит")
+        try:
+            content = with_text(content, {"parameters": a1111_text(parameters),
+                                          "agentos": json.dumps(parameters, ensure_ascii=False)})
+        except ValueError as error:
+            raise HTTPException(422, f"PNG не удалось дополнить: {error}") from error
+        return Response(content, media_type="image/png", headers={
+            "Content-Disposition": f'attachment; filename="image-{parameters.get("seed", task_id[:8])}.png"',
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
 
     @routes.get("/media/{task_id}/{name}")
     def download(task_id: str, name: str):

@@ -100,7 +100,11 @@ export function mount(form, work) {
   buildForm();
   renderGallery();
   on('section', name => { if (name === 'image') { loadProviders(); loadGallery(); loadConsent(); } else clearInterval(poll); });
-  on('project', () => { if (state.section === 'image') { selected = null; loadGallery(); loadConsent(); } });
+  on('project', () => {
+    ui.historyBox.open = false;  // история принадлежит проекту: при смене проекта — заново
+    ui.history.replaceChildren();
+    if (state.section === 'image') { selected = null; loadGallery(); loadConsent(); }
+  });
   on('connected', () => { if (state.section === 'image') loadProviders(); });
   on('open-task', detail => { if (detail.kind === 'image') { selected = detail.id; loadGallery(); } });
   document.addEventListener('agentos-system', () => { if (state.section === 'image') renderFormState(); });
@@ -126,11 +130,20 @@ function buildForm() {
   ui.workflow = el('select', {id: 'image-workflow'});
   ui.sampler = el('select', {id: 'image-sampler'});
   ui.seed = el('input', {id: 'image-seed', type: 'number', min: '0', max: '9007199254740991', placeholder: 'случайный'});
+  // T19.10: пресет меняет только параметры и текст запроса; узлов графа он не добавляет.
+  ui.preset = el('select', {id: 'image-preset'});
+  ui.preset.addEventListener('change', applyPreset);
+  ui.presetHint = el('p', {class: 'hint', id: 'image-preset-hint'});
+  ui.history = el('div', {class: 'history-list', id: 'image-history'});
+  ui.historyBox = el('details', {class: 'more', id: 'image-history-box'}, el('summary', {text: 'История запросов проекта'}), ui.history);
+  ui.historyBox.addEventListener('toggle', () => { if (ui.historyBox.open) loadHistory(); });
   // Подтверждение «вымышленные совершеннолетние» — одно на проект (S17), а не флажок в каждом запросе.
   ui.consent = el('div', {class: 'consent', id: 'image-consent', 'aria-live': 'polite'});
   ui.submit = el('button', {type: 'submit', class: 'btn btn-primary', text: 'Сгенерировать серию'});
   ui.notReady = el('div', {class: 'form-card'});
   ui.comfy = el('div', {class: 'form-card'},
+    el('label', {class: 'field', for: 'image-preset'}, el('span', {text: 'Пресет'}), ui.preset),
+    ui.presetHint,
     el('label', {class: 'field', for: 'image-negative'}, el('span', {text: 'Что исключить (negative)'}), ui.negative),
     el('div', {class: 'grid-3'},
       el('label', {class: 'field', for: 'image-size'}, el('span', {text: 'Размер'}), ui.size),
@@ -150,7 +163,8 @@ function buildForm() {
           el('label', {class: 'field', for: 'image-workflow'}, el('span', {text: 'Workflow'}), ui.workflow),
           el('label', {class: 'field', for: 'image-sampler'}, el('span', {text: 'Sampler'}), ui.sampler)),
         el('label', {class: 'field', for: 'image-seed'}, el('span', {text: 'Seed первого кадра'}), ui.seed))),
-    el('div', {class: 'submit-row'}, ui.submit, el('span', {class: 'hint', text: '≈ 1–3 мин на кадр'})));
+    el('div', {class: 'submit-row'}, ui.submit, el('span', {class: 'hint', text: '≈ 1–3 мин на кадр'})),
+    ui.historyBox);
   ui.form.append(el('form', {class: 'card form-card', 'aria-labelledby': 'image-form-title', onsubmit: submit},
     el('h2', {class: 'card-title', id: 'image-form-title', text: 'Новое изображение'}), ui.notReady, ui.fields));
 }
@@ -204,6 +218,97 @@ function renderFormState() {
   const pony = /ponydiffusionv6/i.test((ui.model.value || '').replace(/[^a-z0-9]/gi, ''));
   if (pony && (capabilities.workflows || []).includes('sdxl-pony-v1')) ui.workflow.value = 'sdxl-pony-v1';
   ui.model.onchange = renderFormState;
+  fillPresets(comfy ? capabilities.presets || [] : []);
+}
+
+const normalized = text => (text || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** Пресеты, подходящие к выбранной модели: «match» входит в имя checkpoint (пустой — к любой). */
+function compatiblePresets(presets) {
+  const model = normalized(ui.model.value);
+  return presets.filter(item => model.includes(normalized(item.match)));
+}
+
+function fillPresets(presets) {
+  const previous = ui.preset.value;
+  const usable = compatiblePresets(presets);
+  const auto = usable.find(item => item.auto);
+  ui.preset.replaceChildren(
+    el('option', {value: '', text: auto ? 'Авто: ' + (auto.title || auto.name) : 'Без пресета'}),
+    ...usable.filter(item => !item.auto).map(item => el('option', {value: item.name, text: item.title || item.name})));
+  ui.preset.disabled = usable.length === 0;
+  ui.preset.value = usable.some(item => item.name === previous && !item.auto) ? previous : '';
+  ui.presetData = usable;
+  renderPresetHint();
+}
+
+function selectedPreset() {
+  const list = ui.presetData || [];
+  return ui.preset.value ? list.find(item => item.name === ui.preset.value) : list.find(item => item.auto);
+}
+
+function renderPresetHint() {
+  const preset = selectedPreset();
+  ui.presetHint.textContent = preset
+    ? [preset.prefix && 'префикс: ' + preset.prefix, preset.style && 'стиль: ' + preset.style,
+      preset.steps + ' шагов', preset.sampler, 'CFG ' + preset.cfg].filter(Boolean).join(' · ')
+    : 'Параметры задаются вручную.';
+}
+
+/** Перенести размер, шаги, sampler и negative пресета в форму; свой negative не затирается. */
+function applyPreset() {
+  const preset = selectedPreset();
+  renderPresetHint();
+  if (!preset) return;
+  const [width, height] = preset.sizes?.[0] || [];
+  if (width && height) {
+    const value = width + 'x' + height;
+    if ([...ui.size.options].some(option => option.value === value)) { ui.size.value = value; ui.custom.hidden = true; }
+    else { ui.size.value = 'custom'; ui.custom.hidden = false; ui.width.value = width; ui.height.value = height; }
+  }
+  ui.steps.value = preset.steps;
+  if ([...ui.sampler.options].some(option => option.value === preset.sampler)) ui.sampler.value = preset.sampler;
+  if (!ui.negative.value.trim() && preset.negative) ui.negative.value = preset.negative;
+  if ([...ui.workflow.options].some(option => option.value === preset.workflow)) ui.workflow.value = preset.workflow;
+}
+
+/** История запросов проекта: подставить запрос и его параметры (seed — новый). */
+async function loadHistory() {
+  const project = state.projectId;
+  ui.history.replaceChildren(el('p', {class: 'empty', text: 'Загрузка…'}));
+  try {
+    const result = await api('/images/prompts' + (project ? '?project_id=' + encodeURIComponent(project) : ''));
+    if (project !== state.projectId) return;
+    ui.history.replaceChildren(...(result.prompts.length ? result.prompts.map(item => el('div', {class: 'history-row'},
+      el('div', {class: 'open'}, el('span', {text: item.prompt.slice(0, 200)}),
+        el('span', {text: [item.options.checkpoint, item.options.preset, item.count > 1 ? item.count + ' раз' : null]
+          .filter(Boolean).join(' · ')})),
+      el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Подставить', onclick: () => useHistory(item)})))
+      : [el('p', {class: 'empty', text: 'В этом проекте ещё не было запросов изображений.'})]));
+  } catch (error) {
+    ui.history.replaceChildren(el('p', {class: 'empty', text: error.status === 404 ? 'История недоступна в этой версии backend.' : error.message}));
+  }
+}
+
+function useHistory(item) {
+  const options = item.options || {};
+  ui.prompt.value = item.prompt;
+  if (options.checkpoint && [...ui.model.options].some(option => option.value === options.checkpoint)) {
+    ui.model.value = options.checkpoint;
+    renderFormState();
+  }
+  if (options.preset && [...ui.preset.options].some(option => option.value === options.preset)) ui.preset.value = options.preset;
+  renderPresetHint();
+  ui.negative.value = options.negative_prompt || '';
+  if (options.width && options.height) {
+    const value = options.width + 'x' + options.height;
+    if ([...ui.size.options].some(option => option.value === value)) { ui.size.value = value; ui.custom.hidden = true; }
+    else { ui.size.value = 'custom'; ui.custom.hidden = false; ui.width.value = options.width; ui.height.value = options.height; }
+  }
+  if (options.steps) ui.steps.value = options.steps;
+  if (options.sampler && [...ui.sampler.options].some(option => option.value === options.sampler)) ui.sampler.value = options.sampler;
+  ui.prompt.focus();
+  toast('Запрос подставлен в форму');
 }
 
 async function submit(event) {
@@ -217,7 +322,8 @@ async function submit(event) {
   if (comfy) {
     const [width, height] = ui.size.value === 'custom' ? [Number(ui.width.value), Number(ui.height.value)] : ui.size.value.split('x').map(Number);
     base = {checkpoint: ui.model.value, workflow: ui.workflow.value, negative_prompt: ui.negative.value,
-      width, height, steps: Number(ui.steps.value) || 25, sampler: ui.sampler.value};
+      width, height, steps: Number(ui.steps.value) || 25, sampler: ui.sampler.value,
+      ...(ui.preset.value ? {preset: ui.preset.value} : {})};
   }
   const count = comfy ? Math.min(8, Math.max(1, Number(ui.series.value) || 1)) : 1;
   const first = ui.seed.value === '' ? null : Number(ui.seed.value);
@@ -290,6 +396,10 @@ function renderGallery() {
     el('button', {type: 'button', class: 'btn btn-outline', text: 'Повторить с тем же seed', disabled: !can || params?.seed == null, onclick: () => repeat(current, true)}),
     el('button', {type: 'button', class: 'btn btn-outline', text: 'Вариации', disabled: !can, onclick: () => repeat(current, false)}),
     el('button', {type: 'button', class: 'btn btn-outline', text: 'Скачать', disabled: !can, onclick: () => download(current)}),
+    el('button', {type: 'button', class: 'btn btn-outline', text: 'Скачать с параметрами', disabled: !can,
+      title: 'PNG с параметрами внутри (parameters и agentos) — пиксели те же', onclick: () => download(current, 'export.png')}),
+    el('button', {type: 'button', class: 'btn btn-outline', text: 'Параметры JSON', disabled: !can,
+      onclick: () => download(current, 'parameters.json')}),
     el('button', {type: 'button', class: 'btn btn-danger', text: 'Удалить', disabled: !can, onclick: () => remove(current)}),
     el('button', {type: 'button', class: 'btn btn-primary', text: 'Сохранить в проект', disabled: !can || !mirror,
       title: mirror ? null : 'Сохранение доступно в mirror-проекте', onclick: () => save(current)})));
@@ -387,10 +497,11 @@ async function cancelSeries(seriesId) {
   } catch (error) { showError(error); }
 }
 
-async function download(item) {
+async function download(item, name = 'image.png') {
   try {
-    const url = URL.createObjectURL(await apiBlob('/media/' + encodeURIComponent(item.id) + '/image.png'));
-    const anchor = el('a', {href: url, download: 'image-' + (item.media_result?.parameters?.seed ?? item.id.slice(0, 8)) + '.png'});
+    const url = URL.createObjectURL(await apiBlob('/media/' + encodeURIComponent(item.id) + '/' + name));
+    const extension = name.endsWith('.json') ? '.json' : '.png';
+    const anchor = el('a', {href: url, download: 'image-' + (item.media_result?.parameters?.seed ?? item.id.slice(0, 8)) + extension});
     document.body.append(anchor); anchor.click(); anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (error) { showError(error); }

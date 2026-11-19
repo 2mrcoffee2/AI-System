@@ -156,10 +156,19 @@ async function handle(route, w) {
   if (p === '/tasks/sc1') return json(route, sceneTask);
   if (p === '/media/sc1/model.stl') return route.fulfill({status: 200, contentType: 'application/octet-stream', body: cubeStl()});
   if (/^\/media\/[^/]+\/(image|preview)\.png$/.test(p)) return route.fulfill({status: 200, contentType: 'image/png', body: PNG});
+  if (p === '/images/prompts') {
+    return json(route, {project_id: project, prompts: [
+      {prompt: 'старый маяк в тумане', provider: 'comfyui', count: 2, last_used: now,
+        options: {checkpoint: 'sdxl_base.safetensors', width: 1024, height: 1024, steps: 30, sampler: 'euler', negative_prompt: 'люди'}}]});
+  }
   if (p === '/scene/capabilities') return json(route, {docker_image: 'agentos-sandbox:3d', image_available: true, coder: true, critic: true, vision: false});
   if (p === '/images/providers') {
     return json(route, {providers: w.comfy ? [{id: 'comfyui', name: 'ComfyUI · локально', destination: '127.0.0.1', external: false, accepts_reference: false, available: true,
-      capabilities: {online: true, checkpoints: ['ponyDiffusionV6XL.safetensors', 'sdxl_base.safetensors'], samplers: ['euler', 'euler_ancestral'], workflows: ['basic-v1', 'pony-v6-xl']}}]
+      capabilities: {online: true, checkpoints: ['ponyDiffusionV6XL.safetensors', 'sdxl_base.safetensors'], samplers: ['euler', 'euler_ancestral'], workflows: ['basic-v1', 'sdxl-pony-v1'],
+        presets: [
+          {name: 'pony-v6-xl', title: 'Pony V6 XL: базовый', match: 'ponydiffusionv6', workflow: 'sdxl-pony-v1', sizes: [[832, 1216]], steps: 25, sampler: 'euler_ancestral', cfg: 7, prefix: 'score_9', negative: 'score_4', style: '', auto: true},
+          {name: 'pony-landscape', title: 'Pony: пейзаж', match: 'ponydiffusionv6', workflow: 'sdxl-pony-v1', sizes: [[1216, 832]], steps: 25, sampler: 'euler_ancestral', cfg: 7, prefix: 'score_9', negative: 'score_4', style: 'wide shot', auto: false},
+          {name: 'sdxl-draft', title: 'SDXL: черновик (быстро)', match: '', workflow: 'basic-v1', sizes: [[1024, 1024]], steps: 12, sampler: 'euler_ancestral', cfg: 6, prefix: '', negative: 'low quality', style: '', auto: false}]}}]
       : [{id: 'comfyui', name: 'ComfyUI · локально', destination: '127.0.0.1', external: false, accepts_reference: false, available: false, capabilities: {online: false, checkpoints: [], message: 'ComfyUI недоступен'}}]});
   }
   return json(route, {detail: 'нет в подставном API'}, 404);
@@ -270,6 +279,20 @@ async function main() {
   check(await page.getByRole('button', {name: 'Подтвердить для проекта'}).count() === 1,
     'подтверждение условия на уровне проекта вместо флажка в запросе');
   check(await page.locator('#image-adult').count() === 0, 'флажка в каждом запросе больше нет');
+  const presetNames = await page.locator('#image-preset option').allInnerTexts();
+  check(presetNames[0] === 'Авто: Pony V6 XL: базовый' && presetNames.includes('Pony: пейзаж') && presetNames.includes('SDXL: черновик (быстро)'),
+    'пресеты для выбранной модели: авто и библиотека');
+  await page.locator('#image-preset').selectOption('pony-landscape');
+  check(await page.locator('#image-size').inputValue() === 'custom' && await page.locator('#image-width').inputValue() === '1216',
+    'пресет переносит размер в форму');
+  await page.locator('#image-model').selectOption('sdxl_base.safetensors');
+  check(!(await page.locator('#image-preset option').allInnerTexts()).includes('Pony: пейзаж'), 'пресеты Pony скрыты для другой модели');
+  await page.locator('#image-history-box summary').click();
+  await page.getByRole('button', {name: 'Подставить'}).click();
+  check(await page.locator('#image-prompt').inputValue() === 'старый маяк в тумане' && await page.locator('#image-steps').inputValue() === '30'
+    && await page.locator('#image-negative').inputValue() === 'люди', 'история запросов подставляет запрос и параметры');
+  check(await page.getByRole('button', {name: 'Скачать с параметрами'}).count() === 1 && await page.getByRole('button', {name: 'Параметры JSON'}).count() === 1,
+    'экспорт кадра с параметрами');
   if (screenshots) await shoot(page, 'image', 'dark', 1440);
   await page.getByRole('button', {name: /printer-parts/}).click();
   await page.getByRole('button', {name: '3D', exact: true}).click();

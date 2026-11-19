@@ -51,12 +51,22 @@ def _normalized(name: str) -> str:
 
 
 def find_preset(checkpoint: str, presets) -> object | None:
-    """Первый пресет, чья подстрока есть в имени checkpoint; пустая подстрока — для любого."""
+    """Первый автоматический пресет, чья подстрока есть в имени checkpoint; пустая подстрока — для любого."""
     name = _normalized(checkpoint)
     for preset in presets:
-        if _normalized(preset.match) in name:
+        if getattr(preset, "auto", True) and _normalized(preset.match) in name:
             return preset
     return None
+
+
+def chosen_preset(name: str, checkpoint: str | None, presets) -> object:
+    """Пресет, выбранный человеком по имени; пресет для другой модели отклоняется."""
+    preset = next((item for item in presets if item.name == name), None)
+    if preset is None:
+        raise ValueError(f"Пресет «{name}» не найден. Доступны: " + ", ".join(item.name for item in presets))
+    if isinstance(checkpoint, str) and _normalized(preset.match) not in _normalized(checkpoint):
+        raise ValueError(f"Пресет «{name}» рассчитан на модель с «{preset.match}» в имени, а выбрана {checkpoint}")
+    return preset
 
 
 def apply_preset(options: dict, presets) -> dict:
@@ -67,7 +77,11 @@ def apply_preset(options: dict, presets) -> dict:
     if isinstance(values.get("workflow"), str):
         values["workflow"] = WORKFLOW_ALIASES.get(values["workflow"], values["workflow"])
     checkpoint = values.get("checkpoint")
-    preset = find_preset(checkpoint, presets) if isinstance(checkpoint, str) else None
+    requested = values.get("preset")
+    if isinstance(requested, str) and requested:
+        preset = chosen_preset(requested, checkpoint, presets)
+    else:
+        preset = find_preset(checkpoint, presets) if isinstance(checkpoint, str) else None
     if preset is None:
         values.pop("preset", None)
         return values
@@ -182,8 +196,12 @@ class ComfyUIProvider:
                     "presets": [{"name": preset.name, "match": preset.match, "workflow": preset.workflow,
                                  "sizes": [list(size) for size in preset.sizes], "steps": preset.steps,
                                  "sampler": preset.sampler, "cfg": preset.cfg, "prefix": preset.prefix,
-                                 "negative": preset.negative, "style": preset.style}
-                                for preset in self.presets],
+                                 "negative": preset.negative, "style": preset.style,
+                                 "title": getattr(preset, "title", "") or preset.name,
+                                 "auto": getattr(preset, "auto", True)}
+                                for preset in self.presets
+                                # Пресет pony-графа без CLIPSetLastLayer в ComfyUI не показываем.
+                                if preset.workflow != PONY_WORKFLOW or clip_skip],
                        "pony_model_card": PONY_CARD,
                        "license_notice": "Прочитайте model card и LICENSE установленного checkpoint. Условия автора не заменяются метаданными зеркала.",
                        "message": "" if names else "ComfyUI отвечает, но checkpoints отсутствуют. Установите файл вручную в ComfyUI/models/checkpoints и обновите список."}

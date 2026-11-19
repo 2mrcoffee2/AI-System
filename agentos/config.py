@@ -111,14 +111,33 @@ class ComfyPreset(BaseModel):
     prefix: str = Field(default="", max_length=400)      # префикс качества к запросу
     negative: str = Field(default="", max_length=2000)   # негативный запрос по умолчанию
     style: str = Field(default="", max_length=400)       # необязательная стилевая добавка (T19.10)
+    title: str = Field(default="", max_length=80)        # подпись в панели
+    # Подбирать автоматически по имени checkpoint. Стилевые пресеты библиотеки — только по выбору человека.
+    auto: bool = True
+
+
+PONY_PREFIX = "score_9, score_8_up, score_7_up"
+PONY_NEGATIVE = "score_4, score_5, score_6, low quality, blurry, bad anatomy, extra fingers, text, watermark"
+SDXL_NEGATIVE = "low quality, blurry, bad anatomy, extra fingers, text, watermark, jpeg artifacts"
 
 
 def default_presets() -> list[ComfyPreset]:
-    return [ComfyPreset(
-        name="pony-v6-xl", match="ponydiffusionv6", workflow="sdxl-pony-v1",
-        sizes=[(832, 1216), (1024, 1024)], steps=25, sampler="euler_ancestral", cfg=7.0,
-        prefix="score_9, score_8_up, score_7_up",
-        negative="score_4, score_5, score_6, low quality, blurry, bad anatomy, extra fingers, text, watermark")]
+    """Библиотека пресетов (T19.10). Пресет меняет только параметры и текст запроса, узлов графа не добавляет."""
+    pony = {"match": "ponydiffusionv6", "workflow": "sdxl-pony-v1", "sampler": "euler_ancestral", "cfg": 7.0,
+            "prefix": PONY_PREFIX, "negative": PONY_NEGATIVE}
+    return [
+        ComfyPreset(name="pony-v6-xl", title="Pony V6 XL: базовый", sizes=[(832, 1216), (1024, 1024)], steps=25, **pony),
+        ComfyPreset(name="pony-portrait", title="Pony: портрет", sizes=[(832, 1216)], steps=25, auto=False,
+                    style="portrait, upper body, detailed face, soft lighting", **pony),
+        ComfyPreset(name="pony-landscape", title="Pony: пейзаж", sizes=[(1216, 832)], steps=25, auto=False,
+                    style="wide shot, scenery, detailed background", **pony),
+        ComfyPreset(name="pony-draft", title="Pony: черновик (быстро)", sizes=[(832, 1216)], steps=12, auto=False, **pony),
+        ComfyPreset(name="sdxl-basic", title="SDXL: базовый", match="", workflow="basic-v1", sizes=[(1024, 1024)],
+                    steps=25, sampler="euler_ancestral", cfg=7.0, negative=SDXL_NEGATIVE, auto=False),
+        ComfyPreset(name="sdxl-draft", title="SDXL: черновик (быстро)", match="", workflow="basic-v1",
+                    sizes=[(1024, 1024)], steps=12, sampler="euler_ancestral", cfg=6.0, negative=SDXL_NEGATIVE,
+                    auto=False),
+    ]
 
 
 class ComfyUICfg(BaseModel):
