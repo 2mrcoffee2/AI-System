@@ -397,7 +397,9 @@ class PanelMedia:
         run = artifacts.root.parent
         result = build_scene(requirements, router, run / "scene-state", run / "scene-work",
                              backend=job["backend"], cancel_event=cancel,
-                             interrupt_event=self.worker.stop_event, on_stage=stage)
+                             interrupt_event=self.worker.stop_event, on_stage=stage,
+                             on_preview=lambda attempt, path, digest: self.event(task["id"], "vision_input", {
+                                 "attempt": attempt, "path": path, "sha256": digest}))
         stage("prepare_result", result.attempts)
         files = []
         work = Workspace(result.workspace)

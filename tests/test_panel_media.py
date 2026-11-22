@@ -287,7 +287,11 @@ def test_scene_vision_keeps_schema_and_budget_for_thinking_model(tmp_path):
     from agentos.scene_pipeline import SceneRequirements, review_image
 
     photo = tmp_path / "photo.png"
-    photo.write_bytes(bitmap())
+    from PIL import ImageDraw
+
+    frame = Image.new("RGB", (24, 24), "black")
+    ImageDraw.Draw(frame).rectangle((6, 6, 18, 18), fill="navy")
+    frame.save(photo)
     response_by_field = {
         "description": {"description": "Куб"},
         "passed": {"passed": True},

@@ -142,7 +142,7 @@ def test_blender_checks_generated_script_in_blender_and_keeps_child_id(tmp_path,
 
         def run(self, request, *, verify, stack, executor_factory, **options):
             assert "bpy" in request
-            assert options["criteria"] == "model.py создаёт сцену средствами bpy"
+            assert options["criteria"] == "model.py настраивает объекты и камеру сцены Blender через bpy"
             assert verify.startswith("test -s model.py && blender --background --threads 2 --python-exit-code 1 --python model.py")
             assert "assert bpy.context.scene.camera" in verify
             assert stack.name == "3d" and stack.review == "none"
@@ -175,3 +175,95 @@ def test_blender_render_requires_successful_python_exit(tmp_path):
     scene = SceneTools(ws, Recorder(ws, "agentos-sandbox:3d"))
     with pytest.raises(ToolError, match="RuntimeError"):
         scene.render(RenderSceneArgs(script="model.py", backend="blender", format="stl"))
+
+
+def test_dark_frame_with_outline_is_assessable(tmp_path):
+    from PIL import Image, ImageDraw
+
+    assert not scene_pipeline.preview_has_contrast(b"invalid PNG")
+    path = tmp_path / "preview.png"
+    frame = Image.new("RGB", (96, 96), (5, 8, 12))
+    frame.save(path)
+    router = SimpleNamespace(chat=lambda *args, **kwargs: pytest.fail("Нечитаемый кадр отправлен модели"))
+    verdict = scene_pipeline.review_image(path, need(), router)
+    assert not verdict.assessable and not verdict.missing_features
+    assert verdict.explanation == "Объект неразличим на превью"
+
+    ImageDraw.Draw(frame).ellipse((22, 22, 74, 74), fill=(20, 26, 32))
+    frame.save(path)
+    assert scene_pipeline.preview_has_contrast(path.read_bytes())
+
+
+@pytest.mark.parametrize("vision_rejects", [False, True])
+def test_blender_reframes_before_retrying_geometry(tmp_path, monkeypatch, vision_rejects):
+    from hashlib import sha256
+
+    from PIL import Image, ImageDraw
+
+    calls, evidence, stages = [], [], []
+
+    class Service:
+        def __init__(self, router, data_dir):
+            self.store = SimpleNamespace(task=lambda _task: {"status": "done"})
+
+        def run(self, *args, **kwargs):
+            calls.append("generate")
+            return "child"
+
+    def write_frame(path, *, contrast):
+        frame = Image.new("RGB", (96, 96), (12, 12, 12))
+        if contrast:
+            ImageDraw.Draw(frame).ellipse((20, 20, 76, 76), fill=(40, 40, 40))
+        frame.save(path)
+
+    def render(scene, args):
+        path = f"model.{args.format}"
+        if args.format == "png":
+            write_frame(scene.ws.resolve(path), contrast=vision_rejects)
+        return json.dumps({"path": path})
+
+    def reframe(scene, mesh):
+        assert mesh == "model.stl"
+        calls.append("reframe")
+        write_frame(scene.ws.resolve("recovered.png"), contrast=True)
+        return "recovered.png"
+
+    def chat(*args, **kwargs):
+        calls.append("vision")
+        if vision_rejects and calls == ["generate", "vision"]:
+            return SimpleNamespace(parsed=scene_pipeline.VisualReview(
+                passed=False, assessable=False, missing_features=["догадка"]))
+        return SimpleNamespace(parsed=scene_pipeline.VisualReview(passed=True))
+
+    monkeypatch.setattr(scene_pipeline.SceneTools, "render", render)
+    monkeypatch.setattr(scene_pipeline.SceneTools, "inspect", lambda *args: json.dumps(report("plate_two_holes")))
+    monkeypatch.setattr(scene_pipeline.SceneTools, "preview_mesh", reframe)
+    monkeypatch.setattr(scene_pipeline.ModelManager, "switch", lambda *args: None)
+    router = SimpleNamespace(cfg=SimpleNamespace(sandbox=SimpleNamespace(memory="1g", cpus=1),
+                                                  roles={"vision": object()}), chat=chat)
+    result = build_scene(need(), router, tmp_path / "db", tmp_path / "work", backend="blender",
+                         service_factory=Service, on_stage=lambda *stage: stages.append(stage),
+                         on_preview=lambda *item: evidence.append(item))
+    assert result.status == "done" and result.image == "recovered.png"
+    assert result.feedback == "" and result.checks["preview"]["status"] == "ok"
+    assert calls == ["generate", *(["vision"] if vision_rejects else []), "reframe", "vision"]
+    assert ("reframe", 1) in stages
+    assert evidence[-1] == (1, "recovered.png", sha256((result.workspace / result.image).read_bytes()).hexdigest())
+
+
+def test_control_preview_uses_only_exported_mesh_in_docker(tmp_path):
+    from shlex import split
+
+    ws = Workspace(tmp_path)
+    (tmp_path / "part.stl").touch()
+
+    class Recorder(DockerExecutor):
+        def run(self, cmd, timeout_s):
+            args = split(cmd)
+            assert "--python-exit-code" in args
+            assert "wm.stl_import" in args[args.index("--python-expr") + 1]
+            assert args[-2:] == ["/work/part.stl", "/work/_renders/mesh-preview.png"]
+            (self.ws.root / "_renders/mesh-preview.png").touch()
+            return SimpleNamespace(exit_code=0, timed_out=False)
+
+    assert SceneTools(ws, Recorder(ws, "agentos-sandbox:3d")).preview_mesh("part.stl") == "_renders/mesh-preview.png"

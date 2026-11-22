@@ -8,7 +8,9 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from .orchestrator import Spec
+from .tools.base import ToolError
 from .tools.sandbox import Executor
+from .tools.workspace import Workspace
 
 
 class Issue(BaseModel):
@@ -96,13 +98,27 @@ def review_step(spec: Spec, diff: str, workspace: str | Path, executor: Executor
             failures.append(_issue_from_output(command, output))
     criteria = [item for text in spec.acceptance_criteria for item in split_criteria(text)]
     listed = "\n".join(f"{index}. {item}" for index, item in enumerate(criteria, 1)) or "(критерии не заданы)"
+    evidence = diff[:12000]
+    evidence_title = "Изменения"
+    if stack is not None and stack.name == "3d":
+        try:
+            with Workspace(root).open_file("model.py", "rb") as source:
+                content = source.read(12001)
+        except (OSError, ToolError) as error:
+            return Verdict.model_validate({"pass": False, "issues": [
+                {"file": "model.py", "line": 0, "description": f"Сценарий недоступен: {type(error).__name__}"}]})
+        evidence_title = "Текущее содержимое model.py"
+        evidence = content[:12000].decode("utf-8", errors="replace")
+        if len(content) > 12000:
+            evidence += "\n[Остаток файла сокращён]"
+        outputs.append("Камера может настраиваться в существующей сцене Blender.")
     messages = [{"role": "system", "content": (
-                    "Ты независимый проверяющий. Не используй рассуждения автора. Оцени diff по критериям и верни "
+                    "Ты независимый проверяющий. Не используй рассуждения автора. Оцени предоставленный код по критериям и верни "
                     "JSON по схеме. Для каждого критерия приёмки верни отдельный элемент criteria: criterion "
                     "(текст критерия), met (выполнен ли) и evidence (файл и строка или вывод проверки). "
                     "pass=true только если выполнены все критерии и проверки прошли.")},
                 {"role": "user", "content": "Критерии приёмки:\n" + listed
-                 + "\nИзменения:\n" + diff[:12000] + "\nПроверки:\n" + "\n".join(outputs)}]
+                 + f"\n{evidence_title}:\n" + evidence + "\nПроверки:\n" + "\n".join(outputs)}]
     verdict = apply_criteria(router.chat(role, messages, schema=Verdict, think=False).parsed, criteria)
     if failures:
         verdict.passed = False

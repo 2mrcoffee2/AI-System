@@ -8,7 +8,7 @@ import {fixBlock, openSystem, refreshSystem} from './system.js';
 import {askText} from './dialog.js';
 import {readReference, referenceZone} from './image.js';
 
-const STAGES = {model: 'Модель пишет сцену', render: 'Рендер', geometry: 'Проверка геометрии', review: 'Проверка сцены', vision: 'Визуальная проверка',
+const STAGES = {model: 'Модель пишет сцену', render: 'Рендер', reframe: 'Объект неразличим на превью · контрольный рендер STL', geometry: 'Проверка геометрии', review: 'Проверка сцены', vision: 'Визуальная проверка',
   describe_photo: 'Описание фото', prepare_result: 'Подготовка результата'};
 const ui = {};
 let caps = null, task = null, controller = null, poll = null, viewer = null, three = null, modelFor = null;

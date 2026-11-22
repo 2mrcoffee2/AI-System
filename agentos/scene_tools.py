@@ -14,6 +14,7 @@ from .tools.workspace import Workspace
 
 # Текст скрипта анализа (agentos/mesh_report.py) для `python -c` в контейнере 3D.
 MESH_REPORT = Path(__file__).with_name("mesh_report.py").read_text(encoding="utf-8")
+BLENDER_PREVIEW = Path(__file__).with_name("blender_preview.py").read_text(encoding="utf-8")
 
 
 class RenderSceneArgs(BaseModel):
@@ -44,8 +45,9 @@ class SceneTools:
             raise ToolError("CadQuery экспортирует STL или GLB; для PNG используйте Blender")
         if args.backend == "openscad" and args.format == "glb":
             raise ToolError("OpenSCAD не экспортирует GLB; используйте Blender")
-        destination = self.ws.resolve(f"_renders/{source.stem}.{args.format}")
+        destination = self.ws.resolve(f"_renders/{source.stem}.{args.format}", writable=True)
         destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.unlink(missing_ok=True)
         script = "/work/" + source.relative_to(self.ws.root).as_posix()
         output = "/work/" + destination.relative_to(self.ws.root).as_posix()
         if args.backend == "blender":
@@ -60,6 +62,23 @@ class SceneTools:
             raise ToolError("Рендер не создал файл: " + result.format(300)[-1500:])
         return json.dumps({"path": destination.relative_to(self.ws.root).as_posix(),
                            "bytes": destination.stat().st_size}, ensure_ascii=False)
+
+    def preview_mesh(self, path: str) -> str:
+        """Подготовить читаемый вид ровно той сетки, которую получит пользователь."""
+        source = self.ws.resolve(path)
+        if source.suffix.lower() != ".stl" or not source.is_file():
+            raise ToolError("Для контрольного превью нужен STL-файл в рабочей папке")
+        relative = "_renders/mesh-preview.png"
+        destination = self.ws.resolve(relative, writable=True)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.unlink(missing_ok=True)
+        parts = ["blender", "--background", "--threads", "2", "--python-exit-code", "1",
+                 "--python-expr", BLENDER_PREVIEW, "--",
+                 "/work/" + source.relative_to(self.ws.root).as_posix(), "/work/" + relative]
+        result = self.executor.run(shlex.join(parts), 120)
+        if result.exit_code or result.timed_out or not self.ws.resolve(relative).is_file():
+            raise ToolError("Контрольный рендер STL не создал PNG")
+        return relative
 
     def inspect(self, args: InspectMeshArgs) -> str:
         source = self.ws.resolve(args.path)
