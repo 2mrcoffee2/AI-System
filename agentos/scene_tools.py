@@ -49,7 +49,7 @@ class SceneTools:
         script = "/work/" + source.relative_to(self.ws.root).as_posix()
         output = "/work/" + destination.relative_to(self.ws.root).as_posix()
         if args.backend == "blender":
-            parts = ["blender", "--background", "--threads", "2", "--python",
+            parts = ["blender", "--background", "--threads", "2", "--python-exit-code", "1", "--python",
                      "/opt/agentos/render_blender.py", "--", script, output]
         elif args.backend == "openscad":
             parts = ["xvfb-run", "-a", "openscad", "-o", output, script]

@@ -1,0 +1,56 @@
+"""Диагностика 3D без передачи содержимого запросов и ответов модели."""
+
+import re
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+_REASONS = {
+    "StructuredOutputError": ("Модель vision не вернула корректный JSON.",
+                              "Повторите задачу. При повторном сбое выберите instruct-вариант модели vision."),
+    "OllamaTimeout": ("Истекло время ожидания Ollama.", "Проверьте нагрузку Ollama и повторите задачу."),
+    "OllamaUnavailable": ("Ollama недоступна.", "Запустите локальную Ollama и повторите задачу."),
+    "blender_python": ("Проверка пыталась импортировать bpy обычным Python.",
+                       "Повторите задачу с проверкой сценария внутри Blender."),
+    "stuck": ("Агент остановился после повторных неудачных действий.",
+              "Уточните описание сцены или повторите с другой локальной моделью кодера."),
+    "verify_failed": ("Дочерняя задача не прошла проверку сценария.",
+                      "Проверьте сценарий в Blender и повторите задачу."),
+    "review_failed": ("Сцена не прошла проверку требований.", "Уточните описание или допуски и повторите задачу."),
+}
+_STAGES = {
+    "describe_photo": ("Фото не удалось описать.", "Проверьте референс PNG или JPEG и модель vision."),
+    "model": ("Агент не завершил создание сценария.", "Проверьте локальные модели и повторите задачу."),
+    "render": ("Рендер завершился ошибкой.", "Проверьте сценарий и образ Docker для 3D."),
+    "geometry": ("Не удалось проверить геометрию.", "Проверьте требования к сетке и повторите задачу."),
+    "vision": ("Визуальная проверка не завершилась.", "Проверьте модель vision и повторите задачу."),
+    "prepare_result": ("Не удалось подготовить STL или PNG.", "Повторите задачу для создания новых файлов."),
+}
+
+
+def scene_failure(stage: str | None, attempt: int | None, error: str,
+                  *, child_id: str | None = None) -> dict:
+    """Сформировать безопасную причину для истории задачи."""
+    reason, next_step = _REASONS.get(error) or _STAGES.get(stage, (
+        "Подробности сбоя не сохранились.", "Повторите задачу для записи диагностики."))
+    return {"stage": stage, "attempt": attempt, "reason": reason, "next_step": next_step,
+            **({"child_id": child_id} if child_id else {})}
+
+
+def archived_model_failure(data_dir: Path, attempt: int | None, status: str) -> dict:
+    """Восстановить связь и известный признак ошибки из старой дочерней базы."""
+    path = data_dir / "state.sqlite"
+    failure = scene_failure("model", attempt, status)
+    if path.is_symlink() or data_dir.is_symlink() or not path.is_file():
+        return failure
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            child = db.execute("SELECT id FROM tasks ORDER BY rowid DESC LIMIT 1").fetchone()
+            if not child or not re.fullmatch("[0-9a-f]{32}", child[0]):
+                return failure
+            signature = db.execute(
+                "SELECT 1 FROM events WHERE task_id=? AND component='final_review' "
+                "AND instr(payload, ?) > 0 LIMIT 1", (child[0], "No module named 'bpy'")).fetchone()
+            return scene_failure("model", attempt, "blender_python" if signature else status, child_id=child[0])
+    except sqlite3.Error:
+        return failure

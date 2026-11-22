@@ -189,7 +189,7 @@ class TaskService:
             stack=stacks.DEFAULT, unity_version=None):
         if autonomy not in {"ask-always", "ask-risky", "autonomous-in-sandbox"}:
             raise ValueError("Неизвестный уровень автономности")
-        stack_spec = stacks.require(stack)
+        stack_spec = stack if isinstance(stack, stacks.Stack) else stacks.require(stack)
         task = resume or self.store.create(request, criteria, project_id=project_id)
         if resume:
             saved = self.store.task(task)
@@ -299,7 +299,11 @@ class TaskService:
                           FinishArgs, lambda a: a.summary))
         # Стабильный префикс (T19.3): постоянный текст и рецепт стека идут первыми и не зависят
         # от задачи, поэтому Ollama переиспользует кэш промпта между шагами и задачами.
-        system_text = ("Выполни программную задачу инструментами. Создай файлы и тесты, исправь ошибки, вызови finish. Для документации доступны защищённые веб-инструменты хоста; код выполняй только в песочнице."
+        deliverable = ("Создай сценарий сцены средствами Blender и вызови finish. Собственный тестовый проект не требуется. "
+                       "После finish сценарий будет проверен внутри Blender в песочнице."
+                       if stack_spec.name == "3d" else
+                       "Выполни программную задачу инструментами. Создай файлы и тесты, исправь ошибки, вызови finish.")
+        system_text = (deliverable + " Для документации доступны защищённые веб-инструменты хоста; код выполняй только в песочнице."
                        + (" Существующие файлы правь через edit_file (только изменяемый фрагмент), а не "
                           "пересылкой всего файла через write_file; структуру проекта смотри через repo_map."
                           if getattr(context_cfg, "edit_hint", True) else "")

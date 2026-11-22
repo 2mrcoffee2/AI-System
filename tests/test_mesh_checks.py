@@ -129,3 +129,49 @@ def test_hole_tolerance_is_measured_in_millimetres():
     assert any("допуск ±0.1" in line for line in _geometry_feedback(part, strict))
     assert _geometry_feedback(part, relaxed) == []
     assert _geometry_feedback(part, need(hole_count=2, hole_diameter_mm=5))
+
+
+def test_blender_checks_generated_script_in_blender_and_keeps_child_id(tmp_path, monkeypatch):
+    monkeypatch.setattr(scene_pipeline, "vision_available", lambda router: False)
+    monkeypatch.setattr(scene_pipeline.ModelManager, "switch", lambda self, role: None)
+    router = SimpleNamespace(cfg=SimpleNamespace(sandbox=SimpleNamespace(memory="1g", cpus=1.0)))
+
+    class Service:
+        def __init__(self, router, data_dir):
+            self.store = SimpleNamespace(task=lambda _task: {"status": "verify_failed"})
+
+        def run(self, request, *, verify, stack, executor_factory, **options):
+            assert "bpy" in request
+            assert options["criteria"] == "model.py создаёт сцену средствами bpy"
+            assert verify.startswith("test -s model.py && blender --background --threads 2 --python-exit-code 1 --python model.py")
+            assert "assert bpy.context.scene.camera" in verify
+            assert stack.name == "3d" and stack.review == "none"
+            executor = executor_factory(Workspace(options["workspace"]))
+            assert executor.image == "agentos-sandbox:3d" and not executor.allow_network
+            return "child"
+
+    result = build_scene(need(), router, tmp_path / "data", tmp_path / "work",
+                         backend="blender", service_factory=Service)
+    assert result.status == "agent_failed"
+    assert result.failure["child_id"] == "child"
+    assert result.failure["stage"] == "model" and result.failure["attempt"] == 1
+
+
+def test_blender_render_requires_successful_python_exit(tmp_path):
+    from agentos.scene_tools import RenderSceneArgs
+    from agentos.tools.base import ToolError
+    from agentos.tools.sandbox import ExecResult
+
+    ws = Workspace(tmp_path)
+    (ws.root / "model.py").write_text("raise RuntimeError()", encoding="utf-8")
+
+    class Recorder(DockerExecutor):
+        def run(self, command, timeout_s):
+            assert "--python-exit-code 1" in command
+            assert "/opt/agentos/render_blender.py -- /work/model.py /work/_renders/model.stl" in command
+            (ws.root / "_renders/model.stl").touch()
+            return ExecResult(exit_code=1, stdout="", stderr="RuntimeError", timed_out=False)
+
+    scene = SceneTools(ws, Recorder(ws, "agentos-sandbox:3d"))
+    with pytest.raises(ToolError, match="RuntimeError"):
+        scene.render(RenderSceneArgs(script="model.py", backend="blender", format="stl"))

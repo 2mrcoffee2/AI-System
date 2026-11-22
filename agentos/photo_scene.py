@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from .model_manager import ModelManager
 from .scene_pipeline import (
+    VISION_TOKEN_BUDGET,
     SceneRequirements,
     SceneResult,
     build_scene,
@@ -44,11 +45,11 @@ def describe_photo(path: str, workspace: str | Path, router,
     if len(data) > 2_000_000:
         raise ToolError("Фото превышает лимит 2 МБ")
     encoded = base64.b64encode(data).decode("ascii")
-    prompt = ("Опиши объект для 3D-моделирования: форма, детали, материал. "
+    prompt = ("Кратко опиши объект для 3D-моделирования: форма, детали, материал. "
               "Укажи размеры в миллиметрах только если на фото видна линейка или известный масштаб. "
-              "Иначе dimensions_mm = null. Верни JSON по схеме.")
+              "Иначе dimensions_mm = null. Верни JSON по схеме. Не более пяти ключевых признаков.")
     return router.chat("vision", [{"role": "user", "content": prompt, "images": [encoded]}],
-                       schema=PhotoDescription, num_predict=500).parsed
+                       schema=PhotoDescription, think=False, num_predict=VISION_TOKEN_BUDGET).parsed
 
 
 def build_scene_from_photo(path: str, router, data_dir: str | Path,

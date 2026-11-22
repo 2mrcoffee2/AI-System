@@ -51,7 +51,7 @@ class Stack:
 # Порядок важен для выбора по тексту: более узкие стеки раньше.
 _REGISTRY = (
     Stack("3d", "3D (Blender, OpenSCAD)", image="agentos-sandbox:3d", dockerfile="Dockerfile.3d",
-          keywords=("3d", "blender", "openscad", "cadquery"), selectable=False,
+          keywords=("3d", "blender", "openscad", "cadquery"), selectable=False, tests="none", review="none",
           note="Используется разделом «3D», а не кодовыми задачами."),
     Stack("node", "Node.js", image="agentos-sandbox:node", dockerfile="Dockerfile.node",
           verify="detect:node", extensions=(".js", ".mjs", ".cjs", ".ts"), template="node",

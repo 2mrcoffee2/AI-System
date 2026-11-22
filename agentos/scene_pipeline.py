@@ -9,12 +9,18 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from . import stacks
 from .engine import TaskService
 from .model_manager import ModelManager
+from .router import AgentOSError
+from .scene_diagnostics import scene_failure
 from .scene_tools import InspectMeshArgs, RenderSceneArgs, SceneTools
 from .tools.base import ToolError
 from .tools.sandbox import DockerExecutor
 from .tools.workspace import Workspace
+
+# Бюджет включает внутреннее рассуждение thinking-варианта Qwen3-VL.
+VISION_TOKEN_BUDGET = 3072
 
 
 class SceneRequirements(BaseModel):
@@ -49,6 +55,7 @@ class SceneResult:
     # T19.11: отчёт геометрии из контейнера и статус каждой проверки (ok, fail, unavailable).
     geometry: dict | None = None
     checks: dict = field(default_factory=dict)
+    failure: dict | None = None
 
 
 def vision_available(router) -> bool:
@@ -138,7 +145,7 @@ def review_image(path: Path, requirements: SceneRequirements, router,
               + "\nОбязательные признаки: " + ", ".join(requirements.features)
               + ". Верни JSON по схеме, явно перечисли отсутствующие признаки.")
     result = router.chat("vision", [{"role": "user", "content": prompt, "images": [image]}],
-                         schema=VisualReview, num_predict=350)
+                         schema=VisualReview, think=False, num_predict=VISION_TOKEN_BUDGET)
     return result.parsed
 
 
@@ -160,6 +167,7 @@ def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
     manager = ModelManager(router)
     visual_ready = vision_available(router)
     geometry, checks = None, {}
+    failure = None
     for attempt in range(1, max_attempts + 1):
         if on_stage:
             on_stage("model", attempt)
@@ -170,33 +178,55 @@ def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
                        + (f"Точные габариты XYZ: {requirements.dimensions_mm} мм. " if requirements.dimensions_mm else "")
                        + (f"Исправь замечания предыдущего рендера: {feedback}" if feedback else ""))
         service = service_factory(router, data_dir)
-        task_id = service.run(instruction, workspace=ws.root, verify=f"test -s {script}",
+        options = {}
+        verify = f"test -s {script}"
+        if backend == "blender":
+            instruction += (" Создай только model.py. Скрипт исполняется внутри Blender с bpy. "
+                            "Удали стартовые объекты, настрой свет. Создай камеру и явно назначь её в bpy.context.scene.camera. "
+                            "Экспорт STL и PNG выполнит обёртка. Скрипт только настраивает сцену.")
+            options["stack"] = stacks.get("3d")
+            options["criteria"] = "model.py создаёт сцену средствами bpy"
+            verify += (" && blender --background --threads 2 --python-exit-code 1 --python model.py"
+                       """ --python-expr 'import bpy; assert bpy.context.scene.camera, "Назначьте камеру сцены"'""")
+        task_id = service.run(instruction, workspace=ws.root, verify=verify,
                               executor_factory=executor, use_memory=False,
-                              cancel_event=cancel_event, interrupt_event=interrupt_event)
-        if service.store.task(task_id)["status"] != "done":
-            return SceneResult("agent_failed", attempt, ws.root, None, None,
-                               service.store.task(task_id)["status"])
+                              cancel_event=cancel_event, interrupt_event=interrupt_event, **options)
+        status = service.store.task(task_id)["status"]
+        if status != "done":
+            return SceneResult("agent_failed", attempt, ws.root, None, None, status,
+                               failure=scene_failure("model", attempt, status, child_id=task_id))
+        stage = "render"
+        geometry, checks = None, {}
         try:
             if on_stage:
                 on_stage("render", attempt)
             mesh = json.loads(scene.render(RenderSceneArgs(script=script, backend=backend, format="stl")))["path"]
             image = json.loads(scene.render(RenderSceneArgs(script=script, backend=backend, format="png")))["path"]
+            stage = "geometry"
+            if on_stage:
+                on_stage(stage, attempt)
             geometry = json.loads(scene.inspect(InspectMeshArgs(path=mesh)))
             checks = dict(geometry.get("checks") or {})
             problems = _geometry_feedback(geometry, requirements)
+            failure = scene_failure(stage, attempt, "review_failed", child_id=task_id) if problems else None
             if visual_ready:
+                stage = "vision"
                 if on_stage:
                     on_stage("vision", attempt)
                 visual = review_image(ws.resolve(image), requirements, router, manager)
                 checks["vision"] = {"status": "ok" if visual.passed and not visual.missing_features else "fail",
                                     "detail": visual.explanation}
                 if not visual.passed or visual.missing_features:
+                    failure = failure or scene_failure(stage, attempt, "review_failed", child_id=task_id)
                     problems.append(visual.explanation or "Не все визуальные признаки подтверждены")
                     problems.extend("Нет признака: " + item for item in visual.missing_features)
             else:
                 checks["vision"] = {"status": "unavailable", "detail": "визуальная модель не установлена: "
                                     "ollama pull qwen3-vl:4b"}
-        except (ToolError, ValueError, OSError) as error:
+        except InterruptedError:
+            raise
+        except (AgentOSError, ToolError, ValueError, OSError) as error:
+            failure = scene_failure(stage, attempt, type(error).__name__, child_id=task_id)
             problems = [str(error)]
             mesh = image = None
         if not problems:
@@ -205,7 +235,7 @@ def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
             return SceneResult("geometry_only", attempt, ws.root, mesh, image,
                                "Визуальная проверка не выполнена: установите qwen3-vl:4b", geometry, checks)
         feedback = "; ".join(problems)
-    return SceneResult("review_failed", max_attempts, ws.root, mesh, image, feedback, geometry, checks)
+    return SceneResult("review_failed", max_attempts, ws.root, mesh, image, feedback, geometry, checks, failure)
 
 
 def unavailable_checks(checks: dict) -> list[str]:

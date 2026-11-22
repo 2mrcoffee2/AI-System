@@ -201,3 +201,112 @@ def test_image_artifact_can_be_saved_downloaded_and_deleted(panel, tmp_path):
     assert client.delete(f"/media/{task}/image.png", headers=HEADERS).status_code == 200
     assert client.get(f"/media/{task}/image.png", headers=HEADERS).status_code == 404
     assert (root / "работа.png").read_bytes() == data
+
+
+def test_failed_photo_keeps_safe_diagnostic_after_restart(panel, monkeypatch):
+    from agentos.router import StructuredOutputError
+
+    app, client = panel()
+    monkeypatch.setattr("agentos.panel_media.installed_roles",
+                        lambda router: dict.fromkeys(("coder", "heavy", "vision"), True))
+    monkeypatch.setattr("agentos.panel_media.scene_image_available", lambda: True)
+
+    def describe(*args):
+        raise StructuredOutputError("Приватный ответ модели")
+
+    monkeypatch.setattr("agentos.panel_media.describe_photo", describe)
+    task = client.post("/scene/tasks", headers=HEADERS, json={
+        "prompt": "куб", "backend": "blender", "mime": "image/png",
+        "reference": base64.b64encode(bitmap()).decode(),
+    }).json()["id"]
+    assert finish(app, client, task)["status"] == "failed"
+    with TestClient(create_app(app.state.worker.router, app.state.worker.data_dir,
+                               token="test-panel")) as restarted:
+        detail = restarted.get(f"/tasks/{task}", headers=HEADERS)
+    result = detail.json()["media_result"]
+    assert result["failure"]["stage"] == "describe_photo"
+    assert result["failure"]["attempt"] == 1
+    assert result["failure"]["next_step"]
+    assert "Приватный ответ модели" not in detail.text
+
+
+def test_archived_scene_recovers_child_review_without_leaking_text(panel):
+    from agentos.state import Store
+
+    app, client = panel()
+    worker = app.state.worker
+    task = worker.enqueue("куб", "", None, "scene", {"backend": "blender"}, None)
+    worker.store.transition(task, "running")
+    worker.media.event(task, "stage", {"stage": "model", "attempt": 1})
+    worker.media.event(task, "media_result", {
+        "backend": "blender", "status": "agent_failed", "attempts": 1, "files": [],
+        "feedback": "verify_failed",
+    })
+    worker.store.transition(task, "failed")
+    store = Store(worker.data_dir / "runs" / task / "scene-state" / "state.sqlite")
+    child = store.create("Приватный запрос", "")
+    with store.connection() as db:
+        store._event(db, child, "final_review", {
+            "critic_passed": False,
+            "issues": [{"description": "ModuleNotFoundError: No module named 'bpy'. Приватный текст"}],
+        })
+    detail = client.get(f"/tasks/{task}", headers=HEADERS)
+    failure = detail.json()["media_result"]["failure"]
+    assert failure["child_id"] == child
+    assert failure["stage"] == "model" and failure["attempt"] == 1
+    assert "bpy" in failure["reason"]
+    assert "Приватн" not in detail.text
+
+
+@pytest.mark.parametrize("has_stage", [False, True])
+def test_old_scene_without_media_result(panel, has_stage):
+    app, client = panel()
+    worker = app.state.worker
+    task = worker.enqueue("куб", "", None, "scene", {"backend": "blender"}, None)
+    worker.store.transition(task, "running")
+    if has_stage:
+        worker.media.event(task, "stage", {"stage": "describe_photo", "attempt": None})
+        worker.media.event(task, "error", {"type": "StructuredOutputError"})
+    worker.store.transition(task, "failed")
+    result = client.get(f"/tasks/{task}", headers=HEADERS).json()["media_result"]
+    assert result["backend"] == "blender" and result["status"] == "failed" and result["files"] == []
+    failure = result["failure"]
+    assert failure["attempt"] == (1 if has_stage else None)
+    assert failure["stage"] == ("describe_photo" if has_stage else None)
+    assert failure["reason"] == ("Модель vision не вернула корректный JSON." if has_stage
+                                 else "Подробности сбоя не сохранились.")
+
+
+def test_scene_vision_keeps_schema_and_budget_for_thinking_model(tmp_path):
+    import json
+
+    import httpx
+
+    from agentos.photo_scene import describe_photo
+    from agentos.router import Router
+    from agentos.scene_pipeline import SceneRequirements, review_image
+
+    photo = tmp_path / "photo.png"
+    photo.write_bytes(bitmap())
+    response_by_field = {
+        "description": {"description": "Куб"},
+        "passed": {"passed": True},
+    }
+
+    def respond(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "qwen3-vl:4b"}]})
+        payload = json.loads(request.content)
+        assert payload["model"] == "qwen3-vl:4b"
+        assert payload["think"] is False
+        assert base64.b64decode(payload["messages"][0]["images"][0]) == photo.read_bytes()
+        field = payload["format"]["required"][0]
+        if payload["options"]["num_predict"] <= 1536:
+            return httpx.Response(200, json={"done_reason": "length", "message": {"content": ""}})
+        return httpx.Response(200, json={"message": {"content": json.dumps(response_by_field[field])}})
+
+    cfg = Config.model_validate({"roles": {"vision": {"model": "qwen3-vl:4b"}}})
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        router = Router(cfg, client)
+        assert describe_photo(photo.name, tmp_path, router).description == "Куб"
+        assert review_image(photo, SceneRequirements(description="Куб"), router).passed

@@ -591,6 +591,7 @@ async function main() {
   await page.locator('.viewer canvas').waitFor({timeout: 5000}).then(() => check(true, 'Three.js отрисовал canvas'),
     async () => check(false, 'Three.js отрисовал canvas: ' + await page.locator('.viewer').innerText()));
   check((await text()).includes('модель не установлена'), 'vision не готова отмечена');
+  check((await text()).includes('Только геометрическая проверка'), 'статус geometry_only виден в проверках 3D');
   if (screenshots) await shoot(page, 'scene', 'dark', 1440);
 
   // Центр активности показывает причину и открывает подтверждение другого проекта.

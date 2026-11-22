@@ -974,7 +974,8 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             if task["kind"] == "image" and task["ui_status"] == "running":
                 task["eta"] = frame_time(worker.store, task_id)
             return {**task, "approvals": [], "current_action": media_stage, "report": None,
-                    "media_result": worker.media.result(task_id), "progress": progress,
+                    "media_result": (worker.media.scene_result(task) if task["kind"] == "scene"
+                                     else worker.media.result(task_id)), "progress": progress,
                     "series": worker.media.series(task_id),
                     "art_review": worker.media.latest(task_id, "art_review") if task["kind"] == "image" else None,
                     "backend_cancellation": worker.media.latest(task_id, "comfy_cancel")}

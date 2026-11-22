@@ -8,7 +8,7 @@ import {fixBlock, openSystem, refreshSystem} from './system.js';
 import {askText} from './dialog.js';
 import {readReference, referenceZone} from './image.js';
 
-const STAGES = {model: 'Модель пишет сцену', render: 'Рендер и геометрия', vision: 'Визуальная проверка',
+const STAGES = {model: 'Модель пишет сцену', render: 'Рендер', geometry: 'Проверка геометрии', review: 'Проверка сцены', vision: 'Визуальная проверка',
   describe_photo: 'Описание фото', prepare_result: 'Подготовка результата'};
 const ui = {};
 let caps = null, task = null, controller = null, poll = null, viewer = null, three = null, modelFor = null;
@@ -395,9 +395,15 @@ function renderChecks() {
     row('ok', 'Треугольники', geometryInfo.triangles.toLocaleString('ru-RU'));
   }
   if (result) {
-    row(result.status === 'done' || result.status === 'geometry_only' ? 'ok' : 'error', 'Проверка геометрии агентом',
-      result.status === 'review_failed' ? 'не пройдена' : result.status === 'agent_failed' ? 'сцена не создана' : 'пройдена');
-    if (result.attempts) row('ok', 'Попытки', String(result.attempts));
+    if (result.status === 'done') row('ok', 'Проверка геометрии агентом', 'пройдена');
+    if (result.status === 'geometry_only') row('warn', 'Результат', 'Только геометрическая проверка');
+    const failure = result.failure;
+    if (failure) {
+      const stage = STAGES[failure.stage] || 'Этап неизвестен';
+      row('error', 'Этап', stage + (failure.attempt ? ' · попытка ' + failure.attempt : ''));
+      row('error', 'Причина сбоя', failure.reason);
+      row('warn', 'Следующий шаг', failure.next_step);
+    } else if (result.attempts) row('ok', 'Попытки', String(result.attempts));
     // T19.11: измерения в контейнере — нормали, отверстия, стенки; недоступные проверки с причиной.
     const geometry = result.geometry;
     if (geometry) {

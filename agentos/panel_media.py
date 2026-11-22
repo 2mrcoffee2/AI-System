@@ -36,6 +36,7 @@ from .image_providers import provider_ready, require_provider
 from .photo_scene import describe_photo
 from .privacy import scan
 from .router import AgentOSError, ModelNotInstalled, Router
+from .scene_diagnostics import archived_model_failure, scene_failure
 from .scene_pipeline import (
     SceneRequirements,
     build_scene,
@@ -354,7 +355,16 @@ class PanelMedia:
                       "dimensions": dimensions, "format": "PNG", "parameters": job.get("options", {}),
                       **({"description": job["description"]} if job.get("description") else {})}
         else:
-            result = self.scene(task, job, reference, artifacts, stage, cancel)
+            try:
+                result = self.scene(task, job, reference, artifacts, stage, cancel)
+            except InterruptedError:
+                raise
+            except (AgentOSError, ToolError, ValueError, OSError, RuntimeError) as error:
+                latest = self.latest(task_id, "stage") or {}
+                failure = scene_failure(latest.get("stage"), latest.get("attempt"), type(error).__name__)
+                self.event(task_id, "error", {"type": type(error).__name__})
+                result = {"status": "failed", "backend": job["backend"], "files": [],
+                          "feedback": failure["reason"], "failure": failure}
         self.event(task_id, "media_result", result)
         return "done" if result["status"] in {"done", "geometry_only"} else "failed"
 
@@ -378,7 +388,7 @@ class PanelMedia:
                                          hole_tolerance_mm=job.get("hole_tolerance_mm"),
                                          min_wall_mm=job.get("min_wall_mm"))
         if reference is not None:
-            stage("describe_photo")
+            stage("describe_photo", 1)
             photo = describe_photo("reference.png", artifacts.root, router)
             requirements.description += "\nОписание референса: " + photo.description
             requirements.features.extend(photo.features)
@@ -388,7 +398,7 @@ class PanelMedia:
         result = build_scene(requirements, router, run / "scene-state", run / "scene-work",
                              backend=job["backend"], cancel_event=cancel,
                              interrupt_event=self.worker.stop_event, on_stage=stage)
-        stage("prepare_result")
+        stage("prepare_result", result.attempts)
         files = []
         work = Workspace(result.workspace)
         for name, relative in (("model.stl", result.mesh), ("preview.png", result.image)):
@@ -414,7 +424,8 @@ class PanelMedia:
                 "hole_requirements": hole_feedback(geometry, requirements)
                 if (requirements.hole_count is not None or requirements.hole_diameter_mm is not None
                     or requirements.hole_diameters_mm) else None,
-                "feedback": result.feedback}
+                "feedback": result.failure["reason"] if result.failure else result.feedback,
+                "failure": result.failure}
 
     def event(self, task_id, component, payload):
         with self.worker.store.connection() as db:
@@ -422,6 +433,30 @@ class PanelMedia:
 
     def result(self, task_id):
         return self.latest(task_id, "media_result")
+
+    def scene_result(self, task):
+        """Добавить диагностику архивной задачи при чтении, сохранив исходные события."""
+        task_id = task["id"]
+        result = self.result(task_id)
+        if task["status"] != "failed" or (result and result.get("failure")):
+            return result
+        if result and result["status"] == "agent_failed":
+            data_dir = self.worker.data_dir / "runs" / task_id / "scene-state"
+            failure = archived_model_failure(data_dir, result.get("attempts"), result.get("feedback", ""))
+        else:
+            stage = self.latest(task_id, "stage") or {}
+            name = stage.get("stage")
+            attempt = stage.get("attempt") or (result or {}).get("attempts") or (1 if name == "describe_photo" else None)
+            error = (self.latest(task_id, "error") or {}).get("type", "")
+            if result and result["status"] == "review_failed":
+                name, error = "review", "review_failed"
+            failure = scene_failure(name, attempt, error)
+        if result is None:
+            with self.worker.store.connection() as db:
+                job = db.execute("SELECT options FROM panel_jobs WHERE task_id=?", (task_id,)).fetchone()
+            backend = json.loads(job["options"]).get("backend") if job else None
+            result = {"status": "failed", "backend": backend, "files": []}
+        return {**result, "feedback": failure["reason"], "failure": failure}
 
     def series(self, task_id) -> dict | None:
         """Серия кадра и его параметры (seed) из сохранённого задания."""
