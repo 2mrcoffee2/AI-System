@@ -36,7 +36,11 @@ from .image_providers import provider_ready, require_provider
 from .photo_scene import describe_photo
 from .privacy import scan
 from .router import AgentOSError, ModelNotInstalled, Router
-from .scene_diagnostics import archived_model_failure, scene_failure
+from .scene_diagnostics import (
+    archived_model_failure,
+    recorded_blender_failure,
+    scene_failure,
+)
 from .scene_pipeline import (
     SceneRequirements,
     build_scene,
@@ -440,11 +444,21 @@ class PanelMedia:
         """Добавить диагностику архивной задачи при чтении, сохранив исходные события."""
         task_id = task["id"]
         result = self.result(task_id)
-        if task["status"] != "failed" or (result and result.get("failure")):
+        if task["status"] != "failed":
             return result
+        if result and result.get("failure"):
+            if result.get("backend") != "blender":
+                return result
+            data_dir = self.worker.data_dir / "runs" / task_id / "scene-state"
+            failure = recorded_blender_failure(data_dir, result["failure"])
+            if failure is result["failure"]:
+                return result
+            return {**result, "failure": failure, "feedback": failure["reason"]}
         if result and result["status"] == "agent_failed":
             data_dir = self.worker.data_dir / "runs" / task_id / "scene-state"
             failure = archived_model_failure(data_dir, result.get("attempts"), result.get("feedback", ""))
+            if result.get("backend") == "blender":
+                failure = recorded_blender_failure(data_dir, failure)
         else:
             stage = self.latest(task_id, "stage") or {}
             name = stage.get("stage")

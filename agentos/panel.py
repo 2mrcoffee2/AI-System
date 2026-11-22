@@ -59,8 +59,8 @@ from .unity import resolve as unity_references
 
 STATIC_DIR = Path(__file__).with_name("static")
 STATIC_TYPES = {"css": "text/css; charset=utf-8", "js": "text/javascript; charset=utf-8",
-                "txt": "text/plain; charset=utf-8"}
-STATIC_NAME = re.compile(r"(?:vendor/)?[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*\.(css|js|txt)")
+                "txt": "text/plain; charset=utf-8", "woff2": "font/woff2"}
+STATIC_NAME = re.compile(r"(?:vendor/)?[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*\.(css|js|txt|woff2)")
 # Страница не загружает ничего внешнего; встроенные скрипты и стили запрещены.
 PAGE_POLICY = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; "
                "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; "

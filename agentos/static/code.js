@@ -1,6 +1,6 @@
 // Раздел «Код»: форма задачи, ход выполнения, подтверждения, перенос в Windows, отчёт.
 import {
-  ACTIVE, FAILED, api, applyDraftChoices, currentProject, el, fmtDateTime, fmtDuration, fmtTime, guardedButton, on, recordDraft,
+  ACTIVE, FAILED, api, applyDraftChoices, currentProject, el, emit, fmtDateTime, fmtDuration, fmtTime, guardedButton, icon, on, recordDraft,
   openTask, postJson, projectQuery, queueReasons, refreshQueue, showError, state, statusLabel, toast, watchEvents,
 } from './panel.js';
 import {showQueued} from './activity.js';
@@ -36,11 +36,13 @@ let chatId = null, chatTimer = null, estimateCache = new Map(), lastStatus = nul
 
 export function mount(form, work) {
   buildForm(form);
-  ui.progress = el('section', {class: 'card', 'aria-labelledby': 'progress-title'});
+  ui.progress = el('section', {class: 'card code-progress', 'aria-labelledby': 'progress-title'});
   ui.approval = el('div');
   ui.sync = el('div');
+  ui.progressDetails = el('section', {class: 'card code-details', hidden: true});
   ui.tabs = el('section', {class: 'card'});
-  work.append(ui.progress, ui.approval, ui.sync, ui.tabs);
+  ui.bubble = el('p', {class: 'task-bubble', hidden: true});
+  work.append(ui.bubble, el('div', {class: 'code-summary'}, ui.progress, ui.approval, ui.sync), ui.progressDetails, ui.tabs);
   renderProgress();
   renderTabs();
   on('project', () => { refreshSync(); estimate(); });
@@ -48,7 +50,15 @@ export function mount(form, work) {
   on('open-task', detail => {
     if (detail.kind === 'chat') { chatId = detail.chatId; tab = 'chat'; renderTabs(); return; }
     if (detail.kind === 'code') selectTask(detail.id).then(() => {
-      if (!detail.approval || task?.id !== detail.id) return;
+      if (task?.id !== detail.id) return;
+      if (detail.report) {
+        tab = 'report';
+        renderTabs();
+        ui.tabs.scrollIntoView({block: 'nearest'});
+        ui.tabs.querySelector('#tab-report')?.focus({preventScroll: true});
+        recordDraft('code');
+      }
+      if (!detail.approval) return;
       const title = document.getElementById('approval-title');
       title?.scrollIntoView({block: 'center'});
       title?.focus({preventScroll: true});
@@ -128,7 +138,10 @@ function buildForm(root) {
     el('div', {class: 'submit-row'}, ui.submit, ui.estimate));
   root.append(formNode);
   ui.request.addEventListener('keydown', event => {
-    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') formNode.requestSubmit();
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      if (!ui.submit.disabled) formNode.requestSubmit(ui.submit);
+    }
   });
   on('connected', () => {
     loadStacks();
@@ -237,6 +250,7 @@ function stopWatching() {
 async function selectTask(id) {
   stopWatching();
   taskId = id; task = null; lastStatus = null;
+  emit('task-selection');
   recordDraft('code');
   const active = new AbortController();
   controller = active;
@@ -294,13 +308,25 @@ function pillFor(status, queue) {
   return el('span', {class: 'pill pill-idle', text: statusLabel(status)});
 }
 
+function taskPipeline() {
+  const stage = task.current_action?.stage;
+  const progress = task.status === 'done' ? 4 : ['verify', 'test', 'critic'].includes(stage) ? 2
+    : stage && stage !== 'plan' || task.plan ? 1 : 0;
+  return el('div', {class: 'task-pipeline', 'aria-label': 'Этапы выполнения'}, ['План', 'Разработка', 'Проверка', 'Готово']
+    .map((label, index) => el('span', {class: index < progress ? 'done' : index === progress ? 'current' : '',
+      'aria-current': index === progress ? 'step' : null, text: label})));
+}
+
 function renderProgress() {
+  ui.bubble.hidden = !task;
+  ui.bubble.textContent = task?.request || '';
+  ui.progressDetails.hidden = !task;
   const head = el('div', {class: 'card-head'}, el('h2', {class: 'card-title', id: 'progress-title', text: 'Ход задачи'}));
   const status = el('div', {'aria-live': 'polite', 'aria-atomic': 'true'});
   head.append(status);
   if (!task) {
     ui.progress.replaceChildren(head, el('p', {class: 'empty', text: state.connected
-      ? 'В этом проекте пока нет задач. Опишите задачу слева и нажмите «Поставить в очередь».'
+      ? 'В этом проекте пока нет задач. Опишите задачу внизу и нажмите «Отправить».'
       : 'Подключитесь к панели, чтобы увидеть задачи.'}));
     return;
   }
@@ -308,23 +334,31 @@ function renderProgress() {
   const cancel = ['queued', 'running', 'awaiting_approval', 'interrupted'].includes(task.status)
     ? el('button', {type: 'button', class: 'btn btn-outline btn-small', text: task.status === 'queued' ? 'Убрать из очереди' : 'Отменить',
       onclick: cancelTask}) : null;
-  const line = el('div', {class: 'task-line'},
-    el('span', {class: 'task-request', text: task.request}),
-    el('span', {class: 'mono small muted', text: task.id.slice(0, 8) + ' · ' + fmtDateTime(task.created)}), cancel);
-  const nodes = [head, line];
-  if (task.ui_status !== 'blocked' && ['running', 'cancel_requested'].includes(task.status)) {
-    nodes.push(el('div', {class: 'progress', 'aria-hidden': 'true'}, el('span')));
+  head.querySelector('h2').replaceChildren('Задача ' + task.id.slice(0, 8),
+    el('span', {class: 'task-project', text: currentProject() ? ' · ' + currentProject().name : ''}));
+  head.append(el('span', {class: 'task-timestamp small muted', text: fmtDateTime(task.created)}), ...(cancel ? [cancel] : []));
+  if (cancel) {
+    const label = cancel.textContent;
+    cancel.classList.add('task-stop');
+    cancel.setAttribute('aria-label', label);
+    cancel.title = label;
+    cancel.replaceChildren(icon('stop'), el('span', {text: label}));
   }
+  const nodes = [head, taskPipeline()];
+  const step = (task.steps || []).findLast(item => item.outcome === 'running' || item.outcome === 'waiting');
+  if (step) nodes.push(el('div', {class: 'task-now'},
+    el('span', {class: 'dot active'}), el('span', {text: [step.title, step.meta].filter(Boolean).join(' · ')})));
   if (task.ui_status === 'blocked' && task.current_action?.reason) nodes.push(el('p', {class: 'hint', text: task.current_action.reason}));
-  nodes.push(timeline());
+  const detailsNodes = [el('details', {class: 'more'}, el('summary', {text: 'Журнал шагов'}), timeline())];
   const explain = explainBlock();
   if (explain) nodes.push(explain);
-  if (task.plan) nodes.push(el('details', {class: 'more'}, el('summary', {text: 'План, сформированный моделью'}), el('pre', {text: task.plan})));
+  if (task.plan) detailsNodes.unshift(el('details', {class: 'more'}, el('summary', {text: 'План, сформированный моделью'}), el('pre', {text: task.plan})));
   ui.journalTail = el('pre', {text: journalText() || 'Событий пока нет'});
-  nodes.push(el('details', {class: 'more'}, el('summary', {text: 'Сырой журнал событий'}), ui.journalTail));
-  const opened = new Set([...ui.progress.querySelectorAll('details[open] > summary')].map(node => node.textContent));
+  detailsNodes.push(el('details', {class: 'more'}, el('summary', {text: 'Сырой журнал событий'}), ui.journalTail));
+  const opened = new Set([...ui.progressDetails.querySelectorAll('details[open] > summary')].map(node => node.textContent));
   ui.progress.replaceChildren(...nodes);
-  for (const details of ui.progress.querySelectorAll('details')) {
+  ui.progressDetails.replaceChildren(...detailsNodes);
+  for (const details of ui.progressDetails.querySelectorAll('details')) {
     if (opened.has(details.querySelector('summary').textContent)) details.open = true;
   }
 }
@@ -507,10 +541,10 @@ function renderSync() {
     const {added, removed} = counts(syncPlan.changes);
     const marks = {add: ['+', 'add', 'новый'], modify: ['~', 'modify', 'изменён'], delete: ['−', 'delete', 'удалён']};
     const digest = syncPlan.digest;
-    nodes.push(el('section', {class: 'card card-warn', 'aria-labelledby': 'sync-title'},
-      el('div', {class: 'card-head'},
-        el('h2', {class: 'card-title', id: 'sync-title', text: 'Изменения перед переносом в Windows'}),
-        el('span', {class: 'card-sub mono', text: syncPlan.changes.length + ' файлов · +' + added + ' −' + removed})),
+    const changes = el('details', {class: 'sync-changes'},
+      el('summary', {class: 'btn btn-outline', 'aria-label': 'Посмотреть изменения'},
+        el('span', {class: 'sync-verbose', text: 'Посмотреть изменения'}),
+        el('span', {class: 'sync-short', 'aria-hidden': 'true', text: 'Изменения'})),
       el('ul', {class: 'file-list'}, syncPlan.changes.map(change => {
         const [mark, cls, label] = change.blocked ? ['×', 'blocked', 'не переносится'] : marks[change.action] || ['?', '', change.action];
         const note = change.blocked ? ' · не переносится: ' + change.blocked
@@ -519,26 +553,37 @@ function renderSync() {
           el('summary', {class: cls, 'aria-label': label + ': ' + change.path + note},
             el('span', {class: 'mark', text: mark}), el('span', {text: change.path + note})),
           diffView(change.diff || 'Предпросмотр недоступен')));
-      })),
-      el('div', {class: 'actions'},
-        guardedButton('Применить в ' + project.windows_path, 'btn btn-primary', async event => {
-          event.currentTarget.disabled = true;
-          try {
-            const result = await postJson('/projects/' + encodeURIComponent(project.id) + '/changes', {digest, approved: true});
-            syncResult = {projectId: project.id, result};
-            toast('Изменения перенесены в Windows');
-          } catch (error) {
-            if (error.code !== 'project_path_missing') showError(error);
-            else if (project.id === state.projectId) {
-              syncPlan = null;
-              syncProblem = error.message;
-              renderSync();
-              return;
-            }
-          }
-          if (project.id === state.projectId) await refreshSync();
-        }),
-        guardedButton('Отклонить', 'btn btn-outline', () => { rejectedDigest = digest; syncPlan = null; renderSync(); toast('Перенос отклонён, Windows не изменена'); }))));
+      })));
+    const apply = guardedButton('Применить', 'btn btn-primary', async event => {
+      event.currentTarget.disabled = true;
+      try {
+        const result = await postJson('/projects/' + encodeURIComponent(project.id) + '/changes', {digest, approved: true});
+        syncResult = {projectId: project.id, result};
+        toast('Изменения перенесены в Windows');
+      } catch (error) {
+        if (error.code !== 'project_path_missing') showError(error);
+        else if (project.id === state.projectId) {
+          syncPlan = null;
+          syncProblem = error.message;
+          renderSync();
+          return;
+        }
+      }
+      if (project.id === state.projectId) await refreshSync();
+    });
+    apply.setAttribute('aria-label', 'Применить в ' + project.windows_path);
+    const reject = guardedButton('Отклонить', 'btn btn-outline', () => {
+      rejectedDigest = digest;
+      syncPlan = null;
+      renderSync();
+      toast('Перенос отклонён, Windows не изменена');
+    });
+    nodes.push(el('section', {class: 'card card-warn sync-decision', 'aria-labelledby': 'sync-title'},
+      el('div', {class: 'card-head'},
+        el('h2', {class: 'card-title', id: 'sync-title', text: 'Нужно ваше решение'}),
+        el('span', {class: 'card-sub mono', text: syncPlan.changes.length + ' файлов · +' + added + ' −' + removed})),
+      el('p', {text: 'Перенести файлы в ' + project.windows_path + '?'}),
+      el('div', {class: 'actions'}, apply, changes, reject)));
   }
   ui.sync.replaceChildren(...nodes);
   ui.sync.style.display = nodes.length ? 'flex' : 'none';
@@ -667,7 +712,10 @@ async function loadChat() {
   }},
   el('label', {class: 'field', for: 'chat-input'}, el('span', {text: 'Сообщение (Ctrl+Enter)'}), input),
   el('div', {class: 'actions'}, send, el('span', {class: 'hint', text: 'Ответ без инструментов. Чтобы менять файлы, поставьте задачу слева: она привяжется к диалогу.'})));
-  input.addEventListener('keydown', event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') formNode.requestSubmit(); });
+  input.addEventListener('keydown', event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      if (!ui.submit.disabled) formNode.requestSubmit(ui.submit);
+    } });
   ui.panel.replaceChildren(el('label', {class: 'field', for: 'chat-select'}, el('span', {text: 'Диалог проекта'}), picker), messages, formNode);
   messages.style.marginTop = '12px';
   const draw = async () => {

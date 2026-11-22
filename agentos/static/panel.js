@@ -9,6 +9,8 @@ import {mountProjectAdmin} from './project-admin.js';
 import {mountOverview} from './project-overview.js';
 import * as system from './system.js';
 import {projectDrafts} from './project-drafts.js';
+import {mountComposer} from './composer.js';
+import {mountTaskFeed} from './task-feed.js';
 
 export const state = {
   token: '', connected: false, offline: false, projects: [], projectId: null,
@@ -92,18 +94,30 @@ export function el(tag, props = {}, ...children) {
 }
 
 const ICONS = {
-  copy: 'M5 5V3h8v8h-2M3 5h8v8H3z',
-  cube: 'M8 1.5l5.5 3v7L8 14.5l-5.5-3v-7zM8 8l5.5-3.5M8 8L2.5 4.5M8 8v6.5',
-  close: 'M3 3l10 10M13 3L3 13',
+  copy: 'M8 8V4h12v12h-4M4 8h12v12H4z',
+  close: 'M5 5l14 14M19 5L5 19',
+  spark: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z',
+  code: 'M16 18l6-6-6-6M8 6l-6 6 6 6',
+  cube: 'M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4a2 2 0 0 0 1-1.7zM3.3 7L12 12l8.7-5M12 22V12',
+  picture: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM7 8.5a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0M21 15l-5-5L5 21',
+  menu: 'M3 6h18M3 12h18M3 18h18',
+  plus: 'M12 5v14M5 12h14',
+  send: 'M12 19V5M5 12l7-7 7 7',
+  stop: 'M7 7h10v10H7z',
+  download: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',
+  clip: 'M21.4 11.6l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5',
+  sliders: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6',
+  gear: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2',
+  lock: 'M5 10h14v11H5zM8 10V6a4 4 0 0 1 8 0v4',
 };
 export function icon(name, size = 16) {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 16 16'); svg.setAttribute('width', size); svg.setAttribute('height', size);
+  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', size); svg.setAttribute('height', size);
   svg.setAttribute('aria-hidden', 'true');
   const path = document.createElementNS(ns, 'path');
   path.setAttribute('d', ICONS[name]); path.setAttribute('fill', 'none');
-  path.setAttribute('stroke', 'currentColor'); path.setAttribute('stroke-width', '1.4');
+  path.setAttribute('stroke', 'currentColor'); path.setAttribute('stroke-width', '1.8');
   path.setAttribute('stroke-linejoin', 'round'); path.setAttribute('stroke-linecap', 'round');
   svg.append(path);
   return svg;
@@ -295,9 +309,9 @@ function renderProjects() {
   const list = document.getElementById('project-list');
   const cards = state.projects.map(project => {
     const active = project.active_tasks > 0;
-    const meta = [project.mode_sync === 'direct' ? 'Direct' : 'Mirror',
-      active ? project.active_tasks + ' ' + plural(project.active_tasks, 'активная задача', 'активные задачи', 'активных задач') : 'нет активных задач',
-      project.available ? null : 'папка недоступна'].filter(Boolean).join(' · ');
+    const meta = project.available === false ? 'Папка недоступна' : active
+      ? project.active_tasks + ' ' + plural(project.active_tasks, 'активная задача', 'активные задачи', 'активных задач')
+      : 'Нет активных задач';
     return projectCard(project.id, project.name, project.windows_path, meta, active);
   });
   if (!state.projects.length) cards.push(el('p', {class: 'hint', text: 'Проектов пока нет. Подключите папку Windows.'}));
@@ -307,11 +321,11 @@ function renderProjects() {
 }
 
 function projectCard(id, name, path, meta, active) {
-  return el('button', {type: 'button', class: 'project-card', 'aria-current': String(id === state.projectId),
+  return el('button', {type: 'button', class: 'project-card', title: path, 'aria-current': String(id === state.projectId),
     onclick: () => selectProject(id).catch(showError)},
-  el('span', {class: 'project-name'}, el('span', {class: 'dot ' + (active ? 'active' : 'muted')}), el('span', {text: name})),
-  el('span', {class: 'project-path', text: path}),
-  el('span', {class: 'project-meta', text: meta}));
+    el('span', {class: 'dot ' + (active ? 'active' : 'idle')}),
+    el('span', {class: 'project-card-copy'}, el('span', {class: 'project-name', text: name}),
+      el('span', {class: 'project-meta', text: meta})));
 }
 
 function plural(count, one, few, many) {
@@ -351,11 +365,12 @@ function renderTopbar() {
   const project = currentProject();
   document.getElementById('project-title').textContent = project ? project.name : state.projectId === null ? 'Без проекта' : 'Проект не выбран';
   document.getElementById('project-path').textContent = project
-    ? project.windows_path + ' · ' + (project.mode_sync === 'direct' ? 'Direct' : 'Mirror')
+    ? project.windows_path
     : 'временная папка задачи в WSL';
   const open = project?.privacy === 'open';
   const cloud = state.preferences?.cloud_enabled ? 'облако включено' : 'облако выключено';
-  document.getElementById('privacy-pill').textContent = open ? 'Открытый проект · ' + cloud : 'Закрытый проект · облако выключено';
+  document.getElementById('privacy-pill').replaceChildren(icon('lock', 12),
+    open ? 'Открытый проект · ' + cloud : 'Закрытый · облако выключено');
 }
 
 /* ---------- Новый проект ---------- */
@@ -462,10 +477,9 @@ export async function refreshQueue() {
     state.worker = worker;
     const counts = worker.counts || {};
     const running = (counts.running || 0) + (counts.cancel_requested || 0);
-    const parts = [running + ' выполняется', ((counts.queued || 0) + (counts.blocked || 0)) + ' ждут'];
-    if (counts.awaiting_approval) parts.push(counts.awaiting_approval + ' ждёт решения');
-    parts.push(worker.alive ? 'один проект — одна задача записи' : 'worker остановлен, перезапустите панель');
-    text.textContent = parts.join(' · ');
+    if (!worker.alive) text.textContent = 'Очередь остановлена';
+    else if (text.textContent === 'Очередь') text.textContent = running + ' выполняется · '
+      + ((counts.queued || 0) + (counts.blocked || 0)) + ' в очереди';
   } catch (error) {
     text.textContent = error.status === 404 ? 'Сведения об очереди недоступны' : 'Очередь недоступна';
   }
@@ -473,6 +487,10 @@ export async function refreshQueue() {
 
 function openHistory() {
   const dialog = document.getElementById('history-dialog');
+  dialog.addEventListener('close', () => {
+    const trigger = document.querySelector('.activity-trigger');
+    (trigger?.getClientRects().length ? trigger : document.querySelector('.attention-chip'))?.focus();
+  }, {once: true});
   let offset = 0;
   const scope = el('select', {id: 'h-scope'},
     el('option', {value: 'current', text: 'Текущий проект'}), el('option', {value: 'all', text: 'Все проекты'}),
@@ -550,12 +568,12 @@ export function dotFor(status) {
   return 'idle';
 }
 
-export async function openTask(task) {
+export async function openTask(task, {report = false} = {}) {
   if ((task.project_id || null) !== state.projectId) await selectProject(task.project_id || null);
   const target = task.kind === 'chat' ? 'code' : task.kind;
   setSection(target);
   emit('open-task', {id: task.id, kind: task.kind, chatId: task.chat_id,
-    approval: task.status === 'awaiting_approval'});
+    approval: task.status === 'awaiting_approval', report});
 }
 
 /* ---------- Разделы и узкий экран ---------- */
@@ -577,7 +595,7 @@ export function recordDraft(section) {
     values[field.id] = field.type === 'checkbox' ? field.checked : field.value;
   }
   Object.assign(values, sections[section].draftSelection?.());
-  if (section === state.section) scrollPositions[section] = Math.round(window.scrollY);
+  if (section === state.section) scrollPositions[section] = Math.round(document.getElementById('feed').scrollTop);
   values.scroll = scrollPositions[section] || 0;
   drafts.save(state.projectId, section, values);
 }
@@ -620,7 +638,7 @@ async function changeProjectView() {
     sections[section].restoreDraft?.(value);
     root.form.inert = false;
   }
-  window.scrollTo(0, scrollPositions[state.section] || 0);
+  document.getElementById('feed').scrollTo(0, scrollPositions[state.section] || 0);
   restoringDraft = false;
 }
 
@@ -633,15 +651,12 @@ export function setSection(name) {
   document.getElementById('project-overview').hidden = true;
   document.getElementById('overview-button').setAttribute('aria-pressed', 'false');
   sessionStorage.setItem('agentos-section', name);
-  for (const button of document.querySelectorAll('#section-switch button')) {
-    button.setAttribute('aria-pressed', String(button.dataset.section === name));
-  }
   for (const [key, root] of Object.entries(roots)) {
     root.form.hidden = key !== name;
     root.work.hidden = key !== name;
   }
-  system.hideView();
-  if (changed) window.scrollTo(0, scrollPositions[name] || 0);
+  closeSystemView();
+  if (changed) document.getElementById('feed').scrollTo(0, scrollPositions[name] || 0);
   emit('section', name);
 }
 
@@ -649,23 +664,24 @@ export function showOverviewView() {
   if (state.view === 'section') recordDraft(state.section);
   state.view = 'overview';
   for (const root of Object.values(roots)) { root.form.hidden = true; root.work.hidden = true; }
-  system.hideView();
+  closeSystemView();
   document.getElementById('project-overview').hidden = false;
   document.getElementById('overview-button').setAttribute('aria-pressed', 'true');
-  for (const button of document.querySelectorAll('#section-switch button')) button.setAttribute('aria-pressed', 'false');
   emit('section', 'overview');
 }
 
+let settingsReturnView = 'section';
 export function showSystemView() {
-  document.getElementById('project-overview').hidden = true;
-  document.getElementById('overview-button').setAttribute('aria-pressed', 'false');
-  const form = roots[state.section]?.form;
-  if (form) form.hidden = false;
-  state.view = 'system';
-  for (const root of Object.values(roots)) root.work.hidden = true;
+  const dialog = document.getElementById('settings-dialog');
   closeRail();
+  if (!dialog.open) {
+    if (state.view === 'section') recordDraft(state.section);
+    settingsReturnView = state.view;
+    dialog.showModal();
+  }
+  state.view = 'system';
 }
-export function closeSystemView() { setSection(state.section); }
+export function closeSystemView() { document.getElementById('settings-dialog').close(); }
 
 function openRail() {
   document.body.classList.add('rail-open');
@@ -683,6 +699,8 @@ function closeRail() {
 }
 
 function boot() {
+  const theme = sessionStorage.getItem("agentos-theme");
+  if (["dark", "light"].includes(theme)) document.documentElement.dataset.theme = theme;
   state.token = sessionStorage.getItem('agentos-token') || '';
   const storedProject = sessionStorage.getItem('agentos-project');
   state.projectId = storedProject && storedProject !== 'none' ? storedProject : null;
@@ -704,31 +722,31 @@ function boot() {
     formRoot.addEventListener('input', saveInput);
     formRoot.addEventListener('change', saveInput);
   }
-  window.addEventListener('scroll', () => { if (state.view === 'section') recordDraft(state.section); }, {passive: true});
+  document.getElementById('feed').addEventListener('scroll', () => {
+    if (state.view === 'section') recordDraft(state.section);
+  }, {passive: true});
   window.addEventListener('pagehide', () => {
     for (const section of Object.keys(sections)) drafts.flush(state.projectId, section)?.catch(() => {});
   });
-  const systemRoot = el('div', {class: 'work-col', hidden: true});
-  systemRoot.style.flex = 'none';
-  work.prepend(systemRoot);
-  system.mount(systemRoot, document.getElementById('system-list'));
+  const systemRoot = document.getElementById('settings-content');
+  const systemLinks = el('div', {id: 'system-list', class: 'system-list'});
+  document.getElementById('settings-nav').append(systemLinks);
+  system.mount(systemRoot, systemLinks);
   activity.mount(document.getElementById('activity'));
   mountProjectAdmin();
   mountOverview(form, work);
+  mountComposer(form, roots);
+  mountTaskFeed(document.getElementById('task-feed'), () => code.draftSelection().taskId);
 
-  const switcher = document.getElementById('section-switch');
-  switcher.addEventListener('click', event => {
-    const button = event.target.closest('button[data-section]');
-    if (button) setSection(button.dataset.section);
+  document.getElementById('system-summary').addEventListener('click', () => system.openSystem());
+  document.getElementById('open-settings').addEventListener('click', () => system.openSettings());
+  document.getElementById('close-settings').addEventListener('click', closeSystemView);
+  document.getElementById('settings-dialog').addEventListener('close', () => {
+    if (state.view === 'system') state.view = settingsReturnView;
   });
-  switcher.addEventListener('keydown', event => {
-    if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
-    const order = ['code', 'scene', 'image'];
-    const next = order[(order.indexOf(state.section) + (event.key === 'ArrowRight' ? 1 : 2)) % 3];
-    setSection(next);
-    switcher.querySelector('[data-section="' + next + '"]').focus();
-    event.preventDefault();
-  });
+  document.getElementById('rail-open').append(icon('menu'));
+  document.getElementById('new-project').prepend(icon('plus'));
+  document.getElementById('open-settings').prepend(icon('gear'));
   document.getElementById('new-project').addEventListener('click', openProjectDialog);
   document.getElementById('open-history').addEventListener('click', openHistory);
   document.getElementById('rail-open').addEventListener('click', openRail);

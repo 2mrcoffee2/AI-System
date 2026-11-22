@@ -56,3 +56,25 @@ def archived_model_failure(data_dir: Path, attempt: int | None, status: str) -> 
             return scene_failure("model", attempt, "blender_python" if signature else status, child_id=child[0])
     except sqlite3.Error:
         return failure
+
+
+def recorded_blender_failure(data_dir: Path, failure: dict) -> dict:
+    """Уточнить сохранённую ошибку выполнения по известной сигнатуре, без вывода журнала."""
+    path = data_dir / "state.sqlite"
+    child_id = failure.get("child_id") or ""
+    if (failure.get("stage") != "model" or not re.fullmatch("[0-9a-f]{32}", child_id)
+            or path.is_symlink() or data_dir.is_symlink() or not path.is_file()):
+        return failure
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            match = db.execute(
+                "SELECT 1 FROM actions WHERE task_id=? AND json_extract(payload, '$.stage')='verify' "
+                "AND json_extract(result, '$.exit_code') != 0 AND instr(result, ?) > 0 LIMIT 1",
+                (child_id, "Mesh' object has no attribute 'use_auto_smooth'")).fetchone()
+    except sqlite3.Error:
+        return failure
+    if match:
+        return {**failure, "step": "blender_verify",
+                "reason": "Сценарий обращается к Mesh.use_auto_smooth, которого нет в Blender 4.3.",
+                "next_step": "Уточните в запросе версию Blender и повторите задачу с совместимым сценарием."}
+    return failure

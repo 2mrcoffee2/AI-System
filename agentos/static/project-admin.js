@@ -92,9 +92,9 @@ export function mountProjectAdmin() {
   const dialog = document.getElementById('manage-project-dialog');
   const button = action('Управление проектом', () => open(dialog, state.projectId));
   button.hidden = true;
-  document.querySelector('.project-head').append(button);
+  document.getElementById('queue-actions').append(button);
   on('project', () => { button.hidden = !currentProject(); });
-  document.getElementById('new-project').after(action('Архив проектов', async () => {
+  document.getElementById('queue-actions').append(action('Архив проектов', async () => {
     try {
       const archived = (await api('/projects?include_archived=true')).filter(item => item.archived);
       dialog.replaceChildren(el('h2', {id: 'manage-project-title', text: 'Архив проектов'}),

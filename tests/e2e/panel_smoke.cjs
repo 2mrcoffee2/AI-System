@@ -80,6 +80,7 @@ const imageTasks = [
   {id: 'img3', request: 'Рыцарь в доспехах, масляная живопись', status: 'running', created: now, project_id: 'game', kind: 'image', media_result: null, current_action: {stage: 'generate'}},
 ];
 const sceneTask = {id: 'sc1', request: 'Кронштейн 30×20×10 мм', status: 'done', created: now, project_id: 'printer', kind: 'scene', approvals: [], media_result: {status: 'geometry_only', files: ['model.stl', 'preview.png'], backend: 'openscad', attempts: 2, visual_review: false}};
+const secondScene = {...sceneTask, id: 'sc2', request: 'Вторая модель для проверки выбора'};
 
 function json(route, body, status = 200) {
   return route.fulfill({status, contentType: 'application/json', body: JSON.stringify(body)});
@@ -91,7 +92,7 @@ async function handle(route, w) {
   const p = url.pathname, method = request.method();
   if (p === '/' || p.startsWith('/static/')) {
     const file = p === '/' ? path.join(AGENTOS, 'panel.html') : path.join(AGENTOS, 'static', ...p.slice(8).split('/'));
-    const type = file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : 'text/html';
+    const type = file.endsWith('.woff2') ? 'font/woff2' : file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : 'text/html';
     return route.fulfill({status: 200, contentType: type + '; charset=utf-8', body: fs.readFileSync(file),
       headers: {'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; object-src 'none'"}});
   }
@@ -182,7 +183,7 @@ async function handle(route, w) {
     if (kind === 'code' && project === 'shop') return json(route, url.searchParams.get('status') === 'done' ? [] : [codeTask(w)]);
     if (kind === 'code' && project === 'game' && w.created) return json(route, [w.created]);
     if (kind === 'image' && project === 'game') return json(route, imageTasks);
-    if (kind === 'scene' && project === 'printer') return json(route, [sceneTask]);
+    if (kind === 'scene' && project === 'printer') return json(route, w.secondScene ? [sceneTask, secondScene] : [sceneTask]);
     return json(route, []);
   }
   if (p === '/tasks' && method === 'POST') {
@@ -205,7 +206,17 @@ async function handle(route, w) {
   const image = imageTasks.find(item => p === '/tasks/' + item.id);
   if (image) return json(route, w.dialogCases ? {...image, series: {id: 'series-test', index: 0, size: 3}} : image);
   if (p === '/tasks/sc1') return json(route, sceneTask);
+  if (p === '/tasks/sc2') {
+    if (w.sceneGate) await w.sceneGate;
+    return json(route, secondScene);
+  }
+  if (p === '/media/sc2/model.stl') {
+    const model = cubeStl();
+    model.write('model-sc2');
+    return route.fulfill({status: 200, contentType: 'application/octet-stream', body: model});
+  }
   if (p === '/media/sc1/model.stl') return route.fulfill({status: 200, contentType: 'application/octet-stream', body: cubeStl()});
+  if (p === '/media/sc1/preview.png') return route.fulfill({status: 200, contentType: 'image/png', body: PNG});
   if (p === '/images/series/series-test/cancel' && method === 'POST') return json(route, {cancelled: ['img3']});
   if (p === '/media/img1/image.png' && method === 'DELETE') return json(route, {ok: true});
   if (/^\/media\/[^/]+\/(image|preview)\.png$/.test(p)) return route.fulfill({status: 200, contentType: 'image/png', body: PNG});
@@ -272,14 +283,28 @@ async function exerciseDialog(page, w, trigger, title, signature, preview) {
   check(count() === before + 1, title + ': подтверждение отправляет один запрос');
 }
 
+async function openQueue(page) {
+  const trigger = page.locator('.activity-trigger');
+  if ((await trigger.locator('..').getAttribute('open')) === null) await trigger.click();
+}
+async function openOptions(page) {
+  const trigger = page.locator('.form-col-inner:not([hidden]) [aria-label="Параметры"]');
+  if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click();
+}
+async function openSettings(page, name) {
+  const dialog = page.locator('#settings-dialog');
+  if (!(await dialog.isVisible())) await page.locator('#open-settings').click();
+  await dialog.getByRole('button', {name, exact: true}).click();
+}
+
 async function checkActionDialogs(page, w, choose, go) {
   w.dialogCases = true;
   await choose(/game-assets/, 'game-assets');
-  await go('Изображения');
+  await go('Изображение');
   await page.locator('#image-provider option[value="external-test"]').waitFor({state: 'attached'});
   const text = 'маяк <b>точный текст</b>\nв тумане';
   await page.locator('#image-prompt').fill(text);
-  const generate = page.getByRole('button', {name: 'Сгенерировать серию', exact: true});
+  const generate = page.getByRole('button', {name: 'Отправить', exact: true});
   const dialog = page.locator('#action-dialog');
   const before = w.calls.filter(call => call === 'POST /images/tasks').length;
   await generate.click();
@@ -313,6 +338,7 @@ async function checkActionDialogs(page, w, choose, go) {
   w.codeStatus = 'queued';
   await choose(/shop/, 'shop');
   await go('Код');
+  await openQueue(page);
   await page.getByRole('button', {name: 'Открыть историю'}).click();
   const history = page.locator('#history-dialog');
   await exerciseDialog(page, w, history.getByRole('button', {name: 'Убрать из очереди', exact: true}),
@@ -326,10 +352,12 @@ async function checkActionDialogs(page, w, choose, go) {
     'Отмена задачи', 'POST /tasks/t1code/cancel');
 
   await choose(/game-assets/, 'game-assets');
-  await page.locator('#system-list').getByRole('button', {name: /Образ 3D/}).click();
+  await openSettings(page, 'Проект');
+  // Память проекта расположена во вкладке проекта.
   const note = page.locator('.history-row').filter({hasText: 'Проверочная заметка'});
   await exerciseDialog(page, w, note.getByRole('button', {name: 'Удалить', exact: true}),
     'Удаление заметки памяти', 'DELETE /projects/game/memory/n1');
+  await page.keyboard.press('Escape');
   w.dialogCases = false;
 }
 
@@ -360,6 +388,7 @@ async function main() {
   check(await page.evaluate(() => localStorage.length) === 0, 'localStorage не используется');
 
   // 1а. Стеки C# и Unity из реестра: подсказка об отсутствии Unity-сборок и поле версии.
+  await openOptions(page);
   await page.locator('#code-stack option[value="unity"]').waitFor({state: 'attached'});
   check(await page.locator('#code-unity-version').isHidden(), 'поле «Версия Unity» скрыто для Python');
   await page.selectOption('#code-stack', 'unity');
@@ -373,6 +402,7 @@ async function main() {
   check(await page.locator('#code-unity-version').isHidden(), 'поле версии скрыто для C#');
   check(!(await page.locator('#code-stack option[value="cpp"]').count()), 'C++ недоступен в выборе стека');
   await page.selectOption('#code-stack', 'python');
+  await page.keyboard.press('Escape');
 
   // 2. Ждёт подтверждения: карточка, Enter не срабатывает, клик срабатывает.
   await page.getByText('Требуется подтверждение: выполнить команду').waitFor();
@@ -430,7 +460,7 @@ async function main() {
   await page.getByRole('button', {name: /game-assets/}).click();
   await page.locator('#project-title').filter({hasText: 'game-assets'}).waitFor({timeout: 5000})
     .then(() => check(true, 'переключение проекта меняет заголовок'), () => check(false, 'переключение проекта меняет заголовок'));
-  check((await page.locator('#privacy-pill').innerText()).startsWith('Открытый проект'), 'пилюля режима открытого проекта');
+  check((await page.locator('#privacy-pill').innerText()).startsWith('Открытый'), 'пилюля режима открытого проекта');
   await page.getByText('В этом проекте пока нет задач').waitFor().then(() => check(true, 'проект без задач: пустое состояние'), () => check(false, 'проект без задач'));
   await page.locator('#section-switch button[data-section="code"]').focus();
   await page.keyboard.press('ArrowRight');
@@ -438,13 +468,14 @@ async function main() {
   check(await page.locator('#section-switch button[data-section="image"]').getAttribute('aria-pressed') === 'true', 'стрелки переключают раздел');
   await page.getByText('seed 418230').waitFor().then(() => check(true, 'галерея показывает seed'), () => check(false, 'галерея показывает seed'));
   check((await text()).includes('2 готово · 1 готовится'), 'счётчик галереи');
-  const generate = page.getByRole('button', {name: 'Сгенерировать серию'});
+  const generate = page.getByRole('button', {name: 'Отправить'});
   const consentBox = page.locator('#image-consent');
   const agree = consentBox.getByRole('checkbox');
   const consentHint = consentBox.getByText('Отметьте галочку, чтобы генерировать в этом проекте');
   const dialogs = [];
   const onDialog = dialog => { dialogs.push(dialog.type()); dialog.dismiss(); };
   page.on('dialog', onDialog);
+  await openOptions(page);
   await agree.waitFor();
   check(await agree.count() === 1 && await consentBox.getByRole('button').count() === 0, 'только один чекбокс согласия');
   await page.locator('#image-prompt').fill('lighthouse');
@@ -459,39 +490,41 @@ async function main() {
   check(!(await agree.isChecked()), 'при сбое чекбокс возвращается в прежнее состояние');
   w.failConsent = false;
   await agree.check();
-  await consentBox.locator('input:checked:enabled').waitFor();
+  await consentBox.locator('input:checked:enabled').waitFor({state: 'attached'});
   check(JSON.stringify(w.consentPosts) === '["game"]', 'ровно один запрос согласия с project_id game');
   await page.reload();
-  await consentBox.locator('input:checked:enabled').waitFor();
+  await consentBox.locator('input:checked:enabled').waitFor({state: 'attached'});
   await page.getByRole('button', {name: /printer-parts/}).click();
   await page.locator('#project-title').filter({hasText: 'printer-parts'}).waitFor();
-  await consentBox.locator('input:not(:checked)').waitFor();
+  await consentBox.locator('input:not(:checked)').waitFor({state: 'attached'});
   await page.getByRole('button', {name: /game-assets/}).click();
-  await consentBox.locator('input:checked:enabled').waitFor();
+  await consentBox.locator('input:checked:enabled').waitFor({state: 'attached'});
   await page.locator('#image-prompt').fill('lighthouse');
   const deniedBefore = w.denied || 0;
   await generate.click();
   await page.getByText('Серия из 4 кадров поставлена в очередь').waitFor();
   check((w.denied || 0) === deniedBefore, 'генерация с согласием проходит');
+  await openOptions(page);
   await agree.uncheck();
-  await consentBox.locator('input:not(:checked):enabled').waitFor();
+  await consentBox.locator('input:not(:checked):enabled').waitFor({state: 'attached'});
   check(w.consent.game === false && w.calls.filter(x => x === 'DELETE /art-consent?project_id=game').length === 1, 'чекбокс отозвал согласие');
   const after = writes();
   await generate.click();
   await consentHint.waitFor();
   check(writes() === after, 'после отзыва генерация заблокирована');
   await agree.check();
-  await consentBox.locator('input:checked:enabled').waitFor();
+  await consentBox.locator('input:checked:enabled').waitFor({state: 'attached'});
   w.consent.game = false;
   await generate.click();
   await consentHint.waitFor();
   check(await generate.isEnabled() && !(await agree.isChecked()), '403 возвращает подсказку и снимает галочку');
   await agree.focus();
   await page.keyboard.press('Space');
-  await consentBox.locator('input:checked:enabled').waitFor();
+  await consentBox.locator('input:checked:enabled').waitFor({state: 'attached'});
   check(dialogs.length === 0, 'согласие работает с клавиатуры без нативных диалогов');
 
   const description = page.locator('#image-description');
+  await openOptions(page);
   const positive = page.locator('#image-prompt');
   await positive.fill('old lighthouse prompt');
   await description.fill('портрет рыцаря в доспехах, мягкий свет, масляная живопись');
@@ -539,7 +572,7 @@ async function main() {
   const imagePosts = () => w.calls.filter(call => call.startsWith('POST /images/tasks')).length;
   const imageCount = imagePosts();
   await composeAndGenerate.click();
-  await page.getByText('Проверьте запрос и нажмите «Сгенерировать серию».').waitFor();
+  await page.getByText('Проверьте запрос и нажмите «Отправить».').waitFor();
   check(imagePosts() === imageCount, 'без автозапуска запрос остаётся в форме');
   await page.getByText('Настройки изображений', {exact: true}).click();
   const auto = page.getByRole('checkbox', {name: 'Сразу запускать после составления'});
@@ -566,10 +599,11 @@ async function main() {
   await page.locator('#code-request').fill('черновик задачи A');
   await choose(/printer-parts/, 'printer-parts');
   check(await page.locator('#code-request').inputValue() === '', 'проект B не получил текст формы кода A');
-  await go('Изображения');
+  await go('Изображение');
   check(await words.inputValue() === '', 'проект B не получил описание изображения A');
   await choose(/game-assets/, 'game-assets');
   check(await words.inputValue() === 'маяк проекта A', 'описание A восстановилось после возврата');
+  await openOptions(page);
   check(await auto.isChecked(), 'настройка автозапуска восстановлена из черновика проекта');
   await go('Код');
   check(await page.locator('#code-request').inputValue() === 'черновик задачи A', 'текст кода A восстановился');
@@ -578,7 +612,7 @@ async function main() {
   await page.locator('#project-title').filter({hasText: 'game-assets'}).waitFor();
   await draftReady();
   check(await page.locator('#code-request').inputValue() === 'черновик задачи A', 'серверный черновик переживает перезагрузку');
-  await page.getByRole('button', {name: 'Поставить в очередь'}).click();
+  await page.getByRole('button', {name: 'Отправить'}).click();
   await page.getByText('Задача поставлена в очередь').waitFor();
   await choose(/printer-parts/, 'printer-parts');
   await page.getByText('В этом проекте пока нет задач').waitFor();
@@ -592,12 +626,35 @@ async function main() {
     async () => check(false, 'Three.js отрисовал canvas: ' + await page.locator('.viewer').innerText()));
   check((await text()).includes('модель не установлена'), 'vision не готова отмечена');
   check((await text()).includes('Только геометрическая проверка'), 'статус geometry_only виден в проверках 3D');
+  const previewButton = page.getByRole('button', {name: 'Показать PNG'});
+  await previewButton.click();
+  const preview = page.locator('.preview-dialog');
+  await preview.getByRole('img').waitFor();
+  await page.waitForFunction(() => document.querySelector('.preview-dialog img').naturalWidth > 0);
+  await page.keyboard.press('Escape');
+  await preview.waitFor({state: 'detached'});
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', {name: 'Скачать PNG'}).click()]);
+  check(download.suggestedFilename() === 'preview.png' && fs.readFileSync(await download.path()).equals(PNG),
+    'PNG открывается в диалоге, закрывается по Esc и скачивается без изменения байтов');
+  w.secondScene = true;
+  let releaseScene;
+  w.sceneGate = new Promise(resolve => { releaseScene = resolve; });
+  await openQueue(page);
+  await page.locator('#open-history').click();
+  await page.locator('#history-dialog .open').filter({hasText: secondScene.request}).click();
+  const stlButton = page.getByRole('button', {name: 'Скачать STL'});
+  check(await stlButton.isDisabled(), 'при открытии другой 3D-задачи старая загрузка сразу недоступна');
+  releaseScene();
+  await page.locator('.viewer canvas').waitFor();
+  const [secondDownload] = await Promise.all([page.waitForEvent('download'), stlButton.click()]);
+  check(fs.readFileSync(await secondDownload.path()).subarray(0, 9).toString() === 'model-sc2',
+    'скачивание после переключения относится к выбранной 3D-задаче');
   if (screenshots) await shoot(page, 'scene', 'dark', 1440);
 
   // Центр активности показывает причину и открывает подтверждение другого проекта.
   w.activity = true;
   w.codeStatus = 'awaiting_approval';
-  await page.getByText('🔔 Уведомления').click();
+  await openQueue(page);
   await page.getByText('Ждёт вашего подтверждения задачи t1code').waitFor();
   check((await page.title()) === '(1) Agent-OS', 'счётчик подтверждений в заголовке вкладки');
   await page.locator('[data-activity="ap1"]').click();
@@ -612,15 +669,18 @@ async function main() {
   await page.locator('#np-name').fill('Временный проект');
   await page.getByRole('button', {name: 'Создать проект', exact: true}).click();
   await page.locator('#project-title').filter({hasText: 'Временный проект'}).waitFor();
+  await openQueue(page);
   await page.getByRole('button', {name: 'Обзор', exact: true}).click();
   await page.getByText('В проекте пока нет задач.', {exact: true}).waitFor();
   check(await page.locator('#project-overview').isVisible(), 'обзор показывает пустое состояние проекта');
-  await page.getByRole('button', {name: 'Код', exact: true}).click();
+  await page.getByRole('button', {name: 'К задачам', exact: true}).click();
+  await openQueue(page);
   await page.getByRole('button', {name: 'Управление проектом'}).click();
   const manage = page.locator('#manage-project-dialog');
   await manage.getByLabel('Имя', {exact: true}).fill('Переименован');
   await manage.getByRole('button', {name: 'Сохранить проект'}).click();
   await page.locator('#project-title').filter({hasText: 'Переименован'}).waitFor();
+  await openQueue(page);
   await page.getByRole('button', {name: 'Управление проектом'}).click();
   const saveProject = manage.getByRole('button', {name: 'Сохранить проект'});
   await manage.waitFor({state: 'visible'});
@@ -629,6 +689,7 @@ async function main() {
     'Синхронизация: mirror → direct');
   check(w.temp.mode_sync === 'direct' && w.temp.confirm_sync, 'подтверждён точный режим синхронизации');
   await manage.waitFor({state: 'hidden'});
+  await openQueue(page);
   await page.getByRole('button', {name: 'Управление проектом'}).click();
   await manage.waitFor({state: 'visible'});
   await manage.getByLabel('Приватность').selectOption('open');
@@ -636,8 +697,10 @@ async function main() {
     'Приватность: confidential → open');
   check(w.temp.privacy === 'open' && w.temp.confirm_open, 'подтверждён точный режим приватности');
   await manage.waitFor({state: 'hidden'});
+  await openQueue(page);
   await page.getByRole('button', {name: 'Управление проектом'}).click();
   await manage.getByRole('button', {name: 'Архивировать проект'}).click();
+  await openQueue(page);
   await page.getByRole('button', {name: 'Архив проектов'}).click();
   await manage.getByRole('button', {name: 'Переименован'}).click();
   await manage.getByRole('button', {name: 'Удалить данные Agent-OS'}).click();
@@ -653,20 +716,24 @@ async function main() {
   await page.getByRole('button', {name: /printer-parts/}).click();
 
   // 6. Пустая галерея, сервис не готов, раздел «Система».
-  await page.getByRole('button', {name: 'Изображения', exact: true}).click();
+  await page.getByRole('button', {name: 'Изображение', exact: true}).click();
   await page.getByText('Галерея пуста').waitFor().then(() => check(true, 'пустая галерея'), () => check(false, 'пустая галерея'));
   w.comfy = false;
   await page.reload();
   await page.getByText('ComfyUI недоступен').first().waitFor().then(() => check(true, 'сервис не готов: форма показывает причину'), () => check(false, 'сервис не готов'));
+  await openSettings(page, 'Система');
   await page.locator('#system-list').getByRole('button', {name: /Образ 3D/}).click();
   await page.locator('#system-title').waitFor();
   check((await text()).includes('agentos sandbox build --all'), 'раздел «Система» показывает команду исправления');
   check(await page.getByRole('button', {name: /Копировать: ollama pull qwen3-vl:4b/}).count() === 1, 'кнопка «Копировать» для команды vision');
+  await openSettings(page, 'Статистика');
   const statsCard = page.locator('section.card', {has: page.locator('#stats-title')});
   await statsCard.getByText('Завершённых задач пока нет').waitFor().then(() => check(true, 'статистика: пустое состояние'),
     () => check(false, 'статистика: пустое состояние'));
   w.stats = true;
+  await openSettings(page, 'Система');
   await page.locator('section.card', {has: page.locator('#system-title')}).getByRole('button', {name: 'Проверить снова'}).click();
+  await openSettings(page, 'Статистика');
   await statsCard.getByText('75%').waitFor().then(
     () => check(true, 'статистика: доля успешных'), () => check(false, 'статистика: доля успешных'));
   const statsText = await statsCard.innerText();
@@ -675,12 +742,14 @@ async function main() {
   if (screenshots) await shoot(page, 'system-stats', 'light', 1440);
   w.stats = false;
   w.statusTimeout = true;
+  await openSettings(page, 'Система');
   await page.locator('section.card', {has: page.locator('#system-title')}).getByRole('button', {name: 'Проверить снова'}).click();
   const imageStatus = page.locator('#svc-image_3d');
   await imageStatus.getByText(/проверяется.*ранее: собран/).waitFor();
   check(await imageStatus.locator('.dot.idle').count() === 1 && !(await imageStatus.innerText()).includes('не собран'),
     'тайм-аут проверки образа отображается серым с последним результатом');
   w.statusTimeout = false;
+  await page.keyboard.press('Escape');
   w.comfy = true;
 
   // Подтверждения работают и при подавленных диалогах браузера.
@@ -752,4 +821,6 @@ async function allScreenshots(browser, w) {
   console.log('Скриншоты: ' + SHOTS);
 }
 
-main().catch(error => { console.error(error); process.exit(2); });
+if (require.main === module) main().catch(error => { console.error(error); process.exit(2); });
+
+module.exports = {handle, world, cubeStl, PNG, TOKEN, ORIGIN, json};

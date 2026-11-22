@@ -1,6 +1,6 @@
 // Раздел «Система»: состояние сервисов, команды исправления, настройки и память проекта.
 import {
-  api, closeSystemView, commandLine, el, fmtTime, on, postJson, showError, showSystemView, state, toast,
+  api, closeSystemView, commandLine, el, fmtTime, icon, on, postJson, setSection, showError, showSystemView, state, toast,
 } from './panel.js';
 import {notificationSetting} from './activity.js';
 import {confirmAction} from './dialog.js';
@@ -8,6 +8,14 @@ import {confirmAction} from './dialog.js';
 const RAIL = ['ollama', 'docker', 'comfyui', 'image_3d', 'vision'];
 const STATE_TEXT = {ok: 'работает', warn: 'требует внимания', error: 'не готов', unknown: 'недоступно'};
 let root = null, rail = null, focusId = null, loading = null, statusTimer = null;
+let settingsTab = 'general';
+const navButtons = [];
+const settingsPages = [
+  ['general', 'Общие', 'gear'], ['models', 'Модели', 'cube'], ['code', 'Код и проверка', 'code'],
+  ['scene', '3D-модели', 'cube'], ['image', 'Изображения', 'picture'],
+  ['privacy', 'Приватность и облако', 'lock'], ['system', 'Система', 'sliders'],
+  ['stats', 'Статистика', 'sliders'], ['project', 'Проект', 'gear'],
+];
 const dot = item => ({unknown: 'idle', failed: 'error'}[item.state] || item.state);
 const statusText = item => item.state === 'unknown' && item.last_known
   ? item.detail + ' · ранее: ' + item.last_known.detail + ' (' + fmtTime(item.last_known.checked_at) + ')'
@@ -19,6 +27,14 @@ const reasons = {checking: 'проверка начата', timeout: 'истек
 export function mount(viewRoot, railRoot) {
   root = viewRoot; rail = railRoot;
   renderRail();
+  const nav = document.getElementById('settings-nav');
+  const groups = {general: 'Основное', system: 'Служебное', project: 'Выбранный проект'};
+  for (const [name, title, glyph] of settingsPages) {
+    if (groups[name]) nav.insertBefore(el('div', {class: 'settings-group', text: groups[name]}), rail);
+    const button = el('button', {type: 'button', class: 'settings-tab', dataset: {settings: name},
+      'aria-current': 'false', onclick: () => switchPage(name)}, icon(glyph), title);
+    navButtons.push(button); nav.insertBefore(button, rail);
+  }
   on('project', () => { if (state.view === 'system') renderView(); });
   setInterval(() => { if (state.connected) refreshSystem(); }, 60000);
 }
@@ -61,6 +77,12 @@ function railName(id) {
 function renderRail() {
   if (!rail) return;
   const services = state.system?.services || RAIL.map(id => ({id, name: railName(id), state: 'unknown', detail: '…'}));
+  const warn = services.filter(item => item.state !== 'ok').length;
+  const indicator = document.getElementById('system-summary');
+  indicator.querySelector('.dot').className = 'dot ' + (warn ? 'warn' : 'ok');
+  indicator.querySelector('small').textContent = state.system
+    ? (warn ? warn + (warn === 1 ? ' сервис требует внимания' : ' сервиса требуют внимания') : 'Сервисы готовы')
+    : 'Проверяем сервисы…';
   const ids = [...RAIL];
   if (services.some(item => item.id === 'sandbox' && item.state !== 'ok')) ids.splice(2, 0, 'sandbox');
   rail.replaceChildren(...ids.map(id => services.find(item => item.id === id)).filter(Boolean).map(item =>
@@ -74,14 +96,54 @@ function renderRail() {
 
 export function openSystem(id = null) {
   focusId = id;
-  showSystemView();
-  root.hidden = false;
-  renderView();
+  openPage('system');
   refreshSystem();
-  root.querySelector('h2')?.focus();
+  root.querySelector('#system-title')?.focus();
 }
 
-export function hideView() { if (root) root.hidden = true; }
+export function openSettings() {
+  focusId = null;
+  openPage('general');
+}
+
+function openPage(name) {
+  showSystemView();
+  switchPage(name);
+}
+
+function switchPage(name) {
+  settingsTab = name;
+  for (const item of navButtons) item.setAttribute('aria-current', String(item.dataset.settings === name));
+  rail.hidden = name !== 'system';
+  renderView();
+  root.scrollTop = 0;
+}
+
+function generalCard() {
+  const current = sessionStorage.getItem('agentos-theme') || 'system';
+  const theme = el('select', {id: 'ui-theme'}, [['system', 'Системная'], ['dark', 'Тёмная'], ['light', 'Светлая']]
+    .map(([value, text]) => el('option', {value, text})));
+  theme.value = current;
+  theme.addEventListener('change', () => {
+    sessionStorage.setItem('agentos-theme', theme.value);
+    if (theme.value === 'system') delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = theme.value;
+  });
+  return el('section', {class: 'card'},
+    el('h2', {class: 'card-title', text: 'Общие'}),
+    el('label', {class: 'field', for: theme.id}, el('span', {text: 'Тема оформления'}), theme),
+    el('div', {class: 'actions'}, notificationSetting()),
+    el('p', {class: 'hint', text: 'Telegram настраивается через конфигурацию AgentOS.'}));
+}
+
+function taskSettings(title, section) {
+  return el('section', {class: 'card'}, el('h2', {class: 'card-title', text: title}),
+    el('p', {class: 'hint', text: 'Параметры формы действуют на текущую задачу. Общие настройки среды задаются в config.local.yaml.'}),
+    el('button', {type: 'button', class: 'btn btn-outline', text: 'Открыть параметры задачи', onclick: () => {
+      setSection(section);
+      document.querySelector('.form-col-inner:not([hidden]) button[aria-controls^="options-"]')?.click();
+    }}));
+}
 
 function renderView() {
   const services = state.system?.services || [];
@@ -105,8 +167,19 @@ function renderView() {
     services.length ? el('div', {class: 'table-wrap'}, el('table', {class: 'status'},
       el('thead', {}, el('tr', {}, el('th', {text: 'Сервис'}), el('th', {text: 'Состояние'}), el('th', {text: 'Что делать'}))),
       el('tbody', {}, rows))) : el('p', {class: 'empty', text: 'Проверка сервисов…'}));
-  root.replaceChildren(card, statsCard(), settingsCard(), memoryCard(), evalsCard());
-  if (focusId) root.querySelector('#svc-' + focusId)?.scrollIntoView({block: 'nearest'});
+  const pages = {
+    system: () => [card],
+    general: () => [generalCard()],
+    models: () => [settingsCard('Модели'), el('p', {class: 'hint', text: 'Серверные профили пока недоступны.'})],
+    code: () => [taskSettings('Код и проверка', 'code')],
+    scene: () => [taskSettings('3D-модели', 'scene')],
+    image: () => [taskSettings('Изображения', 'image')],
+    privacy: () => [settingsCard('Приватность и облако'), el('p', {class: 'hint', text: 'Разрешённые папки и фильтры облачной отправки задаются в config.local.yaml.'})],
+    stats: () => [statsCard(), evalsCard()],
+    project: () => [memoryCard(), el('p', {class: 'hint', text: 'Управление спринтами пока недоступно.'})],
+  };
+  root.replaceChildren(...pages[settingsTab]());
+  if (settingsTab === 'system' && focusId) root.querySelector('#svc-' + focusId)?.scrollIntoView({block: 'nearest'});
 }
 
 const OUTCOME_TEXT = {done: 'готово', verify_failed: 'проверка не пройдена', unverified: 'проверка не задана',
@@ -170,7 +243,7 @@ export function renderStats(stats) {
         item.prompt_tokens + ' / ' + item.completion_tokens, fmtSeconds(item.model_s)]))];
 }
 
-function settingsCard() {
+function settingsCard(title) {
   const prefs = state.preferences;
   const body = !prefs ? el('p', {class: 'empty', text: 'Настройки недоступны.'}) : el('ul', {class: 'checks'},
     Object.entries(prefs.roles || {}).map(([name, role]) => el('li', {},
@@ -184,7 +257,7 @@ function settingsCard() {
       el('span', {class: 'dot ' + (set ? 'ok' : 'idle')}), el('span', {class: 'name mono', text: name}),
       el('span', {class: 'value', text: set ? 'задан в .env' : 'не задан'}))));
   return el('section', {class: 'card'},
-    el('div', {class: 'card-head'}, el('h2', {class: 'card-title', text: 'Настройки'}),
+    el('div', {class: 'card-head'}, el('h2', {class: 'card-title', text: title}),
       el('span', {class: 'card-sub', text: 'config.local.yaml и .env, затем перезапуск панели'})), body, notificationSetting());
 }
 

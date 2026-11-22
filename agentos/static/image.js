@@ -51,6 +51,7 @@ export function referenceZone(prefix, text) {
     clear,
     setEnabled(value, reason) {
       enabled = value; disabledText = reason || '';
+      input.disabled = !value;
       zone.setAttribute('aria-disabled', String(!value));
       if (!value) clear();
       label.textContent = value ? (file ? file.name : text) : disabledText;
@@ -81,7 +82,8 @@ export function mount(form, work) {
   ui.form = el('div');
   form.append(ui.form);
   ui.gallery = el('section', {class: 'card', 'aria-labelledby': 'gallery-title'});
-  work.append(ui.gallery);
+  ui.bubble = el('p', {class: 'task-bubble', hidden: true});
+  work.append(ui.bubble, ui.gallery);
   buildForm();
   renderGallery();
   on('section', name => { if (name === 'image') { loadProviders(); loadGallery(); loadConsent(); } else clearInterval(poll); });
@@ -411,7 +413,7 @@ async function compose(generate, forSubmit = false) {
       ui.composeStatus.textContent = 'Запрос составлен. Ставим серию в очередь.';
       if (!forSubmit) await submit({preventDefault() {}});
     } else {
-      ui.composeStatus.textContent = generate ? 'Проверьте запрос и нажмите «Сгенерировать серию».' : 'Запрос готов к правке.';
+      ui.composeStatus.textContent = generate ? 'Проверьте запрос и нажмите «Отправить».' : 'Запрос готов к правке.';
       (generate ? ui.submit : ui.prompt).focus();
     }
     return true;
@@ -504,42 +506,51 @@ function hasImage(item) { return item.status === 'done' && item.media_result?.fi
 function renderGallery() {
   const active = gallery.filter(item => ACTIVE.includes(item.status)).length;
   const ready = gallery.filter(hasImage).length;
-  const head = el('div', {class: 'card-head'},
-    el('h2', {class: 'card-title', id: 'gallery-title', text: 'Галерея проекта'}),
-    el('span', {class: 'card-sub', 'aria-live': 'polite', text: gallery.length ? ready + ' готово' + (active ? ' · ' + active + ' готовится' : '') : ''}));
+  const count = el('span', {class: 'card-sub gallery-count', 'aria-live': 'polite',
+    text: gallery.length ? ready + ' готово' + (active ? ' · ' + active + ' готовится' : '') : ''});
+  const title = el('h2', {class: 'card-title', id: 'gallery-title'}, icon('picture'),
+    gallery.length ? 'Изображения · ' + gallery.length : 'Галерея проекта');
+  const head = el('div', {class: 'card-head gallery-head'}, title, count);
   if (!gallery.length) {
+    ui.bubble.hidden = true;
     ui.gallery.replaceChildren(head, el('p', {class: 'empty', text: state.connected
-      ? 'Галерея пуста. Опишите изображение слева и нажмите «Сгенерировать серию».' : 'Подключитесь к панели, чтобы увидеть галерею.'}));
+      ? 'Галерея пуста. Опишите изображение внизу и нажмите «Отправить».' : 'Подключитесь к панели, чтобы увидеть галерею.'}));
     return;
   }
   if (!gallery.some(item => item.id === selected)) selected = (gallery.find(hasImage) || gallery[0]).id;
-  const grid = el('div', {class: 'gallery'});
-  for (const item of gallery) grid.append(tile(item));
+  const grid = el('div', {class: 'gallery'}, gallery.map(tile));
   const current = gallery.find(item => item.id === selected);
-  const can = current && hasImage(current);
-  const mirror = currentProject()?.mode_sync === 'mirror' && current?.project_id === state.projectId;
-  const series = current?.series;
+  ui.bubble.hidden = false;
+  ui.bubble.textContent = current.request;
+  const can = hasImage(current);
+  const mirror = currentProject()?.mode_sync === 'mirror' && current.project_id === state.projectId;
+  const series = current.series;
   const seriesActive = series && gallery.some(item => item.series?.id === series.id && ACTIVE.includes(item.status));
-  const params = current?.media_result?.parameters;
-  ui.gallery.replaceChildren(head, grid,
-    current?.art_review?.warning ? el('p', {class: 'hint', text: current.art_review.warning}) : null,
-    current ? el('details', {class: 'more'}, el('summary', {text: 'Запрос кадра'}),
-      el('p', {text: current.request}),
-      params?.negative_prompt ? el('p', {text: 'Отрицательный запрос: ' + params.negative_prompt}) : null) : null,
-    params ? el('details', {class: 'more'}, el('summary', {text: 'Параметры кадра' + (series ? ' · кадр ' + (series.index + 1) + ' из ' + series.size : '')}),
-      el('pre', {text: JSON.stringify(params, null, 2)})) : null,
-    el('div', {class: 'actions'},
-    seriesActive ? el('button', {type: 'button', class: 'btn btn-danger', text: 'Отменить серию', onclick: () => cancelSeries(series.id)}) : null,
-    el('button', {type: 'button', class: 'btn btn-outline', text: 'Повторить с тем же seed', disabled: !can || params?.seed == null, onclick: () => repeat(current, true)}),
-    el('button', {type: 'button', class: 'btn btn-outline', text: 'Вариации', disabled: !can, onclick: () => repeat(current, false)}),
-    el('button', {type: 'button', class: 'btn btn-outline', text: 'Скачать', disabled: !can, onclick: () => download(current)}),
-    el('button', {type: 'button', class: 'btn btn-outline', text: 'Скачать с параметрами', disabled: !can,
+  const params = current.media_result?.parameters;
+  const buttons = el('div', {class: 'actions gallery-actions'},
+    el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Повторить с тем же seed',
+      disabled: !can || params?.seed == null, onclick: () => repeat(current, true)}),
+    el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Вариации', disabled: !can,
+      onclick: () => repeat(current, false)}),
+    el('button', {type: 'button', class: 'btn btn-outline btn-small', disabled: !can, onclick: () => download(current)},
+      icon('download'), 'Скачать'),
+    el('button', {type: 'button', class: 'btn btn-primary btn-small gallery-save', text: 'Сохранить в проект',
+      disabled: !can || !mirror, title: mirror ? null : 'Сохранение доступно в mirror-проекте', onclick: () => save(current)}));
+  const extras = el('div', {class: 'actions'},
+    el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Скачать с параметрами', disabled: !can,
       title: 'PNG с параметрами внутри (parameters и agentos) — пиксели те же', onclick: () => download(current, 'export.png')}),
-    el('button', {type: 'button', class: 'btn btn-outline', text: 'Параметры JSON', disabled: !can,
+    el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Параметры JSON', disabled: !can,
       onclick: () => download(current, 'parameters.json')}),
-    el('button', {type: 'button', class: 'btn btn-danger', text: 'Удалить', disabled: !can, onclick: () => remove(current)}),
-    el('button', {type: 'button', class: 'btn btn-primary', text: 'Сохранить в проект', disabled: !can || !mirror,
-      title: mirror ? null : 'Сохранение доступно в mirror-проекте', onclick: () => save(current)})));
+    el('button', {type: 'button', class: 'btn btn-danger btn-small', text: 'Удалить', disabled: !can, onclick: () => remove(current)}),
+    seriesActive ? el('button', {type: 'button', class: 'btn btn-danger btn-small', text: 'Отменить серию',
+      onclick: () => cancelSeries(series.id)}) : null);
+  const details = el('details', {class: 'more image-details', open: ui.gallery.querySelector('.image-details')?.open},
+    el('summary', {text: 'Запрос и параметры кадра'}),
+    el('p', {text: current.request}),
+    params?.negative_prompt ? el('p', {text: 'Отрицательный запрос: ' + params.negative_prompt}) : null,
+    params ? el('pre', {text: JSON.stringify(params, null, 2)}) : null);
+  ui.gallery.replaceChildren(head, grid, buttons, ...[current.art_review?.warning
+    ? el('p', {class: 'hint', text: current.art_review.warning}) : null, details, extras].filter(Boolean));
 }
 
 function tile(item) {
@@ -614,6 +625,7 @@ function requireConsent() {
   if (consent?.confirmed && !consentWrites.has(state.projectId)) return true;
   ui.consentHint.textContent = consentWrites.has(state.projectId)
     ? 'Сохраняем согласие…' : 'Отметьте галочку, чтобы генерировать в этом проекте';
+  ui.form.querySelector("form").dispatchEvent(new Event("agentos-composer-options"));
   ui.agree.focus();
   return false;
 }

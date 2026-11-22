@@ -4,7 +4,7 @@ import {api, el, fmtDuration, on, openTask, showError, state, statusLabel} from 
 const sections = {code: 'Код', chat: 'Диалог', scene: '3D', image: 'Изображения'};
 const stages = {plan: 'планирование', model: 'модель', tool: 'инструмент', generate: 'генерация',
   prepare_result: 'сохранение', render: 'рендер'};
-let summary, toggle, list, details, controller, known = null;
+let summary, attention, toggle, list, details, controller, known = null;
 let notify = sessionStorage.getItem('agentos-notifications') === 'on';
 
 export function notificationSetting() {
@@ -30,7 +30,9 @@ function label(task) {
 function render(data) {
   const count = data.approvals.length;
   document.title = (count ? '(' + count + ') ' : '') + 'Agent-OS';
-  const text = data.running.length + ' выполняется · ' + count + ' ждут вас · ' + data.queued.length + ' в очереди';
+  const text = data.running.length + ' выполняется · ' + data.queued.length + ' в очереди';
+  attention.hidden = !count;
+  attention.textContent = 'Ждут вас: ' + count;
   if (summary.textContent !== text) summary.textContent = text;
   const focused = document.activeElement?.dataset?.activity;
   const groups = [[data.running, 'Выполняются'], [data.approvals, 'Ждут решения'],
@@ -101,14 +103,25 @@ async function subscribe(signal) {
 }
 
 export function mount(root) {
-  summary = el('span', {'aria-live': 'polite', text: 'Проверяем очередь…'});
+  summary = el('span', {id: 'queue-text', 'aria-live': 'polite', text: 'Очередь'});
   list = el('div', {class: 'activity-list'});
-  toggle = el('summary', {'aria-label': 'Уведомления', text: '🔔 Уведомления'});
-  details = el('details', {class: 'activity-details'}, toggle, list);
+  const actions = el('div', {class: 'queue-actions', id: 'queue-actions'},
+    el('button', {type: 'button', class: 'btn btn-outline', id: 'open-history', text: 'Открыть историю',
+      onclick: () => { details.open = false; }}));
+  const popover = el('div', {class: 'queue-popover'}, list, actions);
+  toggle = el('summary', {'aria-label': 'Уведомления', class: 'activity-trigger'},
+    el('span', {class: 'dot active'}), summary, el('span', {'aria-hidden': 'true', text: '⌄'}));
+  details = el('details', {class: 'activity-details'}, toggle, popover);
+  attention = el('button', {type: 'button', class: 'attention-chip', hidden: true,
+    onclick: () => { details.open = true; details.querySelector('button')?.focus(); }});
   details.addEventListener('keydown', event => {
-    if (event.key === 'Escape') { details.open = false; toggle.focus(); }
+    if (event.key === 'Escape' && details.open) {
+      details.open = false;
+      (toggle.getClientRects().length ? toggle : attention).focus();
+    }
   });
-  root.append(summary, details);
+  root.append(attention, details);
+  document.addEventListener('pointerdown', event => { if (!root.contains(event.target)) details.open = false; });
   on('connected', () => {
     controller?.abort();
     controller = new AbortController();

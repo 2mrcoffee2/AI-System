@@ -1,6 +1,6 @@
 // Раздел «3D»: форма сцены, просмотр STL через локальный Three.js и проверки геометрии.
 import {
-  ACTIVE, FAILED, api, apiBlob, currentProject, el, fmtDateTime, on, postJson, projectQuery,
+  ACTIVE, FAILED, api, apiBlob, currentProject, el, fmtDateTime, icon, on, postJson, projectQuery,
   recordDraft, refreshQueue, showError, state, statusLabel, toast, watchEvents,
 } from './panel.js';
 import {showQueued} from './activity.js';
@@ -9,17 +9,19 @@ import {askText} from './dialog.js';
 import {readReference, referenceZone} from './image.js';
 
 const STAGES = {model: 'Модель пишет сцену', render: 'Рендер', reframe: 'Объект неразличим на превью · контрольный рендер STL', geometry: 'Проверка геометрии', review: 'Проверка сцены', vision: 'Визуальная проверка',
-  describe_photo: 'Описание фото', prepare_result: 'Подготовка результата'};
+  describe_photo: 'Описание фото', prepare_result: 'Подготовка результата', blender_verify: 'Проверка сценария в Blender'};
 const ui = {};
 let caps = null, task = null, controller = null, poll = null, viewer = null, three = null, modelFor = null;
 let geometryInfo = null, stlBlob = null, selected = null;
+let selectionVersion = 0;
 
 export function mount(form, work) {
   ui.form = el('div');
   form.append(ui.form);
   ui.viewerCard = el('section', {class: 'card', 'aria-labelledby': 'viewer-title'});
   ui.checksCard = el('section', {class: 'card', 'aria-labelledby': 'checks-title'});
-  work.append(ui.viewerCard, ui.checksCard);
+  ui.bubble = el('p', {class: 'task-bubble', hidden: true});
+  work.append(ui.bubble, el('div', {class: 'scene-layout'}, ui.viewerCard, ui.checksCard));
   buildForm();
   renderViewer();
   on('section', name => { if (name === 'scene') { loadCaps(); latest(); } else stop(); });
@@ -123,22 +125,22 @@ async function submit(event) {
 
 /* ---------- Выбор задачи ---------- */
 
-function stop() { controller?.abort(); controller = null; clearInterval(poll); }
+function stop() { selectionVersion++; controller?.abort(); controller = null; clearInterval(poll); }
 
 async function latest() {
   stop(); task = null; clearModel(); renderViewer();
   if (!state.connected) return;
-  const project = state.projectId;
+  const project = state.projectId, version = selectionVersion;
   try {
     const tasks = await api('/tasks?' + projectQuery(new URLSearchParams({kind: 'scene', limit: '10'})));
-    if (project !== state.projectId) return;
+    if (project !== state.projectId || version !== selectionVersion) return;
     const pick = tasks.find(item => item.id === selected) || tasks.find(item => ACTIVE.includes(item.status)) || tasks[0];
     if (pick) selectTask(pick.id);
-  } catch (error) { showError(error); }
+  } catch (error) { if (version === selectionVersion) showError(error); }
 }
 
 async function selectTask(id) {
-  stop(); clearModel();
+  stop(); task = null; clearModel(); renderViewer();
   selected = id;
   recordDraft('scene');
   const active = new AbortController();
@@ -189,11 +191,10 @@ function renderViewer(reloadModel = false) {
   if (reloadModel) clearModel();
   if (!ui.area) ui.area = el('div', {class: 'viewer', role: 'img', 'aria-label': 'Просмотр 3D-модели'});
   const area = ui.area;
-  let caption = null;
-  if (task) {
-    caption = el('p', {class: 'hint', 'aria-live': 'polite'},
-      task.request.slice(0, 160) + ' · ' + statusLabel(task.ui_status || task.status) + ' · ' + fmtDateTime(task.created));
-  }
+  ui.bubble.hidden = !task;
+  ui.bubble.textContent = task?.request || '';
+  const caption = task ? el('p', {class: 'hint', 'aria-live': 'polite'},
+    statusLabel(task.ui_status || task.status) + ' · ' + fmtDateTime(task.created)) : null;
   if (!task) area.replaceChildren(placeholder(state.connected ? 'Модель ещё не создана' : 'Нет подключения'));
   else if (ACTIVE.includes(task.status)) {
     const stage = task.current_action?.stage;
@@ -213,10 +214,21 @@ function renderViewer(reloadModel = false) {
       disabled: !viewer, onclick: event => { viewer.spinning = !viewer.spinning; event.currentTarget.setAttribute('aria-pressed', String(viewer.spinning)); viewer.render(); }}),
     el('button', {type: 'button', class: 'btn btn-outline', text: 'Каркас / сплошная', disabled: !viewer,
       onclick: () => { viewer.wireframe(); }}),
-    el('button', {type: 'button', class: 'btn btn-outline', text: 'Скачать .stl', disabled: !hasStl, onclick: download}),
+    el('button', {type: 'button', class: 'btn btn-outline', disabled: !hasStl,
+      onclick: () => download('model.stl')}, icon('download'), 'Скачать STL'),
+    el('button', {type: 'button', class: 'btn btn-outline', text: 'Показать PNG', disabled: !files.includes('preview.png'),
+      onclick: openPreview}),
+    el('button', {type: 'button', class: 'btn btn-outline', text: 'Изменить описание', disabled: !task,
+      onclick: () => {
+        ui.prompt.value = task.request;
+        recordDraft('scene');
+        ui.prompt.focus();
+      }}),
+    el('button', {type: 'button', class: 'btn btn-outline', text: 'Скачать PNG', disabled: !files.includes('preview.png'),
+      onclick: () => download('preview.png')}),
     el('button', {type: 'button', class: 'btn btn-primary', text: 'Сохранить в проект', disabled: !hasStl || !mirror,
       title: mirror ? null : 'Сохранение доступно в mirror-проекте', onclick: saveToProject}));
-  ui.viewerCard.replaceChildren(head, area, caption, buttons);
+  ui.viewerCard.replaceChildren(head, area, ...[caption, buttons].filter(Boolean));
   if (caption) caption.style.marginBottom = '10px';
   renderChecks();
 }
@@ -233,18 +245,21 @@ async function showPreview(taskId, area) {
 
 async function loadModel(taskId, area) {
   try {
-    stlBlob = await apiBlob('/media/' + encodeURIComponent(taskId) + '/model.stl');
-    const positions = parseStl(await stlBlob.arrayBuffer());
-    if (task?.id !== taskId) return;
+    const blob = await apiBlob('/media/' + encodeURIComponent(taskId) + '/model.stl');
+    const positions = parseStl(await blob.arrayBuffer());
+    if (ui.area !== area) return;
     geometryInfo = analyze(positions);
     try {
       three = three || await import('./vendor/three.module.min.js');
+      if (ui.area !== area) return;
       viewer = createViewer(area, positions);
     } catch (error) {
       area.replaceChildren(placeholder('Просмотр недоступен (WebGL или Three.js): ' + error.message));
     }
+    stlBlob = blob;
     renderViewer(false);
   } catch (error) {
+    if (ui.area !== area) return;
     area.replaceChildren(placeholder('Не удалось открыть STL: ' + error.message));
     geometryInfo = null;
     renderChecks();
@@ -324,7 +339,7 @@ function createViewer(area, positions) {
   light.position.set(1, 2, 3);
   scene.add(light);
   let distance = radius * 3;
-  const place = () => { camera.position.set(0, radius * 0.6, distance); camera.lookAt(0, 0, 0); };
+  const place = () => { camera.position.set(distance * 0.55, distance * 0.65, distance * 0.55); camera.lookAt(0, 0, 0); };
   place();
   area.replaceChildren(renderer.domElement);
   renderer.domElement.setAttribute('tabindex', '0');
@@ -399,7 +414,7 @@ function renderChecks() {
     if (result.status === 'geometry_only') row('warn', 'Результат', 'Только геометрическая проверка');
     const failure = result.failure;
     if (failure) {
-      const stage = STAGES[failure.stage] || 'Этап неизвестен';
+      const stage = STAGES[failure.step || failure.stage] || 'Этап неизвестен';
       row('error', 'Этап', stage + (failure.attempt ? ' · попытка ' + failure.attempt : ''));
       row('error', 'Причина сбоя', failure.reason);
       row('warn', 'Следующий шаг', failure.next_step);
@@ -429,13 +444,30 @@ function renderChecks() {
     rows.length ? el('ul', {class: 'checks'}, rows) : el('p', {class: 'empty', text: 'Проверки появятся после создания модели.'}));
 }
 
-async function download() {
+async function download(name) {
   try {
-    const blob = stlBlob || await apiBlob('/media/' + encodeURIComponent(task.id) + '/model.stl');
+    const blob = (name === 'model.stl' && stlBlob) || await apiBlob('/media/' + encodeURIComponent(task.id) + '/' + name);
     const url = URL.createObjectURL(blob);
-    const anchor = el('a', {href: url, download: 'model.stl'});
+    const anchor = el('a', {href: url, download: name});
     document.body.append(anchor); anchor.click(); anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) { showError(error); }
+}
+
+async function openPreview() {
+  const id = task.id;
+  try {
+    const blob = await apiBlob('/media/' + encodeURIComponent(id) + '/preview.png');
+    if (task?.id !== id) return;
+    const url = URL.createObjectURL(blob);
+    const dialog = el('dialog', {class: 'dialog dialog-wide preview-dialog', 'aria-labelledby': 'png-title'});
+    const close = el('button', {class: 'icon-btn', type: 'button', 'aria-label': 'Закрыть превью',
+      onclick: () => dialog.close()}, icon('close'));
+    dialog.append(el('div', {class: 'dialog-head'}, el('h2', {id: 'png-title', class: 'card-title', text: 'Предпросмотр PNG'}), close),
+      el('img', {src: url, alt: 'Предпросмотр сцены (PNG)'}));
+    dialog.addEventListener('close', () => { URL.revokeObjectURL(url); dialog.remove(); }, {once: true});
+    document.body.append(dialog);
+    dialog.showModal();
   } catch (error) { showError(error); }
 }
 

@@ -314,3 +314,37 @@ def test_scene_vision_keeps_schema_and_budget_for_thinking_model(tmp_path):
         router = Router(cfg, client)
         assert describe_photo(photo.name, tmp_path, router).description == "Куб"
         assert review_image(photo, SceneRequirements(description="Куб"), router).passed
+
+
+def test_archived_scene_reports_known_blender_api_error_without_raw_log(panel):
+    from agentos.scene_diagnostics import scene_failure
+    from agentos.state import Store
+
+    app, client = panel()
+    worker = app.state.worker
+    task = worker.enqueue("Кронштейн", "", None, "scene", {"backend": "blender"}, None)
+    worker.store.transition(task, "running")
+    store = Store(worker.data_dir / "runs" / task / "scene-state" / "state.sqlite")
+    child = store.create("Приватное описание", "")
+    diagnostic = scene_failure("model", 1, "verify_failed", child_id=child)
+    worker.media.event(task, "media_result", {
+        "backend": "blender", "status": "agent_failed", "attempts": 1, "files": [],
+        "failure": diagnostic, "feedback": diagnostic["reason"],
+    })
+    worker.store.transition(task, "failed")
+
+    log = "AttributeError: 'Mesh' object has no attribute 'use_auto_smooth'. Приватный вывод"
+    action = store.begin_action(child, {"stage": "verify"})
+    store.finish_action(action, {"exit_code": 0, "stderr": log})
+    response = client.get(f"/tasks/{task}", headers=HEADERS)
+    assert response.json()["media_result"]["failure"] == diagnostic
+
+    action = store.begin_action(child, {"stage": "verify"})
+    store.finish_action(action, {"exit_code": 1, "stderr": log})
+    response = client.get(f"/tasks/{task}", headers=HEADERS)
+    failure = response.json()["media_result"]["failure"]
+    assert failure["stage"] == "model" and failure["attempt"] == 1
+    assert failure["step"] == "blender_verify"
+    assert "Mesh.use_auto_smooth" in failure["reason"]
+    assert "Blender" in failure["next_step"]
+    assert "Приватн" not in response.text
