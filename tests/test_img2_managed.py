@@ -1,6 +1,7 @@
 """Публикация и физическая корзина с подставными провайдером и часами."""
 
 import hashlib
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -141,3 +142,93 @@ def test_static_keeps_process_build_until_restart(image_panel, tmp_path, monkeyp
     with TestClient(app) as client:
         later = client.get("/static/release.js", headers=HEADERS)
         assert later.content != before.content and later.headers["etag"] != before.headers["etag"]
+
+
+def test_restart_collects_committed_comfy_prompt_without_posting_again(image_panel, tmp_path, monkeypatch):
+    import httpx
+
+    from agentos.comfyui import ComfyUIProvider
+
+    app, client = image_panel()
+    root = project(app, tmp_path)
+    worker = app.state.worker
+    monkeypatch.setattr(worker.media.managed, "root", lambda _: root)
+    prompt_id = "76175ff4-3b80-4c3c-a7e8-71f621854a5a"
+    prefix = "agentos_" + "a" * 24
+    requests = []
+
+    def render_service(request):
+        requests.append((request.method, request.url.path))
+        if request.url.path == f"/history/{prompt_id}":
+            graph = {"8": {"class_type": "SaveImage", "inputs": {"filename_prefix": prefix}}}
+            return httpx.Response(200, json={prompt_id: {
+                "prompt": [1, prompt_id, graph],
+                "status": {"completed": True, "status_str": "success"},
+                "outputs": {"8": {"images": [{"filename": prefix + "_00001_.png", "type": "output"}]}},
+            }})
+        assert request.url.path == "/view"
+        assert request.url.params["filename"] == prefix + "_00001_.png"
+        return httpx.Response(200, content=bitmap(), headers={"Content-Type": "image/png"})
+
+    worker.media.providers["comfyui"] = ComfyUIProvider(worker.router.cfg.comfyui,
+                                                       transport=httpx.MockTransport(render_service))
+    options = {"provider": "comfyui", "panel_generation": True, "windows_path": r"D:\test"}
+    task = worker.enqueue("red mug", "", "project", "image", options)
+    worker.store.transition(task, "running")
+    with worker.store.connection() as db:
+        db.execute("UPDATE tasks SET owner_pid=NULL,owner_start=NULL WHERE id=?", (task,))
+    worker.media.event(task, "comfy_submission", {"prompt_id": prompt_id})
+    orphan = worker.enqueue("old orphan", "", None, "image", options)
+    worker.store.transition(orphan, "running")
+    with worker.store.connection() as db:
+        db.execute("UPDATE tasks SET owner_pid=NULL,owner_start=NULL WHERE id=?", (orphan,))
+
+    assert finish(app, client, task)["status"] == "done"
+    assert worker.store.task(orphan)["status"] == "interrupted"
+    assert requests == [("GET", f"/history/{prompt_id}"), ("GET", "/view")]
+    active = client.get("/images/gallery?project_id=project", headers=HEADERS).json()
+    assert [item["id"] for item in active] == [task]
+    entry = worker.media.managed.entry(task, "image.png")
+    data = (root / "img" / entry["filename"]).read_bytes()
+    assert client.get(f"/media/{task}/image.png", headers=HEADERS).content == data
+    assert hashlib.sha256(data).hexdigest() == entry["digest"]
+
+
+def test_restart_finishes_recorded_bytes_and_legacy_frame_without_duplicates(image_panel, tmp_path, monkeypatch):
+    adapter = TestAdapter()
+    app, client = image_panel({"local": adapter})
+    root = project(app, tmp_path)
+    worker = app.state.worker
+    monkeypatch.setattr(worker.media.managed, "root", lambda _: root)
+    legacy, _ = make_frame(worker, 1, project_id="project")
+    task = worker.enqueue("законченный кадр", "", "project", "image",
+                          {"provider": "local", "windows_path": r"D:\test"})
+    worker.store.transition(task, "running")
+    worker.media.workspace(task).root.joinpath("image.png").write_bytes(bitmap())
+    result = {"status": "done", "files": ["image.png"]}
+    worker.media.event(task, "media_result", result)
+    worker.store.interrupt(task, expected={"running"})
+    windows = root / "img"
+    windows.mkdir()
+    personal = windows / "personal.png"
+    personal.write_bytes(bitmap())
+
+    assert finish(app, client, task)["status"] == "done"
+    assert not adapter.calls
+    legacy_entry = worker.media.managed.entry(legacy, "image.png")
+    assert legacy_entry and legacy_entry["ready"]
+    entry = worker.media.managed.entry(task, "image.png")
+    worker.media.workspace(task).root.joinpath("image.png").unlink()
+    assert client.post(f"/media/{task}/publish", headers=HEADERS).status_code == 200
+    assert worker.media.managed.entry(task, "image.png") == entry
+    assert {item.name for item in windows.iterdir()} == {legacy_entry["filename"], entry["filename"], personal.name}
+    legacy_file = windows / legacy_entry["filename"]
+    legacy_file.unlink()
+    with TestClient(app) as restarted:
+        for _ in range(200):
+            if legacy_file.is_file():
+                break
+            time.sleep(0.01)
+        route = "/images/gallery?project_id=project"
+        assert {row["id"] for row in restarted.get(route, headers=HEADERS).json()} == {task, legacy}
+        assert worker.media.managed.entry(legacy, "image.png") == legacy_entry

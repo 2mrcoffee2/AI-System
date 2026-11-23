@@ -230,6 +230,7 @@ class PanelWorker:
             return
         self.stop_event.clear()
         self.store.recover(panel_only=True)
+        self.media.requeue_results()
         with self.store.connection() as db:
             rows = db.execute("""SELECT id FROM tasks WHERE status='interrupted' AND kind='code'
                 AND id IN (SELECT task_id FROM panel_jobs)
@@ -487,6 +488,8 @@ class PanelWorker:
             return f"Предпросмотр недоступен: {type(error).__name__}"
 
     def _loop(self) -> None:
+        with suppress(sqlite3.Error):
+            self.media.restore_legacy_frames()
         while not self.stop_event.is_set():
             self.last_poll_at = self.store.now()
             scheduling = getattr(self.router.cfg, "scheduling", None)

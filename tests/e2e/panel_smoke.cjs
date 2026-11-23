@@ -79,6 +79,9 @@ const imageTasks = [
   {id: 'img2', request: 'Рыцарь в доспехах, масляная живопись', status: 'done', created: now, project_id: 'game', kind: 'image', media_result: {status: 'done', files: ['image.png'], provider: 'comfyui', parameters: {seed: 418231}}},
   {id: 'img3', request: 'Рыцарь в доспехах, масляная живопись', status: 'running', created: now, project_id: 'game', kind: 'image', media_result: null, current_action: {stage: 'generate'}},
 ];
+const frames = w => w.completeFrame ? [...imageTasks.slice(0, 2), {
+  ...imageTasks[2], status: 'done', media_result: {status: 'done', files: ['image.png'], parameters: {seed: 418232}},
+}] : imageTasks;
 const sceneTask = {id: 'sc1', request: 'Кронштейн 30×20×10 мм', status: 'done', created: now, project_id: 'printer', kind: 'scene', approvals: [], media_result: {status: 'geometry_only', files: ['model.stl', 'preview.png'], backend: 'openscad', attempts: 2, visual_review: false}};
 const secondScene = {...sceneTask, id: 'sc2', request: 'Вторая модель для проверки выбора'};
 
@@ -100,8 +103,9 @@ async function handle(route, w) {
   if (request.headers().authorization !== 'Bearer ' + TOKEN) return json(route, {detail: 'Нужен токен панели'}, 401);
   w.calls.push(method + ' ' + p + url.search);
   const kind = url.searchParams.get('kind');
+  if (p === '/images/gallery' && w.galleryRouteMissing) return json(route, {detail: 'Not Found'}, 404);
   if (p === '/images/gallery') return json(route, url.searchParams.get('project_id') === 'game'
-    ? imageTasks.filter(item => !w.trashed?.has(item.id)) : []);
+    ? frames(w).filter(item => !w.trashed?.has(item.id)) : []);
   if (p === '/images/trash') return json(route, url.searchParams.get('project_id') === 'game'
     ? imageTasks.filter(item => w.trashed?.has(item.id)).map(item => ({id: item.id, request: item.request,
       deleted_at: now, expires_at: at(30 * 86400)})) : []);
@@ -210,7 +214,7 @@ async function handle(route, w) {
     const id = p.split('/')[2];
     return route.fulfill({status: 200, contentType: 'text/event-stream', body: 'id: 1\nevent: update\ndata: ' + JSON.stringify({sequence: 1, task_id: id, timestamp: now, component: 'state', payload: '{"status":"running"}'}) + '\n\n'});
   }
-  const image = imageTasks.find(item => p === '/tasks/' + item.id);
+  const image = frames(w).find(item => p === '/tasks/' + item.id);
   if (image && w.trashed?.has(image.id)) return json(route, {...image, media_result: {...image.media_result, files: []}});
   if (image) return json(route, w.dialogCases ? {...image, series: {id: 'series-test', index: 0, size: 3}} : image);
   if (p === '/tasks/sc1') return json(route, sceneTask);
@@ -485,6 +489,14 @@ async function main() {
   check(await page.locator('#section-switch button[data-section="image"]').getAttribute('aria-pressed') === 'true', 'стрелки переключают раздел');
   await page.getByText('seed 418230').waitFor().then(() => check(true, 'галерея показывает seed'), () => check(false, 'галерея показывает seed'));
   check((await text()).includes('2 готово · 1 готовится'), 'счётчик галереи');
+  w.galleryRouteMissing = true;
+  await page.getByRole('alert').filter({hasText: 'Маршрут галереи недоступен'}).waitFor({timeout: 10000});
+  check(!await page.getByText('Галерея пуста', {exact: true}).isVisible(), 'HTTP 404 показывается отдельно от пустой галереи');
+  w.galleryRouteMissing = false;
+  w.completeFrame = true;
+  await page.getByText('seed 418232').waitFor({timeout: 10000});
+  check((await text()).includes('3 готово'), 'после ошибки опрос подхватывает готовый кадр без обновления страницы');
+  w.completeFrame = false;
   const generate = page.getByRole('button', {name: 'Отправить'});
   const dialogs = [];
   const onDialog = dialog => { dialogs.push(dialog.type()); dialog.dismiss(); };

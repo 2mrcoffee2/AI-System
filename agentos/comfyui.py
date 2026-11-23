@@ -327,6 +327,74 @@ class ComfyUIProvider:
             response.raise_for_status()
         return "pending_only"
 
+    def completed_frame(self, client, history, *, save=None, prefix=None):
+        status = history.get("status", {})
+        if status.get("status_str") == "error":
+            raise RuntimeError("ComfyUI сообщил ошибку генерации")
+        if not status.get("completed"):
+            return None
+        if save is None:
+            # Для восстановления берём имя из графа именно этого задания ComfyUI.
+            graph = history["prompt"][2]
+            saves = [key for key, node in graph.items() if node.get("class_type") == "SaveImage"]
+            if len(saves) != 1:
+                raise ValueError("В истории ComfyUI нет единственного узла сохранения")
+            save = saves[0]
+            prefix = graph[save]["inputs"]["filename_prefix"]
+            if not re.fullmatch(r"agentos_[0-9a-f]{24}", prefix):
+                raise ValueError("История ComfyUI не содержит префикс кадра AgentOS")
+        images = history.get("outputs", {}).get(save, {}).get("images", [])
+        if not images:
+            raise RuntimeError("ComfyUI завершил задание без PNG")
+        image = images[0]
+        filename = image.get("filename", "")
+        if (not re.fullmatch(re.escape(prefix) + r"_\d+_\.png", filename)
+                or image.get("subfolder", "") or image.get("type") != "output"):
+            raise ValueError("ComfyUI вернул недопустимый путь артефакта")
+        with client.stream("GET", "/view", params={"filename": filename, "subfolder": "", "type": "output"}) as response:
+            response.raise_for_status()
+            data = bytearray()
+            for block in response.iter_bytes(chunk_size=65_536):
+                if len(data) + len(block) > self.max_result:
+                    raise ValueError("Артефакт ComfyUI превышает comfyui.max_result_mb")
+                data.extend(block)
+            return bytes(data), response.headers.get("content-type", "").split(";")[0]
+
+    def resume_job(self, identifier, cancel, stopped, emit):
+        """Забрать кадр ранее отправленного задания, сохранив его prompt_id."""
+        identifier = str(UUID(identifier))
+        with self.client() as client:
+            return self.wait_for_frame(client, identifier, cancel, stopped, emit)
+
+    def wait_for_frame(self, client, identifier, cancel, stopped, emit, *, save=None, prefix=None):
+        deadline = time.monotonic() + self.timeout_s
+        while True:
+            if stopped.is_set() and not cancel.is_set():
+                raise ImageCancelled()
+            if cancel.is_set() or time.monotonic() >= deadline:
+                try:
+                    mode = self.cancel(client, identifier)
+                except (httpx.HTTPError, RuntimeError, ValueError):
+                    mode = "unknown"
+                emit("comfy_cancel", {"prompt_id": identifier, "mode": mode})
+                if cancel.is_set():
+                    raise ImageCancelled()
+                raise TimeoutError("Истёк лимит генерации ComfyUI")
+            history = self.json(client, "GET", f"/history/{identifier}").get(identifier)
+            if save is None and not history:
+                queue = self.json(client, "GET", "/queue")
+                if not any(len(item) > 1 and item[1] == identifier
+                           for key in ("queue_running", "queue_pending") for item in queue.get(key, [])):
+                    # Между запросами задание могло перейти из очереди в историю.
+                    history = self.json(client, "GET", f"/history/{identifier}").get(identifier)
+                    if not history:
+                        raise RuntimeError("Задание исчезло из истории и очереди ComfyUI")
+            if history:
+                frame = self.completed_frame(client, history, save=save, prefix=prefix)
+                if frame is not None:
+                    return frame
+            cancel.wait(self.poll_s)
+
     def generate_job(self, prompt, reference, options, cancel, stopped, emit):
         if reference is not None:
             raise ValueError("basic-v1 принимает текст. Фото-референс не поддерживается")
@@ -356,36 +424,4 @@ class ComfyUIProvider:
             identifier = str(UUID(result["prompt_id"]))
             own["prompt_id"] = identifier
             emit("comfy_submission", {"prompt_id": identifier})
-            deadline = time.monotonic() + self.timeout_s
-            while True:
-                if cancel.is_set() or stopped.is_set() or time.monotonic() >= deadline:
-                    try:
-                        mode = self.cancel(client, identifier)
-                    except (httpx.HTTPError, RuntimeError, ValueError):
-                        mode = "unknown"
-                    emit("comfy_cancel", {"prompt_id": identifier, "mode": mode})
-                    if cancel.is_set() or stopped.is_set():
-                        raise ImageCancelled()
-                    raise TimeoutError("Истёк лимит генерации ComfyUI")
-                history = self.json(client, "GET", f"/history/{identifier}").get(identifier)
-                if history:
-                    status = history.get("status", {})
-                    if status.get("status_str") == "error":
-                        raise RuntimeError("ComfyUI сообщил ошибку генерации")
-                    images = history.get("outputs", {}).get(save, {}).get("images", [])
-                    if status.get("completed") and images:
-                        image = images[0]
-                        filename = image.get("filename", "")
-                        if (not filename.startswith(prefix) or "/" in filename or "\\" in filename
-                                or image.get("subfolder", "") or image.get("type") != "output"):
-                            raise ValueError("ComfyUI вернул недопустимый путь артефакта")
-                        with client.stream("GET", "/view", params={
-                            "filename": filename, "subfolder": "", "type": "output"}) as response:
-                            response.raise_for_status()
-                            data = bytearray()
-                            for block in response.iter_bytes(chunk_size=65_536):
-                                if len(data) + len(block) > self.max_result:
-                                    raise ValueError("Артефакт ComfyUI превышает comfyui.max_result_mb")
-                                data.extend(block)
-                            return bytes(data), response.headers.get("content-type", "").split(";")[0]
-                cancel.wait(self.poll_s)
+            return self.wait_for_frame(client, identifier, cancel, stopped, emit, save=save, prefix=prefix)

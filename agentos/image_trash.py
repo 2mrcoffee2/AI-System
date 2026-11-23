@@ -59,16 +59,21 @@ class ImageTrash:
         entry = self.entry(task_id)
         if entry and entry["ready"]:
             return self.managed.exists(entry, trash=trash_name is not None, filename=trash_name)
+        return self.internal_exists(task_id)
+
+    def internal_exists(self, task_id):
         try:
             with self.media_directory(task_id) as directory:
                 return self.regular_file(directory, "image.png")
         except OSError:
             return False
 
-    def available(self, task_id):
+    def contains(self, task_id):
         with self.store.connection() as db:
-            return (db.execute("SELECT 1 FROM image_trash WHERE task_id=?", (task_id,)).fetchone() is None
-                    and self.exists(task_id))
+            return db.execute("SELECT 1 FROM image_trash WHERE task_id=?", (task_id,)).fetchone() is not None
+
+    def available(self, task_id):
+        return not self.contains(task_id) and self.exists(task_id)
 
     def put(self, task_id):
         with self.store.connection() as db:

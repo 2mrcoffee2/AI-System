@@ -469,22 +469,31 @@ async function loadGallery() {
   clearInterval(poll);
   if (!state.connected) { renderGallery(); return; }
   const version = ++galleryVersion, project = state.projectId;
+  let keepPolling = gallery.some(item => ACTIVE.includes(item.status));
   try {
     const tasks = await api('/images/gallery?' + projectQuery(new URLSearchParams()));
+    keepPolling = tasks.some(item => ACTIVE.includes(item.status));
     if (selected && !tasks.some(task => task.id === selected)) tasks.unshift({id: selected});
-    const details = await Promise.all(tasks.map(item => api('/tasks/' + encodeURIComponent(item.id)).catch(() => ({...item, media_result: null}))));
+    let detailPending = false;
+    const details = await Promise.all(tasks.map(item => api('/tasks/' + encodeURIComponent(item.id)).catch(error => {
+      if (error.status !== 404) detailPending = true;
+      return {...item, media_result: null};
+    })));
     if (version !== galleryVersion || project !== state.projectId) return;
+    keepPolling ||= detailPending;
     gallery = details.filter(item => item.kind === 'image' && (item.project_id || null) === project && (item.status !== 'done' || hasImage(item)));
     galleryError = "";
     for (const id of [...thumbs.keys()]) if (!gallery.some(item => item.id === id)) { URL.revokeObjectURL(thumbs.get(id)); thumbs.delete(id); }
     renderGallery();
-    if (gallery.some(item => ACTIVE.includes(item.status))) {
-      poll = setInterval(() => { if (!document.hidden && state.section === 'image') loadGallery(); }, 3000);
-    }
   } catch (error) {
     if (version !== galleryVersion || project !== state.projectId) return;
-    galleryError = error.status === 404 ? "Маршрут галереи недоступен. Перезапустите штатную панель." : error.message;
+    galleryError = error.status === 404 && error.message.startsWith("Not Found")
+      ? "Маршрут галереи недоступен. Перезапустите штатную панель." : error.message;
     renderGallery();
+  } finally {
+    if (version === galleryVersion && project === state.projectId && state.section === 'image' && keepPolling) {
+      poll = setInterval(() => { if (!document.hidden && state.section === 'image') loadGallery(); }, 3000);
+    }
   }
 }
 

@@ -7,7 +7,7 @@ import os
 import re
 import subprocess
 import uuid
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from io import BytesIO
 from typing import Literal
 from urllib.parse import urlsplit
@@ -304,20 +304,104 @@ class PanelMedia:
             raise PermissionError("Проверка приватности обнаружила чувствительный текст запроса")
         return adapter
 
+    def requeue_results(self):
+        """Возобновить только выдачу с известным результатом или prompt_id."""
+        with self.worker.store.connection() as db:
+            rows = db.execute("""SELECT t.id FROM tasks t JOIN panel_jobs j ON j.task_id=t.id
+                WHERE t.status='interrupted' AND t.archived=0 AND t.kind IN ('image','scene')
+                AND NOT EXISTS (SELECT 1 FROM image_trash WHERE task_id=t.id)
+                AND NOT EXISTS (SELECT 1 FROM events WHERE task_id=t.id AND component='state'
+                                AND json_extract(payload,'$.status')='cancel_requested')
+                AND (EXISTS (SELECT 1 FROM events WHERE task_id=t.id AND component='media_result'
+                             AND json_extract(payload,'$.status') IN ('done','geometry_only'))
+                     OR (json_extract(j.options,'$.provider')='comfyui'
+                         AND EXISTS (SELECT 1 FROM events WHERE task_id=t.id AND component='comfy_submission')
+                         AND NOT EXISTS (SELECT 1 FROM events WHERE task_id=t.id AND component='comfy_cancel')))""").fetchall()
+        for row in rows:
+            self.worker.store.transition(row["id"], "queued", expected={"interrupted"})
+
+    def restore_legacy_frames(self):
+        """Восстановить карточки из собственных артефактов известных задач."""
+        with self.worker.store.connection() as db:
+            rows = db.execute("""SELECT t.*,j.options,p.windows_path FROM tasks t
+                JOIN projects p ON p.id=t.project_id LEFT JOIN panel_jobs j ON j.task_id=t.id
+                WHERE t.kind='image' AND t.status='done' AND t.archived=0 AND p.archived=0
+                AND NOT EXISTS (SELECT 1 FROM image_trash WHERE task_id=t.id)""").fetchall()
+        for row in rows:
+            if self.worker.stop_event.is_set():
+                return
+            task_id = row["id"]
+            entry = self.managed.entry(task_id, "image.png")
+            if entry and entry["ready"] and self.managed.exists(entry):
+                continue
+            result = self.result(task_id)
+            if not result or result["status"] != "done" or "image.png" not in result.get("files", ()):
+                continue
+            if not self.trash.internal_exists(task_id):
+                continue
+            job = json.loads(row["options"] or "{}")
+            target = (entry or {}).get("windows_path") or job.get("windows_path") or row["windows_path"]
+            with suppress(MediaSaveError):
+                self.publish(row, result, target)
+
+    def image_frame(self, task_id, job, generated, mime):
+        png = decode_bitmap(generated, mime, max_bytes=self.result_limit)
+        with Image.open(BytesIO(png), formats=["PNG"]) as image:
+            dimensions = list(image.size)
+        with self.workspace(task_id).open_file("image.png", "wb") as stream:
+            stream.write(png)
+            stream.flush()
+            os.fsync(stream.fileno())
+        mode = job.get("mature_mode")
+        return {"status": "done", "files": ["image.png"], "provider": job["provider"],
+                "dimensions": dimensions, "format": "PNG", "parameters": job.get("options", {}),
+                **({"mature_mode": mode} if isinstance(mode, bool) else {}),
+                **({"description": job["description"]} if job.get("description") else {})}
+
+    def finish_result(self, task, job, result, stage, *, recover=False):
+        if result["status"] not in {"done", "geometry_only"}:
+            return "failed"
+        target = job.get("windows_path")
+        if recover and not target and task["project_id"]:
+            target = self.project(task["project_id"])["windows_path"]
+        if target:
+            stage("save_result")
+            self.publish(task, result, target)
+        elif not all(self.workspace(task["id"]).resolve(name).is_file() for name in result["files"] if name in ARTIFACT_TYPES):
+            raise MediaSaveError("Сохранённый файл задачи недоступен.")
+        return "done"
+
     def run(self, task, job, cancel):
         task_id = task["id"]
-        artifacts = self.workspace(task_id)
-        reference = None
-        if job["has_reference"]:
-            with artifacts.open_file("reference.png", "rb") as stream:
-                reference = stream.read(MAX_UPLOAD)
-        project = self.project(task["project_id"])
 
         def stage(name, attempt=None):
             if self.worker.stop_event.is_set() or cancel.is_set():
                 raise InterruptedError("Запрошена остановка")
             self.event(task_id, "stage", {"stage": name, "attempt": attempt})
 
+        result = self.result(task_id)
+        if result and result["status"] in {"done", "geometry_only"}:
+            return self.finish_result(task, job, result, stage, recover=True)
+        submission = self.latest(task_id, "comfy_submission") if job.get("provider") == "comfyui" else None
+        if submission:
+            stage("generate")
+            adapter = self.providers.get("comfyui")
+            if not isinstance(adapter, ComfyUIProvider):
+                raise LookupError("ComfyUI недоступен для получения готового кадра")
+            generated, mime = adapter.resume_job(
+                submission["prompt_id"], cancel, self.worker.stop_event,
+                lambda component, payload: self.event(task_id, component, payload))
+            stage("prepare_result")
+            result = self.image_frame(task_id, job, generated, mime)
+            self.event(task_id, "media_result", result)
+            return self.finish_result(task, job, result, stage, recover=True)
+
+        artifacts = self.workspace(task_id)
+        reference = None
+        if job["has_reference"]:
+            with artifacts.open_file("reference.png", "rb") as stream:
+                reference = stream.read(MAX_UPLOAD)
+        project = self.project(task["project_id"])
         if task["kind"] == "image":
             adapter = self.image_provider({**job, "prompt": task["request"]}, project, reference)
             if adapter.external and adapter.destination != job.get("destination"):
@@ -371,19 +455,11 @@ class PanelMedia:
                         generated, mime = adapter.generate(task["request"], reference,
                                                            os.getenv(adapter.key_env) if adapter.key_env else None)
                 finally:
-                    if local and hasattr(adapter, "free"):
+                    if local and hasattr(adapter, "free") and not self.worker.stop_event.is_set():
                         self.event(task_id, "gpu_release", {"comfyui_freed": adapter.free()})
                 self.worker.store.finish_action(action, {"ok": True})
             stage("prepare_result")
-            png = decode_bitmap(generated, mime, max_bytes=self.result_limit)
-            with Image.open(BytesIO(png), formats=["PNG"]) as image:
-                dimensions = list(image.size)
-            with artifacts.open_file("image.png", "wb") as stream:
-                stream.write(png)
-            result = {"status": "done", "files": ["image.png"], "provider": job["provider"],
-                      "dimensions": dimensions, "format": "PNG", "parameters": job.get("options", {}),
-                      **({"mature_mode": mode} if isinstance(mode, bool) else {}),
-                      **({"description": job["description"]} if job.get("description") else {})}
+            result = self.image_frame(task_id, job, generated, mime)
         else:
             try:
                 result = self.scene(task, job, reference, artifacts, stage, cancel)
@@ -396,10 +472,7 @@ class PanelMedia:
                 result = {"status": "failed", "backend": job["backend"], "files": [],
                           "feedback": failure["reason"], "failure": failure}
         self.event(task_id, "media_result", result)
-        if job.get("windows_path") and result["status"] in {"done", "geometry_only"}:
-            stage("save_result")
-            self.publish(task, result, job["windows_path"])
-        return "done" if result["status"] in {"done", "geometry_only"} else "failed"
+        return self.finish_result(task, job, result, stage)
 
     def scene(self, task, job, reference, artifacts, stage, cancel):
         router = self.worker.router
@@ -578,11 +651,19 @@ class PanelMedia:
             for name in result.get("files", ()):
                 if name not in ARTIFACT_TYPES or (task["kind"] == "image") != (name == "image.png"):
                     continue
-                with self.workspace(task["id"]).open_file(name, "rb") as stream:
-                    data = stream.read(EXPORT_LIMIT + 1)
+                try:
+                    with self.workspace(task["id"]).open_file(name, "rb") as stream:
+                        data = stream.read(EXPORT_LIMIT + 1)
+                except (FileNotFoundError, ToolError) as error:
+                    if isinstance(error, ToolError) and not isinstance(error.__cause__, FileNotFoundError):
+                        raise
+                    paths[name] = self.managed.registered_path(task["id"], windows_path, name)
+                    continue
                 if len(data) > EXPORT_LIMIT:
                     raise ValueError("Превышен лимит результата")
                 paths[name] = self.managed.publish(task["id"], windows_path, name, data)
+            if not paths:
+                raise ValueError("Нет файлов результата для записи")
             self.event(task["id"], "media_save", {"paths": paths})
             return paths
         except (OSError, ToolError, ProjectPathError, ValueError) as error:
@@ -948,7 +1029,7 @@ def media_routes(worker, authorize):
             if (not target or not result or result["status"] not in {"done", "geometry_only"}
                     or not result.get("files") or task["status"] not in {"done", "failed", "interrupted"}):
                 raise ValueError("Нет готового результата для записи в Windows")
-            if task["kind"] == "image" and not media.trash.available(task_id):
+            if task["kind"] == "image" and media.trash.contains(task_id):
                 raise ValueError("Кадр удалён или недоступен")
             with worker.store.connection() as db:
                 job = db.execute("SELECT options FROM panel_jobs WHERE task_id=?", (task_id,)).fetchone()

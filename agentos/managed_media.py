@@ -82,6 +82,16 @@ class ManagedMedia:
             row = db.execute("SELECT * FROM managed_media WHERE task_id=? AND artifact=?", (task_id, artifact)).fetchone()
         return dict(row) if row else None
 
+    def registered_path(self, task_id, windows_path, artifact):
+        """Подтвердить уже зарегистрированный файл по сохранённому хешу."""
+        row = self.entry(task_id, artifact)
+        if not row or not row["ready"] or row["windows_path"] != windows_path:
+            raise FileNotFoundError(artifact)
+        with self.directory(windows_path, row["folder"]) as directory:
+            if not self.matches(directory, row["filename"], row["digest"]):
+                raise OSError("Зарегистрированный файл результата изменён или отсутствует")
+        return to_windows_path(self.root(windows_path) / row["folder"] / row["filename"])
+
     def publish(self, task_id, windows_path, artifact, data):
         folder = "img" if artifact == "image.png" else "3d"
         digest = hashlib.sha256(data).hexdigest()
