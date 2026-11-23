@@ -79,9 +79,11 @@ const imageTasks = [
   {id: 'img2', request: 'Рыцарь в доспехах, масляная живопись', status: 'done', created: now, project_id: 'game', kind: 'image', media_result: {status: 'done', files: ['image.png'], provider: 'comfyui', parameters: {seed: 418231}}},
   {id: 'img3', request: 'Рыцарь в доспехах, масляная живопись', status: 'running', created: now, project_id: 'game', kind: 'image', media_result: null, current_action: {stage: 'generate'}},
 ];
+const timedOutFrame = {...imageTasks[2], status: 'failed',
+  image_failure: {code: 'review_unavailable', message: 'Проверяющая модель не ответила вовремя.'}};
 const frames = w => w.completeFrame ? [...imageTasks.slice(0, 2), {
   ...imageTasks[2], status: 'done', media_result: {status: 'done', files: ['image.png'], parameters: {seed: 418232}},
-}] : imageTasks;
+}] : w.reviewTimeout ? [...imageTasks.slice(0, 2), timedOutFrame] : imageTasks;
 const sceneTask = {id: 'sc1', request: 'Кронштейн 30×20×10 мм', status: 'done', created: now, project_id: 'printer', kind: 'scene', approvals: [], media_result: {status: 'geometry_only', files: ['model.stl', 'preview.png'], backend: 'openscad', attempts: 2, visual_review: false}};
 const secondScene = {...sceneTask, id: 'sc2', request: 'Вторая модель для проверки выбора'};
 
@@ -497,6 +499,13 @@ async function main() {
   await page.getByText('seed 418232').waitFor({timeout: 10000});
   check((await text()).includes('3 готово'), 'после ошибки опрос подхватывает готовый кадр без обновления страницы');
   w.completeFrame = false;
+  w.reviewTimeout = true;
+  await page.reload();
+  await page.locator('.gallery .tile-caption').filter({hasText: 'Проверяющая модель не ответила вовремя'}).waitFor();
+  check(true, 'после F5 карточка показывает сохранённую причину сбоя проверки');
+  w.reviewTimeout = false;
+  await page.reload();
+  await page.getByText('seed 418230').waitFor();
   const generate = page.getByRole('button', {name: 'Отправить'});
   const dialogs = [];
   const onDialog = dialog => { dialogs.push(dialog.type()); dialog.dismiss(); };

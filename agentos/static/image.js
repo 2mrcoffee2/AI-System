@@ -559,13 +559,17 @@ function renderGallery() {
     el('p', {text: current.request}),
     params?.negative_prompt ? el('p', {text: 'Отрицательный запрос: ' + params.negative_prompt}) : null,
     params ? el('pre', {text: JSON.stringify(params, null, 2)}) : null);
-  const failure = current.media_save?.error || current.image_failure?.message || current.art_review?.blocked;
+  const failure = imageFailure(current);
   const stage = imageStages[current.current_action?.stage] || ((current.art_review?.blocked || current.art_review?.unavailable) ? imageStages.review : '');
   const path = current.media_save?.paths?.['image.png'];
   ui.gallery.replaceChildren(head, grid, buttons, ...[(stage && (failure || ACTIVE.includes(current.status))) ? el('p', {class: 'hint', role: 'status', text: stage}) : null,
     path ? el('p', {class: 'hint mono', text: path}) : null,
     failure ? el('p', {class: 'hint', role: 'status', text: failure}) : null, current.art_review?.warning
     ? el('p', {class: 'hint', text: current.art_review.warning}) : null, details, extras].filter(Boolean));
+}
+
+function imageFailure(item) {
+  return item.media_save?.error || item.image_failure?.message || item.art_review?.unavailable || item.art_review?.blocked;
 }
 
 function tile(item) {
@@ -601,7 +605,7 @@ function tile(item) {
     frame.append(el('span', {class: 'hint', text: statusLabel(status)}));
     if (status === 'running') frame.append(progress);
   } else {
-    caption = item.art_review?.blocked || (FAILED.includes(item.status)
+    caption = imageFailure(item) || (FAILED.includes(item.status)
       ? 'ошибка' + (item.error_type ? ' · ' + item.error_type : '') : statusLabel(item.status));
     frame.append(el('span', {class: 'hint', text: item.status === 'done' ? 'файл удалён' : statusLabel(item.status)}));
   }
