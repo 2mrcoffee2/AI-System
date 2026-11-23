@@ -505,6 +505,20 @@ async function main() {
   await page.getByText('Серия из 4 кадров поставлена в очередь').waitFor();
   check((w.denied || 0) === deniedBefore, 'генерация с согласием проходит');
   await openOptions(page);
+  const mature = page.getByRole('checkbox', {name: 'Режим 18+ для вымышленных взрослых'});
+  const sent = () => page.waitForResponse(response => response.url().endsWith('/images/tasks')
+    && response.request().method() === 'POST' && response.status() === 201);
+  await mature.check();
+  await page.locator('#image-description').fill('Старое описание кадра');
+  await page.locator('#image-prompt').fill('photorealistic portrait of an adult fictional cartographer');
+  const [byClick] = await Promise.all([sent(), generate.click()]);
+  const [byKey] = await Promise.all([sent(), page.locator('#image-prompt').press('Control+Enter')]);
+  const buttonBody = byClick.request().postDataJSON(), keyBody = byKey.request().postDataJSON();
+  delete buttonBody.options.seed; delete keyBody.options.seed;
+  check(buttonBody.mature_mode === true && buttonBody.description === '' && !buttonBody.reference
+    && JSON.stringify(buttonBody) === JSON.stringify(keyBody), '18+: клик и Ctrl+Enter отправляют один запрос без старого описания');
+  await mature.uncheck();
+  await openOptions(page);
   await agree.uncheck();
   await consentBox.locator('input:not(:checked):enabled').waitFor({state: 'attached'});
   check(w.consent.game === false && w.calls.filter(x => x === 'DELETE /art-consent?project_id=game').length === 1, 'чекбокс отозвал согласие');

@@ -19,18 +19,20 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 from . import stacks as stack_registry
-from .art_review import OFFLINE_WARNING, review
+from .art_review import OFFLINE_WARNING, ArtReviewDenied, review
 from .bitmaps import MAX_UPLOAD, decode_bitmap
 from .comfyui import (
     CYRILLIC,
     MAX_RESULT,
     ArtConsentRequired,
     ComfyUIProvider,
+    ImageModeError,
     apply_preset,
     chosen_preset,
     find_preset,
     prompt_with_prefix,
     validate_art_request,
+    validate_mature_mode,
 )
 from .image_providers import provider_ready, require_provider
 from .photo_scene import describe_photo
@@ -88,11 +90,13 @@ class ImageInput(MediaInput):
     options: dict = Field(default_factory=dict)
     # Устарело (S17): заменено подтверждением на уровне проекта (agentos/art_consent.py), не учитывается.
     adult_fictional: bool = False
+    mature_mode: bool | None = None
     # Серия из N кадров (1–8): seed кадра i = seed первого кадра + i.
     series: int = Field(default=1, ge=1, le=8)
 
 
 class ComposeImageInput(BaseModel):
+    mature_mode: bool | None = None
     project_id: str | None = None
     description: str = Field(min_length=1, max_length=4000)
     checkpoint: str = Field(min_length=1, max_length=300)
@@ -207,14 +211,15 @@ class PanelMedia:
         if not value.description.strip():
             raise ValueError("Введите описание изображения")
         validate_art_request(value.description, True)
-        warning = self.review_art(value.description)
+        validate_mature_mode(value.description, value.mature_mode)
         tags = self.write_image_tags(value.description)
         presets = self.worker.router.cfg.comfyui.presets
         preset = (chosen_preset(value.preset, value.checkpoint, presets) if value.preset
                   else find_preset(value.checkpoint, presets))
         prompt = prompt_with_prefix(tags, preset)
         validate_art_request(prompt, True)
-        warning = self.review_art(prompt) or warning
+        validate_mature_mode(value.description + "\n" + prompt, value.mature_mode)
+        warning = self.review_art("\n".join(dict.fromkeys((value.description, prompt))))
         if len(prompt) > 4000:
             raise ValueError("Составленный запрос длиннее 4000 знаков")
         negative = value.negative_prompt.strip()
@@ -226,7 +231,7 @@ class PanelMedia:
                 "width": options.get("width", 1024), "height": options.get("height", 1024),
                 "steps": options.get("steps", 25), "safety_warning": warning}
 
-    def prepare_comfy(self, prompt, description, options, adapter, project_id):
+    def prepare_comfy(self, prompt, description, options, adapter, project_id, mature_mode):
         """Подготовить текст перед сохранением задачи и её параметров."""
         negative = options.get("negative_prompt", "")
         if not isinstance(negative, str):
@@ -237,7 +242,7 @@ class PanelMedia:
             if not description:
                 raise ValueError("Введите описание изображения")
             composed = self.compose(ComposeImageInput(project_id=project_id, description=description,
-                                    checkpoint=options.get("checkpoint"), negative_prompt=negative,
+                                    checkpoint=options.get("checkpoint"), negative_prompt=negative, mature_mode=mature_mode,
                                     preset=options.get("preset")))
             prompt = composed["prompt"]
             options = {**options, "negative_prompt": composed["negative_prompt"]}
@@ -247,6 +252,7 @@ class PanelMedia:
         preset = next((item for item in adapter.presets if item.name == selected["preset"]), None)
         prompt = prompt_with_prefix(prompt, preset)
         validate_art_request(prompt, True)
+        validate_mature_mode(description + "\n" + prompt, mature_mode)
         self.require_clip_language(prompt, selected["negative_prompt"])
         return prompt, description, selected
 
@@ -304,10 +310,13 @@ class PanelMedia:
             adapter = self.image_provider({**job, "prompt": task["request"]}, project, reference)
             if adapter.external and adapter.destination != job.get("destination"):
                 raise PermissionError("Адрес провайдера изменился. Нужно новое согласие.")
-            self.check_art(task["request"], task["project_id"], adapter, reference is not None)
             description = job.get("description", "")
             review_text = "\n".join(dict.fromkeys(filter(None, (description, task["request"]))))
-            validate_art_request(review_text, True, has_reference=reference is not None)
+            self.check_art(review_text, task["project_id"], adapter, reference is not None)
+            mode = job.get("mature_mode")
+            if job.get("mode_snapshot") and not isinstance(mode, bool):
+                raise ImageModeError("Не сохранилось значение режима 18+ у задания. Отправьте запрос заново.")
+            validate_mature_mode(review_text, mode)
             if isinstance(adapter, ComfyUIProvider):
                 self.require_clip_language(task["request"], job.get("options", {}).get("negative_prompt", ""))
             try:
@@ -337,7 +346,7 @@ class PanelMedia:
                     })
                 try:
                     # Повторная проверка при выполнении: подтверждение могло быть снято сменой режима проекта.
-                    self.check_art(task["request"], task["project_id"], adapter, reference is not None)
+                    self.check_art(review_text, task["project_id"], adapter, reference is not None)
                     if hasattr(adapter, "generate_job"):
                         generated, mime = adapter.generate_job(
                             task["request"], reference, job.get("options", {}), cancel, self.worker.stop_event,
@@ -357,6 +366,7 @@ class PanelMedia:
                 stream.write(png)
             result = {"status": "done", "files": ["image.png"], "provider": job["provider"],
                       "dimensions": dimensions, "format": "PNG", "parameters": job.get("options", {}),
+                      **({"mature_mode": mode} if isinstance(mode, bool) else {}),
                       **({"description": job["description"]} if job.get("description") else {})}
         else:
             try:
@@ -595,10 +605,11 @@ def media_routes(worker, authorize):
         except PermissionError as error:
             raise HTTPException(403, str(error)) from error
 
-    def enqueue(kind, value, reference, *, destination=None):
+    def enqueue(kind, value, reference, *, destination=None, mode_snapshot=False):
         options = value.model_dump(exclude={"prompt", "project_id", "reference", "mime"})
         if destination is not None:
             options["destination"] = destination
+            options["mode_snapshot"] = mode_snapshot
         return {"id": worker.enqueue(value.prompt, "", value.project_id, kind, options, reference)}
 
     @routes.post("/scene/tasks", status_code=201)
@@ -623,6 +634,10 @@ def media_routes(worker, authorize):
         project(value.project_id)
         try:
             return media.compose(value)
+        except ArtReviewDenied as error:
+            return JSONResponse({"code": "content_review", "detail": str(error)}, status_code=403)
+        except ImageModeError as error:
+            return JSONResponse({"code": "image_mode", "detail": str(error)}, status_code=422)
         except PermissionError as error:
             raise HTTPException(403, str(error)) from error
         except LookupError as error:
@@ -638,14 +653,16 @@ def media_routes(worker, authorize):
 
         value, reference = await media_input(request, ImageInput)
         selected_project = project(value.project_id)
+        adapter = None
         try:
             adapter = await run_in_threadpool(media.image_provider, value.model_dump(), selected_project, reference)
             media.check_art(value.prompt, value.project_id, adapter, reference is not None)
 
             validate_art_request(value.description + "\n" + value.prompt, True, has_reference=reference is not None)
+            validate_mature_mode(value.description + "\n" + value.prompt, value.mature_mode)
             if isinstance(adapter, ComfyUIProvider):
                 value.prompt, value.description, value.options = await run_in_threadpool(
-                    media.prepare_comfy, value.prompt, value.description, value.options, adapter, value.project_id)
+                    media.prepare_comfy, value.prompt, value.description, value.options, adapter, value.project_id, value.mature_mode)
                 media.check_art(value.prompt, value.project_id, adapter, reference is not None)
             elif not value.prompt.strip():
                 raise ValueError("Введите запрос изображения")
@@ -656,15 +673,21 @@ def media_routes(worker, authorize):
         except AgentOSError as error:
             raise HTTPException(503, "Ollama недоступна. Введите запрос на английском вручную.") from error
         except LookupError as error:
-            raise HTTPException(503, str(error)) from error
+            return JSONResponse({"code": "image_provider" if adapter is None else "image_prepare",
+                                 "detail": str(error)}, status_code=503)
         except ArtConsentRequired as error:
             return JSONResponse({"code": "consent_required", "detail": str(error)}, status_code=403)
+        except ArtReviewDenied as error:
+            return JSONResponse({"code": "content_review", "detail": str(error)}, status_code=403)
+        except ImageModeError as error:
+            return JSONResponse({"code": "image_mode", "detail": str(error)}, status_code=422)
         except PermissionError as error:
             raise HTTPException(403, str(error)) from error
         except (ValueError, TypeError) as error:
             raise HTTPException(422, str(error)) from error
         if value.series == 1:
-            return enqueue("image", value, reference, destination=adapter.destination)
+            return enqueue("image", value, reference, destination=adapter.destination,
+                           mode_snapshot=value.mature_mode is not None)
         if "seed" not in value.options:
             raise HTTPException(422, "Серия поддерживается только для провайдера с seed (ComfyUI)")
         series_id, base, ids = uuid.uuid4().hex, int(value.options["seed"]), []
@@ -673,7 +696,7 @@ def media_routes(worker, authorize):
             frame.options = {**value.options, "seed": (base + index) % (2**53)}
             frame_options = {"series_id": series_id, "series_index": index, "series_size": value.series}
             options = frame.model_dump(exclude={"prompt", "project_id", "reference", "mime"})
-            options.update(frame_options, destination=adapter.destination)
+            options.update(frame_options, destination=adapter.destination, mode_snapshot=value.mature_mode is not None)
             ids.append(worker.enqueue(frame.prompt, "", frame.project_id, "image", options, reference))
         return {"id": ids[0], "ids": ids, "series_id": series_id}
 

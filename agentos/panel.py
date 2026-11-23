@@ -34,6 +34,8 @@ from fastapi.responses import (
 from pydantic import BaseModel, Field
 
 from . import stacks
+from .art_review import ArtReviewDenied
+from .comfyui import ImageModeError
 from .conversations import History, fingerprint
 from .engine import HANDLED_ERRORS, ApprovalPending, TaskService
 from .gpu import GpuCoordinator
@@ -535,7 +537,7 @@ class PanelWorker:
                     if job is None:
                         raise LookupError("Задание исчезло из очереди")
                     self._execute(row, job, cancel)
-            except HANDLED_ERRORS as error:
+            except (LookupError, *HANDLED_ERRORS) as error:
                 if not cancel.is_set() and not self.stop_event.is_set():
                     self.store.fail_active(task_id, type(error).__name__,
                                            status="error" if row["kind"] == "code" else "failed")
@@ -588,7 +590,20 @@ class PanelWorker:
                 use_memory=self._memory_enabled(row),
                 context_messages=self._context(row))
         else:
-            final = self.media.run(row, options, cancel)
+            try:
+                final = self.media.run(row, options, cancel)
+            except (LookupError, *HANDLED_ERRORS) as error:
+                if row["kind"] == "image" and not (cancel.is_set() or self.stop_event.is_set()):
+                    if isinstance(error, ImageModeError):
+                        code, message = "image_mode", str(error)
+                    elif isinstance(error, ArtReviewDenied):
+                        code, message = "content_review", str(error)
+                    elif isinstance(error, LookupError) or (self.media.latest(task_id, "stage") or {}).get("stage") == "generate":
+                        code, message = "image_provider", "Провайдер не завершил генерацию."
+                    else:
+                        code, message = "image_failed", "Не удалось подготовить или сохранить изображение."
+                    self.media.event(task_id, "image_failure", {"code": code, "message": message})
+                raise
             self.store.transition(task_id, final, expected={"running"})
 
     def _memory_enabled(self, row):
@@ -978,6 +993,7 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
                                      else worker.media.result(task_id)), "progress": progress,
                     "series": worker.media.series(task_id),
                     "art_review": worker.media.latest(task_id, "art_review") if task["kind"] == "image" else None,
+                    "image_failure": worker.media.latest(task_id, "image_failure") if task["kind"] == "image" else None,
                     "backend_cancellation": worker.media.latest(task_id, "comfy_cancel")}
         root = worker.data_dir / "projects" / task_id
         report = None

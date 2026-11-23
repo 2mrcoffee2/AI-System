@@ -101,7 +101,7 @@ export function mount(form, work) {
   document.addEventListener('agentos-system', () => { if (state.section === 'image') renderFormState(); });
 }
 
-export function draftSelection() { return {taskId: selected, needsComposition: ui.needsComposition === true}; }
+export function draftSelection() { return {taskId: selected, needsComposition: ui.needsComposition === true, descriptionMatches: ui.descriptionMatches === true}; }
 export function resetDraft() {
   galleryVersion++;
   composeVersion++;
@@ -112,6 +112,7 @@ export function resetDraft() {
   thumbs.clear();
   ui.composeStatus.textContent = '';
   ui.needsComposition = false;
+  ui.descriptionMatches = false;
   ui.custom.hidden = ui.size.value !== 'custom';
   ui.sampler.removeAttribute('data-touched');
   ui.workflow.removeAttribute('data-touched');
@@ -121,6 +122,7 @@ export function restoreDraft(value) {
   ui.defaultPreset = 'image-preset' in value ? '' : currentProject()?.preset;
   selected = value.taskId || null;
   ui.needsComposition = value.needsComposition === true;
+  ui.descriptionMatches = value.descriptionMatches === true;
   if (state.section === 'image') loadGallery();
 }
 export function draftField(field) {
@@ -136,13 +138,15 @@ function buildForm() {
   ui.model = el('select', {id: 'image-model'});
   ui.description = el('textarea', {id: 'image-description', maxlength: '4000', oninput: () => {
     ui.needsComposition = Boolean(ui.description.value.trim());
+    ui.descriptionMatches = false;
   }});
-  ui.prompt.addEventListener('input', () => { ui.needsComposition = false; });
+  ui.prompt.addEventListener('input', () => { ui.needsComposition = false; ui.descriptionMatches = false; });
   ui.compose = el('button', {type: 'button', class: 'btn btn-outline', text: 'Составить запрос', onclick: () => compose(false)});
   ui.composeGenerate = el('button', {type: 'button', class: 'btn btn-outline', text: 'Составить и сгенерировать',
     onclick: () => compose(true)});
   ui.composeStatus = el('p', {class: 'hint', role: 'status'});
   ui.autoCompose = el('input', {id: 'image-auto-compose', type: 'checkbox'});
+  ui.mature = el('input', {id: 'image-mature-mode', type: 'checkbox'});
   ui.safetyWarning = el('p', {class: 'hint', role: 'status'});
   ui.negative = el('textarea', {id: 'image-negative', class: 'short', maxlength: '4000', placeholder: 'размытость, лишние пальцы, текст'});
   ui.size = el('select', {id: 'image-size'},
@@ -184,6 +188,7 @@ function buildForm() {
       el('label', {for: 'image-auto-compose'}, ui.autoCompose, ' Сразу запускать после составления'),
       el('p', {class: 'hint', text: 'Если включено, «Составить и сгенерировать» ставит проверенный запрос в очередь. Иначе сначала откроется запрос для правки.'})),
     ui.composeStatus, ui.safetyWarning,
+    el('label', {class: 'check'}, ui.mature, 'Режим 18+ для вымышленных взрослых'),
     el('label', {class: 'field', for: 'image-preset'}, el('span', {text: 'Пресет'}), ui.preset),
     ui.presetHint,
     el('label', {class: 'field', for: 'image-negative'}, el('span', {text: 'Что исключить (negative)'}), ui.negative),
@@ -358,6 +363,7 @@ function useHistory(item) {
   ui.prompt.value = item.prompt;
   ui.description.value = item.description || '';
   ui.needsComposition = false;
+    ui.descriptionMatches = false;
   if (options.checkpoint && [...ui.model.options].some(option => option.value === options.checkpoint)) {
     ui.model.value = options.checkpoint;
     renderFormState();
@@ -379,7 +385,7 @@ function useHistory(item) {
 
 const CYRILLIC = /\p{Script_Extensions=Cyrillic}/u;
 
-async function compose(generate, forSubmit = false) {
+async function compose(generate, forSubmit = false, matureMode = ui.mature.checked) {
   const project = state.projectId, checkpoint = ui.model.value, source = ui.description.value.trim();
   const oldPrompt = ui.prompt.value.trim(), negative = ui.negative.value.trim(), preset = ui.preset.value;
   const description = forSubmit && CYRILLIC.test(oldPrompt)
@@ -392,10 +398,10 @@ async function compose(generate, forSubmit = false) {
   ui.composeStatus.textContent = 'Составляем запрос локально…';
   try {
     const result = await postJson('/images/compose', {project_id: project, checkpoint, description,
-      negative_prompt: negative, preset: preset || null});
+      negative_prompt: negative, preset: preset || null, mature_mode: matureMode});
     if (version !== composeVersion || project !== state.projectId || checkpoint !== ui.model.value
         || source !== ui.description.value.trim() || oldPrompt !== ui.prompt.value.trim()
-        || negative !== ui.negative.value.trim() || preset !== ui.preset.value) return false;
+        || negative !== ui.negative.value.trim() || preset !== ui.preset.value || matureMode !== ui.mature.checked) return false;
     ui.description.value = description;
     ui.prompt.value = result.prompt;
     ui.negative.value = result.negative_prompt;
@@ -409,6 +415,8 @@ async function compose(generate, forSubmit = false) {
       ui.custom.hidden = ui.size.value !== 'custom';
     }
     ui.prompt.dispatchEvent(new Event('input', {bubbles: true}));
+    ui.descriptionMatches = true;
+    recordDraft('image');
     if (forSubmit || (automatic && ui.autoCompose.checked && consent?.confirmed)) {
       ui.composeStatus.textContent = 'Запрос составлен. Ставим серию в очередь.';
       if (!forSubmit) await submit({preventDefault() {}});
@@ -419,7 +427,9 @@ async function compose(generate, forSubmit = false) {
     return true;
   } catch (error) {
     if (version === composeVersion && project === state.projectId) {
-      ui.composeStatus.textContent = error.message + ' При недоступности Ollama введите запрос на английском вручную.';
+      ui.composeStatus.textContent = error.status === 503
+        ? error.message + " Введите запрос на английском вручную." : error.message;
+      if (forSubmit) toast(ui.composeStatus.textContent, 'error');
     }
     return false;
   } finally { if (version === composeVersion) { composing = false; updateSubmit(); } }
@@ -430,10 +440,11 @@ async function submit(event) {
   if (submitting) return;
   const current = provider();
   if (!current) return;
+  const matureMode = ui.mature.checked;
   const comfy = current.id === 'comfyui';
   if (comfy && !requireConsent()) return;
   if (comfy && (ui.needsComposition || !ui.prompt.value.trim() || CYRILLIC.test(ui.prompt.value))) {
-    if (!await compose(false, true) || !requireConsent()) return;
+    if (!await compose(false, true, matureMode) || !requireConsent()) return;
   }
   const prompt = ui.prompt.value.trim();
   if (!prompt) { ui.prompt.focus(); toast('Опишите изображение', 'error'); return; }
@@ -447,10 +458,10 @@ async function submit(event) {
   }
   const count = comfy ? Math.min(8, Math.max(1, Number(ui.series.value) || 1)) : 1;
   const first = ui.seed.value === '' ? null : Number(ui.seed.value);
-  await enqueueSeries(current, prompt, base, count, first, comfy ? ui.description.value.trim() : '');
+  await enqueueSeries(current, prompt, base, count, first, comfy && ui.descriptionMatches ? ui.description.value.trim() : '', matureMode);
 }
 
-async function enqueueSeries(current, prompt, base, count, firstSeed, description = '') {
+async function enqueueSeries(current, prompt, base, count, firstSeed, description = '', matureMode = false) {
   if (submitting) return;
   const project = state.projectId;
   if (current.external && !await confirmAction('Внешняя отправка',
@@ -462,7 +473,7 @@ async function enqueueSeries(current, prompt, base, count, firstSeed, descriptio
     // Серия ставится одним запросом: backend сохраняет seed каждого кадра (seed первого + i).
     const options = current.id === 'comfyui' ? {...base, seed: firstSeed === null ? randomSeed() : firstSeed} : {};
     const created = await postJson('/images/tasks', {provider: current.id, confirmed: Boolean(current.external), prompt, options,
-      project_id: project, description, series: current.id === 'comfyui' ? count : 1});
+      project_id: project, description, mature_mode: matureMode, series: current.id === 'comfyui' ? count : 1});
     toast(count > 1 ? 'Серия из ' + count + ' кадров поставлена в очередь' : 'Кадр поставлен в очередь');
     if (project === state.projectId && created.safety_warning) ui.safetyWarning.textContent = created.safety_warning;
     showQueued(created.id);
@@ -474,7 +485,7 @@ async function enqueueSeries(current, prompt, base, count, firstSeed, descriptio
         await loadConsent();
         if (project === state.projectId && !consent?.confirmed) requireConsent();
       }
-    } else if (current.id === 'comfyui' && project === state.projectId && CYRILLIC.test(base.negative_prompt || '')) {
+    } else if (error.status === 503 && current.id === 'comfyui' && project === state.projectId && CYRILLIC.test(base.negative_prompt || '')) {
       ui.composeStatus.textContent = error.message + ' При недоступности Ollama введите отрицательный запрос на английском вручную.';
     } else showError(error);
   } finally { submitting = false; updateSubmit(); }
@@ -549,7 +560,8 @@ function renderGallery() {
     el('p', {text: current.request}),
     params?.negative_prompt ? el('p', {text: 'Отрицательный запрос: ' + params.negative_prompt}) : null,
     params ? el('pre', {text: JSON.stringify(params, null, 2)}) : null);
-  ui.gallery.replaceChildren(head, grid, buttons, ...[current.art_review?.warning
+  const failure = current.image_failure?.message || current.art_review?.blocked;
+  ui.gallery.replaceChildren(head, grid, buttons, ...[failure ? el('p', {class: 'hint', role: 'status', text: failure}) : null, current.art_review?.warning
     ? el('p', {class: 'hint', text: current.art_review.warning}) : null, details, extras].filter(Boolean));
 }
 
@@ -602,7 +614,7 @@ async function repeat(item, sameSeed) {
   const {seed, ...options} = result.parameters || {};
   if (current.id === 'comfyui' && !requireConsent()) return;
   const count = sameSeed ? 1 : Math.min(8, Math.max(1, Number(ui.series.value) || 4));
-  await enqueueSeries(current, item.request, options, count, sameSeed ? seed : null, result.description);
+  await enqueueSeries(current, item.request, options, count, sameSeed ? seed : null, result.description, ui.mature.checked);
 }
 
 let consent = null, submitting = false, composing = false, consentVersion = 0, composeVersion = 0;

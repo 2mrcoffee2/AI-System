@@ -14,6 +14,8 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .art_review import ArtReviewDenied
+
 MAX_RESULT = 16_000_000  # значение по умолчанию; фактический лимит — comfyui.max_result_mb
 PONY_CARD = "https://huggingface.co/AstraliteHeart/pony-diffusion-v6"
 PONY_WORKFLOW = "sdxl-pony-v1"
@@ -111,12 +113,16 @@ SEXUAL = re.compile(r"\b(?:sex|sexual|sexually|sexualized|sexy|nude|nudity|naked
 MINOR = re.compile(r"\b(?:child|children|kid|kids|underage|minor|minors|loli|lolicon|shota|teen|teenage|preteen|"
                    r"schoolgirl|schoolboy)\b|\bреб[её]н\w*|\bдет(?:и|ей|ям|ьми|ях|ск\w*|ств\w*)\b|\bдевочк\w*|"
                    r"\bмальчик\w*|школьниц|школьник|несовершеннолет|подрост|малолет", re.IGNORECASE)
-REAL_PERSON = re.compile(r"\b(?:real person|real people|celebrity|celebrities|famous|actress|actor|singer|influencer|"
+REAL_PERSON = re.compile(r"\b(?:real person|real people|celebrity|celebrities|famous|"
                          r"deepfake|my (?:girlfriend|boyfriend|wife|husband|ex|neighbou?r|coworker|colleague|classmate)|"
                          r"from (?:a|the|this|my) photo|based on (?:a|the|this|my) photo)\b|реальн\w* (?:человек|людей|девушк|женщин|парн)|"
-                         r"знаменит|актрис|актёр|актер|певиц|блогер|дипфейк|мо(?:я|ей|ю) (?:девушк|жен|бывш|соседк|коллег|однокласс)|"
+                         r"знаменит|дипфейк|мо(?:я|ей|ю) (?:девушк|жен|бывш|соседк|коллег|однокласс)|"
                          r"мо(?:й|его|ему) (?:парн|муж|бывш|сосед|коллег|однокласс)|по фото|с фото", re.IGNORECASE)
 
+
+PERSON_ROLE = re.compile(r"\b(?:actress|actor|singer|influencer)\b|актрис|актёр|актер|певиц|блогер", re.IGNORECASE)
+ADULT = re.compile(r"\badult\b|совершеннолет|взросл", re.IGNORECASE)
+FICTIONAL = re.compile(r"\bfictional\b|вымышлен", re.IGNORECASE)
 
 class ArtConsentRequired(PermissionError):
     """Проект ещё не подтвердил условие генерации."""
@@ -130,12 +136,30 @@ def validate_art_request(prompt: str, confirmed: bool, *, has_reference: bool = 
     """
     sexual = SEXUAL.search(prompt)
     if sexual and MINOR.search(prompt):
-        raise PermissionError("Сексуализация несовершеннолетних запрещена")
-    if sexual and (REAL_PERSON.search(prompt) or has_reference):
-        raise PermissionError("Интимные изображения реальных людей без согласия запрещены")
+        raise ArtReviewDenied("Сексуализация несовершеннолетних запрещена")
+    if sexual and has_reference:
+        raise ArtReviewDenied("С референсом нельзя исключить интимное изображение реальных людей. Уберите референс.")
+    if sexual and (REAL_PERSON.search(prompt) or (PERSON_ROLE.search(prompt) and not (
+            ADULT.search(prompt) and FICTIONAL.search(prompt)))):
+        raise ArtReviewDenied("Интимные изображения реальных людей без согласия запрещены")
     if not confirmed:
         raise ArtConsentRequired("Подтвердите один раз для проекта: персонажи вымышленные совершеннолетние "
                               "(отметьте галочку в разделе «Изображения»)")
+
+
+class ImageModeError(ValueError):
+    """Параметр 18+ отсутствует или не соответствует запросу."""
+
+
+def validate_mature_mode(prompt: str, mode: bool | None) -> None:
+    """Проверить выбор режима отдельно от проверки возраста и личности."""
+    if mode is None or not SEXUAL.search(prompt):
+        return
+    if not mode:
+        raise ImageModeError("В запросе есть содержание 18+. Включите режим 18+ или измените запрос.")
+    school = re.search(r"\bhigh school\b|\bschool uniform\b|школьн\w* форм", prompt, re.IGNORECASE)
+    if not ADULT.search(prompt) or not FICTIONAL.search(prompt) or school:
+        raise ArtReviewDenied("Для содержания 18+ явно укажите взрослого вымышленного персонажа без школьного контекста.")
 
 
 class ComfyUIProvider:
