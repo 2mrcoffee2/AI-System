@@ -35,6 +35,7 @@ from .comfyui import (
     validate_mature_mode,
 )
 from .image_providers import provider_ready, require_provider
+from .image_trash import ImageTrash
 from .photo_scene import describe_photo
 from .privacy import scan
 from .router import AgentOSError, ModelNotInstalled, Router
@@ -164,6 +165,7 @@ class PanelMedia:
     def __init__(self, worker, providers=None):
         self.worker = worker
         self.providers = dict(providers or {})
+        self.trash = ImageTrash(worker.store, worker.data_dir)
 
     def workspace(self, task_id):
         return Workspace(self.worker.data_dir / "runs" / task_id / "media")
@@ -547,11 +549,17 @@ class PanelMedia:
                              "ORDER BY sequence DESC LIMIT 1", (task_id, component)).fetchone()
         return json.loads(row["payload"]) if row else None
 
+    def image_result(self, task_id):
+        result = self.result(task_id)
+        if result and "image.png" in result.get("files", ()) and not self.trash.available(task_id):
+            return {**result, "files": []}
+        return result
+
     def artifact(self, task_id, name):
         if name not in ARTIFACT_TYPES:
             raise KeyError(name)
         task = self.worker.store.task(task_id)
-        result = self.result(task_id)
+        result = self.image_result(task_id) if name == "image.png" else self.result(task_id)
         if task["status"] not in {"done", "failed"} or not result or name not in result["files"]:
             raise KeyError(name)
         return task
@@ -794,16 +802,61 @@ def media_routes(worker, authorize):
             "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
         })
 
+    @routes.get("/images/gallery")
+    def active_gallery(project_id: str | None = None, limit: int = Query(24, ge=1, le=100)):
+        project(project_id)
+        with worker.store.connection() as db:
+            rows = db.execute("""SELECT t.id,t.request,t.status,t.created,t.project_id,t.kind
+                FROM tasks t WHERE t.kind='image' AND t.archived=0 AND t.project_id IS ?
+                AND NOT EXISTS (SELECT 1 FROM image_trash WHERE task_id=t.id)
+                AND (t.status<>'done' OR EXISTS (SELECT 1 FROM json_each(
+                    (SELECT payload FROM events WHERE task_id=t.id AND component='media_result'
+                     ORDER BY sequence DESC LIMIT 1), '$.files') WHERE value='image.png'))
+                ORDER BY t.created DESC,t.rowid DESC""", (project_id,))
+            items = []
+            for row in rows:
+                if row["status"] != "done" or media.trash.exists(row["id"]):
+                    items.append(dict(row))
+                    if len(items) == limit:
+                        break
+        return items
+
+    @routes.get("/images/trash")
+    def list_trash(project_id: str | None = None):
+        project(project_id)
+        return media.trash.list(project_id)
+
+    @routes.get("/images/trash/{task_id}/thumbnail")
+    def trash_thumbnail(task_id: str):
+        try:
+            content = media.trash.thumbnail(task_id, media.result_limit)
+            if len(content) > media.result_limit:
+                raise ValueError("Слишком большой файл")
+            with Image.open(BytesIO(content), formats=["PNG"]) as image:
+                image.thumbnail((240, 240))
+                bitmap = BytesIO()
+                image.save(bitmap, format="PNG")
+        except (KeyError, OSError, ValueError) as error:
+            raise HTTPException(404, "Изображение в корзине недоступно") from error
+        return Response(bitmap.getvalue(), media_type="image/png",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+    @routes.post("/images/trash/{task_id}/restore")
+    def restore_image(task_id: str):
+        try:
+            media.trash.restore(task_id)
+        except KeyError as error:
+            raise HTTPException(404, "Изображение в корзине не найдено") from error
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from error
+        return {"ok": True}
+
     @routes.delete("/media/{task_id}/image.png")
     def delete_image(task_id: str):
         try:
-            media.artifact(task_id, "image.png")
+            media.trash.put(task_id)
         except KeyError as error:
             raise HTTPException(404, "Изображение не найдено") from error
-        result = media.result(task_id)
-        result["files"] = []
-        media.event(task_id, "media_result", result)
-        (media.workspace(task_id).root / "image.png").unlink(missing_ok=True)
         return {"ok": True}
 
     @routes.post("/media/{task_id}/save")

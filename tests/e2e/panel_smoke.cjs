@@ -100,6 +100,13 @@ async function handle(route, w) {
   if (request.headers().authorization !== 'Bearer ' + TOKEN) return json(route, {detail: 'Нужен токен панели'}, 401);
   w.calls.push(method + ' ' + p + url.search);
   const kind = url.searchParams.get('kind');
+  if (p === '/images/gallery') return json(route, url.searchParams.get('project_id') === 'game'
+    ? imageTasks.filter(item => !w.trashed?.has(item.id)) : []);
+  if (p === '/images/trash') return json(route, url.searchParams.get('project_id') === 'game'
+    ? imageTasks.filter(item => w.trashed?.has(item.id)).map(item => ({id: item.id, request: item.request,
+      deleted_at: now, expires_at: at(30 * 86400)})) : []);
+  if (p === '/images/trash/img1/thumbnail') return route.fulfill({status: 200, contentType: 'image/png', body: PNG});
+  if (p === '/images/trash/img1/restore') { w.trashed.delete('img1'); return json(route, {ok: true}); }
   const project = url.searchParams.get('project_id');
   if (p === '/status') return json(route, {backend: 'ok', ollama: 'доступна'});
   if (p === '/status/roles') return json(route, {coder: true, fast: true, heavy: true, vision: false});
@@ -204,6 +211,7 @@ async function handle(route, w) {
     return route.fulfill({status: 200, contentType: 'text/event-stream', body: 'id: 1\nevent: update\ndata: ' + JSON.stringify({sequence: 1, task_id: id, timestamp: now, component: 'state', payload: '{"status":"running"}'}) + '\n\n'});
   }
   const image = imageTasks.find(item => p === '/tasks/' + item.id);
+  if (image && w.trashed?.has(image.id)) return json(route, {...image, media_result: {...image.media_result, files: []}});
   if (image) return json(route, w.dialogCases ? {...image, series: {id: 'series-test', index: 0, size: 3}} : image);
   if (p === '/tasks/sc1') return json(route, sceneTask);
   if (p === '/tasks/sc2') {
@@ -218,7 +226,10 @@ async function handle(route, w) {
   if (p === '/media/sc1/model.stl') return route.fulfill({status: 200, contentType: 'application/octet-stream', body: cubeStl()});
   if (p === '/media/sc1/preview.png') return route.fulfill({status: 200, contentType: 'image/png', body: PNG});
   if (p === '/images/series/series-test/cancel' && method === 'POST') return json(route, {cancelled: ['img3']});
-  if (p === '/media/img1/image.png' && method === 'DELETE') return json(route, {ok: true});
+  if (p === '/media/img1/image.png' && method === 'DELETE') {
+    (w.trashed ||= new Set()).add('img1');
+    return json(route, {ok: true});
+  }
   if (/^\/media\/[^/]+\/(image|preview)\.png$/.test(p)) return route.fulfill({status: 200, contentType: 'image/png', body: PNG});
   if (p === '/images/tasks' && method === 'POST') {
     const body = route.request().postDataJSON();
@@ -334,6 +345,16 @@ async function checkActionDialogs(page, w, choose, go) {
     'Отмена серии', 'POST /images/series/series-test/cancel');
   await exerciseDialog(page, w, page.getByRole('button', {name: 'Удалить', exact: true}),
     'Удаление кадра', 'DELETE /media/img1/image.png');
+  await page.getByText('seed 418230', {exact: true}).waitFor({state: 'hidden'});
+  await page.reload();
+  await page.getByText('seed 418231', {exact: true}).waitFor();
+  check(await page.getByText('seed 418230', {exact: true}).count() === 0, 'кадр остаётся скрытым после перезагрузки');
+  await page.getByRole('button', {name: 'Корзина', exact: true}).click();
+  await page.locator('.trash-image img').waitFor();
+  await page.getByRole('button', {name: 'Восстановить', exact: true}).click();
+  await page.getByText('seed 418230', {exact: true}).waitFor();
+  check(!w.trashed.size && await page.getByText('seed 418231', {exact: true}).count() === 1,
+    'восстановление возвращает кадр с тем же seed и сохраняет соседний');
 
   w.codeStatus = 'queued';
   await choose(/shop/, 'shop');

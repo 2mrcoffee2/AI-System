@@ -207,6 +207,7 @@ class PanelWorker:
         self.wake = threading.Event()
         self.stop_event = threading.Event()
         self.thread: threading.Thread | None = None
+        self.trash_thread: threading.Thread | None = None
         if image_providers is None and router.cfg.comfyui.enabled:
             from .comfyui import ComfyUIProvider
             image_providers = {"comfyui": ComfyUIProvider(router.cfg.comfyui)}
@@ -231,12 +232,20 @@ class PanelWorker:
             self.store.transition(row["id"], "queued")
         self.thread = threading.Thread(target=self._loop, daemon=True, name="agentos-panel-worker")
         self.thread.start()
+        with suppress(sqlite3.Error):
+            self.media.trash.purge()
+        if not self.trash_thread or not self.trash_thread.is_alive():
+            self.trash_thread = threading.Thread(target=self.media.trash.maintain, args=(self.stop_event,),
+                                                 daemon=True, name="agentos-image-trash")
+            self.trash_thread.start()
 
     def stop(self) -> None:
         self.stop_event.set()
         self.wake.set()
         if self.thread:
             self.thread.join(timeout=2)
+        if self.trash_thread:
+            self.trash_thread.join(timeout=2)
 
     def add(self, task: NewTask) -> str:
         stacks.require(task.stack)
@@ -990,6 +999,7 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
                 task["eta"] = frame_time(worker.store, task_id)
             return {**task, "approvals": [], "current_action": media_stage, "report": None,
                     "media_result": (worker.media.scene_result(task) if task["kind"] == "scene"
+                                     else worker.media.image_result(task_id) if task["kind"] == "image"
                                      else worker.media.result(task_id)), "progress": progress,
                     "series": worker.media.series(task_id),
                     "art_review": worker.media.latest(task_id, "art_review") if task["kind"] == "image" else None,

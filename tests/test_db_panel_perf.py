@@ -39,7 +39,7 @@ def test_migration_from_schema_12_adds_indexes_and_keeps_data(tmp_path):
     assert {"actions_task", "tasks_project_created", "tasks_status_created", "tasks_created",
             "project_audit_project"} <= index_names(path)
     with migrated.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 15
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 16
         assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert migrated.task(task)["request"] == "старая задача"
     Store(path)  # повторное открытие — без ошибок

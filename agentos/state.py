@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 STATES = frozenset(["queued", "running", "awaiting_approval", "pause_requested", "cancel_requested", "paused", "interrupted", "completed", "failed", "cancelled", "done", "gave_up", "verify_failed", "unverified", "stuck", "budget_steps", "budget_time", "context_exhausted", "error"])
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 _CHANGES: dict[str, int] = {}
 INDEXES = (
     "CREATE INDEX IF NOT EXISTS actions_task ON actions(task_id,status)",
@@ -127,6 +127,9 @@ class Store:
                 """CREATE TABLE IF NOT EXISTS panel_jobs(
               task_id TEXT PRIMARY KEY REFERENCES tasks(id),
               role TEXT NOT NULL, verify TEXT NOT NULL, options TEXT NOT NULL DEFAULT '{}')""",
+                """CREATE TABLE IF NOT EXISTS image_trash(
+              task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, deleted_at TEXT NOT NULL)""",
+                "CREATE INDEX IF NOT EXISTS image_trash_expiry ON image_trash(deleted_at)",
                 "CREATE UNIQUE INDEX IF NOT EXISTS projects_windows_path_unique ON projects(windows_path)",
             ):
                 db.execute(statement)

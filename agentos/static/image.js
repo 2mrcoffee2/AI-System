@@ -1,6 +1,6 @@
 // Раздел «Изображения»: форма серии, галерея проекта и общие помощники форм.
 import {
-  ACTIVE, FAILED, api, apiBlob, applyDraftChoices, currentProject, el, fmtDuration, icon, on, postJson, projectQuery, recordDraft, refreshQueue,
+  ACTIVE, FAILED, api, apiBlob, applyDraftChoices, currentProject, el, fmtDateTime, fmtDuration, icon, on, postJson, projectQuery, recordDraft, refreshQueue,
   showError, state, statusLabel, toast,
 } from './panel.js';
 import {showQueued} from './activity.js';
@@ -11,6 +11,8 @@ const MAX_REFERENCE = 2000000;
 const ui = {};
 let providers = [], gallery = [], selected = null, poll = null, galleryVersion = 0;
 const thumbs = new Map();
+let trashVersion = 0;
+const trashThumbs = new Map();
 
 /* ---------- Общие помощники ---------- */
 
@@ -83,7 +85,8 @@ export function mount(form, work) {
   form.append(ui.form);
   ui.gallery = el('section', {class: 'card', 'aria-labelledby': 'gallery-title'});
   ui.bubble = el('p', {class: 'task-bubble', hidden: true});
-  work.append(ui.bubble, ui.gallery);
+  ui.trash = el('section', {class: 'card', hidden: true, 'aria-labelledby': 'image-trash-title'});
+  work.append(ui.bubble, ui.gallery, ui.trash);
   buildForm();
   renderGallery();
   on('section', name => { if (name === 'image') { loadProviders(); loadGallery(); loadConsent(); } else clearInterval(poll); });
@@ -104,6 +107,7 @@ export function mount(form, work) {
 export function draftSelection() { return {taskId: selected, needsComposition: ui.needsComposition === true, descriptionMatches: ui.descriptionMatches === true}; }
 export function resetDraft() {
   galleryVersion++;
+  closeTrash();
   composeVersion++;
   composing = false;
   clearInterval(poll);
@@ -500,10 +504,11 @@ async function loadGallery() {
   if (!state.connected) { renderGallery(); return; }
   const version = ++galleryVersion, project = state.projectId;
   try {
-    const tasks = await api('/tasks?' + projectQuery(new URLSearchParams({kind: 'image', limit: '24'})));
+    const tasks = await api('/images/gallery?' + projectQuery(new URLSearchParams()));
+    if (selected && !tasks.some(task => task.id === selected)) tasks.unshift({id: selected});
     const details = await Promise.all(tasks.map(item => api('/tasks/' + encodeURIComponent(item.id)).catch(() => ({...item, media_result: null}))));
     if (version !== galleryVersion || project !== state.projectId) return;
-    gallery = details.filter(item => (item.project_id || null) === project);
+    gallery = details.filter(item => item.kind === 'image' && (item.project_id || null) === project && (item.status !== 'done' || hasImage(item)));
     for (const id of [...thumbs.keys()]) if (!gallery.some(item => item.id === id)) { URL.revokeObjectURL(thumbs.get(id)); thumbs.delete(id); }
     renderGallery();
     if (gallery.some(item => ACTIVE.includes(item.status))) {
@@ -521,7 +526,13 @@ function renderGallery() {
     text: gallery.length ? ready + ' готово' + (active ? ' · ' + active + ' готовится' : '') : ''});
   const title = el('h2', {class: 'card-title', id: 'gallery-title'}, icon('picture'),
     gallery.length ? 'Изображения · ' + gallery.length : 'Галерея проекта');
-  const head = el('div', {class: 'card-head gallery-head'}, title, count);
+  const trash = el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Корзина',
+    'aria-expanded': String(!ui.trash.hidden), onclick: () => {
+      if (!ui.trash.hidden) closeTrash();
+      else { ui.trash.hidden = false; loadTrash(); }
+      trash.setAttribute('aria-expanded', String(!ui.trash.hidden));
+    }});
+  const head = el('div', {class: 'card-head gallery-head'}, title, el('div', {class: 'actions'}, count, trash));
   if (!gallery.length) {
     ui.bubble.hidden = true;
     ui.gallery.replaceChildren(head, el('p', {class: 'empty', text: state.connected
@@ -543,6 +554,8 @@ function renderGallery() {
       disabled: !can || params?.seed == null, onclick: () => repeat(current, true)}),
     el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Вариации', disabled: !can,
       onclick: () => repeat(current, false)}),
+    el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Открыть PNG', disabled: !can,
+      onclick: () => openImage(current)}),
     el('button', {type: 'button', class: 'btn btn-outline btn-small', disabled: !can, onclick: () => download(current)},
       icon('download'), 'Скачать'),
     el('button', {type: 'button', class: 'btn btn-primary btn-small gallery-save', text: 'Сохранить в проект',
@@ -704,11 +717,97 @@ async function download(item, name = 'image.png') {
   } catch (error) { showError(error); }
 }
 
+async function openImage(item) {
+  try {
+    const blob = await apiBlob('/media/' + encodeURIComponent(item.id) + '/image.png');
+    if (!gallery.some(entry => entry.id === item.id) || document.getElementById('image-preview')) return;
+    const url = URL.createObjectURL(blob);
+    const dialog = el('dialog', {id: 'image-preview', class: 'dialog dialog-wide preview-dialog',
+      'aria-labelledby': 'image-preview-title'});
+    dialog.append(el('div', {class: 'dialog-head'},
+      el('h2', {class: 'card-title', id: 'image-preview-title', text: 'Предпросмотр PNG'}),
+      el('button', {type: 'button', class: 'icon-btn', 'aria-label': 'Закрыть превью',
+        onclick: () => dialog.close()}, icon('close'))),
+    el('img', {src: url, alt: item.request}));
+    dialog.addEventListener('close', () => { URL.revokeObjectURL(url); dialog.remove(); }, {once: true});
+    document.body.append(dialog);
+    dialog.showModal();
+  } catch (error) { showError(error); }
+}
+
+function closeTrash() {
+  trashVersion++;
+  ui.trash.hidden = true;
+  for (const url of trashThumbs.values()) URL.revokeObjectURL(url);
+  trashThumbs.clear();
+  ui.trash.replaceChildren();
+}
+
+async function loadTrash() {
+  const version = ++trashVersion, project = state.projectId;
+  const head = el('h2', {class: 'card-title', id: 'image-trash-title', text: 'Корзина'});
+  ui.trash.replaceChildren(head, el('p', {class: 'hint', text: 'Загрузка…'}));
+  try {
+    const items = await api('/images/trash?' + projectQuery(new URLSearchParams()));
+    if (version !== trashVersion || project !== state.projectId) return;
+    for (const [id, url] of trashThumbs) {
+      if (!items.some(item => item.id === id)) { URL.revokeObjectURL(url); trashThumbs.delete(id); }
+    }
+    ui.trash.replaceChildren(head, items.length
+      ? el('div', {class: 'trash-images'}, items.map(item => trashItem(item, version)))
+      : el('p', {class: 'empty', text: 'Корзина пуста.'}));
+  } catch (error) {
+    if (version === trashVersion) ui.trash.replaceChildren(head, el('p', {class: 'hint', text: error.message}));
+  }
+}
+
+function trashItem(item, version) {
+  const base = '/images/trash/' + encodeURIComponent(item.id);
+  const frame = el('img', {alt: 'Миниатюра удалённого изображения', hidden: true});
+  const restore = el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Восстановить', disabled: true,
+    onclick: async () => {
+      restore.disabled = true;
+      try {
+        await postJson(base + '/restore', {});
+        if (version !== trashVersion) return;
+        selected = item.id;
+        recordDraft('image');
+        await Promise.all([loadTrash(), loadGallery()]);
+        toast('Кадр восстановлен');
+      } catch (error) {
+        if (version === trashVersion) { showError(error); loadTrash(); }
+      }
+    }});
+  const note = el('p', {class: 'hint', hidden: true, text: 'Файл недоступен.'});
+  const show = url => { frame.src = url; frame.hidden = false; restore.disabled = false; };
+  const known = trashThumbs.get(item.id);
+  if (known) show(known);
+  else apiBlob(base + '/thumbnail').then(blob => {
+    if (version !== trashVersion) return;
+    const url = URL.createObjectURL(blob);
+    trashThumbs.set(item.id, url);
+    show(url);
+  }).catch(() => { if (version === trashVersion) note.hidden = false; });
+  return el('article', {class: 'trash-image'}, frame, el('strong', {text: item.request}),
+    el('span', {class: 'hint', text: 'Удалено ' + fmtDateTime(item.deleted_at)}),
+    el('span', {class: 'hint', text: 'Очистка ' + fmtDateTime(item.expires_at)}), note, restore);
+}
+
 async function remove(item) {
+  const project = state.projectId;
   if (!await confirmAction('Удаление кадра',
-    'Удалить этот кадр из галереи? Копия, сохранённая в проекте, останется.')) return;
-  try { await api('/media/' + encodeURIComponent(item.id) + '/image.png', {method: 'DELETE'}); loadGallery(); }
-  catch (error) { showError(error); }
+    'Переместить кадр в корзину на 30 дней? Копия, сохранённая в проекте, останется.')) return;
+  try {
+    await api('/media/' + encodeURIComponent(item.id) + '/image.png', {method: 'DELETE'});
+    if (state.projectId !== project) return;
+    galleryVersion++;
+    gallery = gallery.filter(entry => entry.id !== item.id);
+    const url = thumbs.get(item.id);
+    if (url) { URL.revokeObjectURL(url); thumbs.delete(item.id); }
+    renderGallery();
+    if (!ui.trash.hidden) loadTrash();
+    loadGallery();
+  } catch (error) { showError(error); }
 }
 
 async function save(item) {

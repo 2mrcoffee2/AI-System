@@ -46,6 +46,7 @@ async function visualRoute(route, state) {
     {id: 'decision-scene', project_id: 'printer', kind: 'scene', approval_id: 'confirm-scene', request: scene.request},
   ]});
   if (pathname === '/activity/events') return route.fulfill({status: 200, contentType: 'text/event-stream', body: ': fixture\n\n'});
+  if (pathname === '/images/gallery') return json(route, images.filter(task => task.project_id === searchParams.get('project_id')));
   if (pathname === '/tasks' && req.method() === 'GET') {
     return json(route, all.filter(task => task.kind === searchParams.get('kind') && task.project_id === searchParams.get('project_id')));
   }

@@ -76,6 +76,8 @@ def finish(app, client, task):
 @pytest.mark.parametrize(("method", "path"), [
     ("GET", "/scene/capabilities"), ("POST", "/scene/tasks"),
     ("GET", "/images/providers"), ("POST", "/images/tasks"),
+    ("GET", "/images/gallery"), ("GET", "/images/trash"),
+    ("GET", "/images/trash/task/thumbnail"), ("POST", "/images/trash/task/restore"),
     ("GET", "/media/task/image.png"), ("DELETE", "/media/task/image.png"),
     ("POST", "/media/task/save"), ("GET", "/status/roles"), ("GET", "/tasks/task/journal"),
 ])
