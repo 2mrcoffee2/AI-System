@@ -32,9 +32,10 @@ def make_frame(worker, seed, *, project_id=None, series_index=None):
     return task, original
 
 
-def test_trash_restores_project_series_and_identical_bytes(image_panel, tmp_path):
+def test_trash_restores_project_series_and_identical_bytes(image_panel, tmp_path, monkeypatch):
     app, client = image_panel()
-    project(app, tmp_path)
+    root = project(app, tmp_path)
+    monkeypatch.setattr(app.state.worker.media.managed, 'root', lambda _: root)
     worker = app.state.worker
     clock = [INITIAL]
     worker.media.trash.now = lambda: clock[0]

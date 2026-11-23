@@ -46,21 +46,12 @@ def test_static_has_no_inline_handlers_and_csp_forbids_them(tmp_path):
     assert "script-src 'self'" in policy and "unsafe-inline" not in policy
 
 
-def test_consent_checkbox_uses_no_native_dialog_and_is_keyboard_accessible():
+def test_image_form_has_no_local_generation_checkboxes():
     text = (STATIC / "image.js").read_text(encoding="utf-8")
     form = function_body(text, "buildForm")
-    consent = form[form.index("  ui.agree ="):form.index("  ui.submit =")]
-    assert not re.search(r"\b(?:confirm|prompt|alert)\s*\(", consent)
-    assert consent.count("type: 'checkbox'") == 1 and "el('button'" not in consent
-    assert "el('label', {class: 'check'}, ui.agree," in consent
-    assert "Персонажи вымышленные и совершеннолетние; реальных людей без согласия нет" in consent
-    assert "'aria-describedby': 'image-consent-hint'" in consent and "'aria-live': 'polite'" in consent
-    assert "ui.agree.focus()" in function_body(text, "requireConsent")
-    assert "Не удалось сохранить согласие" in function_body(text, "saveConsent")
-    joined = "\n".join(path.read_text(encoding="utf-8") for path in sources())
-    assert all(value not in joined for value in ("image-adult", "adult_fictional", "Подтвердить для проекта"))
-    for identifier in ("image-consent", "image-consent-hint"):
-        assert len(re.findall(rf"id: '{identifier}'", joined)) == 1, identifier
+    assert not re.search(r"\b(?:confirm|prompt|alert)\s*\(", form)
+    assert all(value not in text for value in ("image-consent", "image-mature-mode", "requireConsent"))
+    assert "postJson('/images/generate'" in function_body(text, "enqueueSeries")
 
 
 @pytest.mark.security

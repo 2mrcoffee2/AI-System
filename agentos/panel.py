@@ -41,7 +41,13 @@ from .engine import HANDLED_ERRORS, ApprovalPending, TaskService
 from .gpu import GpuCoordinator
 from .model_planner import ModelPlanner
 from .panel_history import history_routes
-from .panel_media import PanelMedia, installed_roles, local_ollama, media_routes
+from .panel_media import (
+    MediaSaveError,
+    PanelMedia,
+    installed_roles,
+    local_ollama,
+    media_routes,
+)
 from .panel_system import system_routes
 from .paths import (
     ProjectPathError,
@@ -88,10 +94,10 @@ def _static_entry(path: Path) -> tuple[str, bytes, bytes]:
     return cached[1], cached[2], cached[3]
 
 
-def static_response(request: Request, path: Path, media_type: str, headers: dict[str, str]) -> Response:
+def static_response(request: Request, path: Path, media_type: str, headers: dict[str, str], entry=None) -> Response:
     """T19.6: ETag и If-None-Match (304) плюс gzip, если клиент его принимает. Cache-Control: no-cache
     остаётся: браузер каждый раз сверяется с сервером, но тело получает только после изменения файла."""
-    etag, raw, packed = _static_entry(path)
+    etag, raw, packed = entry or _static_entry(path)
     headers = {**headers, "ETag": etag, "Vary": "Accept-Encoding"}
     if etag in {item.strip() for item in request.headers.get("if-none-match", "").split(",")}:
         return Response(status_code=304, headers=headers)
@@ -603,7 +609,9 @@ class PanelWorker:
                 final = self.media.run(row, options, cancel)
             except (LookupError, *HANDLED_ERRORS) as error:
                 if row["kind"] == "image" and not (cancel.is_set() or self.stop_event.is_set()):
-                    if isinstance(error, ImageModeError):
+                    if isinstance(error, MediaSaveError):
+                        code, message = "image_save", str(error)
+                    elif isinstance(error, ImageModeError):
                         code, message = "image_mode", str(error)
                     elif isinstance(error, ArtReviewDenied):
                         code, message = "content_review", str(error)
@@ -646,8 +654,17 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
     worker = PanelWorker(router, Path(data_dir).expanduser().resolve(), image_providers)
     projects = ProjectRegistry(worker.store, worker.data_dir, router.cfg)
     administration = ProjectAdmin(projects)
+    assets = {}
+    page_path = Path(__file__).parent / "panel.html"
+
     @asynccontextmanager
     async def lifespan(_app):
+        assets.clear()
+        # Статика закреплена за процессом, который зарегистрировал маршруты API.
+        assets[page_path] = _static_entry(page_path)
+        for path in STATIC_DIR.rglob("*"):
+            if STATIC_NAME.fullmatch(path.relative_to(STATIC_DIR).as_posix()) and path.is_file() and not path.is_symlink():
+                assets[path] = _static_entry(path)
         worker.start()
         telegram_thread = None
         if router.cfg.telegram.enabled and router.cfg.telegram.polling and os.getenv("TELEGRAM_BOT_TOKEN"):
@@ -697,19 +714,19 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
 
     @app.get("/", response_class=HTMLResponse)
     def page(request: Request) -> Response:
-        return static_response(request, Path(__file__).parent / "panel.html", "text/html; charset=utf-8",
+        return static_response(request, page_path, "text/html; charset=utf-8",
                                {"Content-Security-Policy": PAGE_POLICY, "Cache-Control": "no-cache",
-                                "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"})
+                                "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}, assets.get(page_path))
 
     @app.get("/static/{name:path}", include_in_schema=False)
     def static_file(name: str, request: Request):
         """Отдать файл статики панели по белому списку имён, без выхода из каталога."""
         match = STATIC_NAME.fullmatch(name)
         target = STATIC_DIR / name
-        if not match or target.is_symlink() or not target.is_file():
+        if not match or (target not in assets if assets else target.is_symlink() or not target.is_file()):
             raise HTTPException(404, "Файл не найден")
         return static_response(request, target, STATIC_TYPES[match.group(1)],
-                               {"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
+                               {"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"}, assets.get(target))
 
     def check_ui_project(db, project_id):
         if not db.execute("SELECT 1 FROM projects WHERE id=? AND archived=0", (project_id,)).fetchone():
@@ -992,7 +1009,7 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             task["error_type"] = detail.get("type") if detail else None
         if task["kind"] != "code":
             media_stage = worker.media.latest(task_id, "stage") if task["status"] in {
-                "running", "cancel_requested", "awaiting_approval"} else None
+                "running", "cancel_requested", "awaiting_approval", "failed"} else None
             task["ui_status"] = public_status(task["status"], (media_stage or {}).get("stage"))
             progress = worker.media.latest(task_id, "comfy_progress") if media_stage else None
             if task["kind"] == "image" and task["ui_status"] == "running":
@@ -1003,7 +1020,8 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
                                      else worker.media.result(task_id)), "progress": progress,
                     "series": worker.media.series(task_id),
                     "art_review": worker.media.latest(task_id, "art_review") if task["kind"] == "image" else None,
-                    "image_failure": worker.media.latest(task_id, "image_failure") if task["kind"] == "image" else None,
+                    "media_save": worker.media.latest(task_id, "media_save"),
+                    "image_failure": worker.media.latest(task_id, "image_failure") if task["kind"] == "image" and task["status"] != "done" else None,
                     "backend_cancellation": worker.media.latest(task_id, "comfy_cancel")}
         root = worker.data_dir / "projects" / task_id
         report = None

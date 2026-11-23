@@ -36,6 +36,8 @@ from .comfyui import (
 )
 from .image_providers import provider_ready, require_provider
 from .image_trash import ImageTrash
+from .managed_media import ManagedMedia
+from .paths import ProjectPathError
 from .photo_scene import describe_photo
 from .privacy import scan
 from .router import AgentOSError, ModelNotInstalled, Router
@@ -61,6 +63,10 @@ ARTIFACT_TYPES = {
 # T19.10: параметры, которые подставляются из истории (seed — нет: история даёт новый кадр).
 HISTORY_FIELDS = ("checkpoint", "workflow", "negative_prompt", "width", "height", "steps", "sampler", "cfg", "preset")
 EXPORT_FIELDS = (*HISTORY_FIELDS, "seed")
+
+
+class MediaSaveError(RuntimeError):
+    """Результат уже получен, запись в папку можно повторить."""
 
 
 class MediaInput(BaseModel):
@@ -165,16 +171,17 @@ class PanelMedia:
     def __init__(self, worker, providers=None):
         self.worker = worker
         self.providers = dict(providers or {})
-        self.trash = ImageTrash(worker.store, worker.data_dir)
+        self.managed = ManagedMedia(worker.projects)
+        self.trash = ImageTrash(worker.store, worker.data_dir, managed=self.managed)
 
     def workspace(self, task_id):
         return Workspace(self.worker.data_dir / "runs" / task_id / "media")
 
-    def check_art(self, prompt: str, project_id: str | None, adapter, has_reference: bool) -> None:
+    def check_art(self, prompt: str, project_id: str | None, adapter, has_reference: bool, *, legacy=True) -> None:
         """Жёсткие блокировки — для любого генератора; подтверждение проекта — для локального ComfyUI."""
         from .art_consent import ArtConsent
 
-        needs_consent = hasattr(adapter, "generate_job")
+        needs_consent = legacy and hasattr(adapter, "generate_job")
         confirmed = ArtConsent(self.worker.store).confirmed(project_id) if needs_consent else True
         validate_art_request(prompt, confirmed, has_reference=has_reference)
 
@@ -314,7 +321,8 @@ class PanelMedia:
                 raise PermissionError("Адрес провайдера изменился. Нужно новое согласие.")
             description = job.get("description", "")
             review_text = "\n".join(dict.fromkeys(filter(None, (description, task["request"]))))
-            self.check_art(review_text, task["project_id"], adapter, reference is not None)
+            stage("review")
+            self.check_art(review_text, task["project_id"], adapter, reference is not None, legacy=not job.get("panel_generation"))
             mode = job.get("mature_mode")
             if job.get("mode_snapshot") and not isinstance(mode, bool):
                 raise ImageModeError("Не сохранилось значение режима 18+ у задания. Отправьте запрос заново.")
@@ -348,7 +356,7 @@ class PanelMedia:
                     })
                 try:
                     # Повторная проверка при выполнении: подтверждение могло быть снято сменой режима проекта.
-                    self.check_art(review_text, task["project_id"], adapter, reference is not None)
+                    self.check_art(review_text, task["project_id"], adapter, reference is not None, legacy=not job.get("panel_generation"))
                     if hasattr(adapter, "generate_job"):
                         generated, mime = adapter.generate_job(
                             task["request"], reference, job.get("options", {}), cancel, self.worker.stop_event,
@@ -382,6 +390,9 @@ class PanelMedia:
                 result = {"status": "failed", "backend": job["backend"], "files": [],
                           "feedback": failure["reason"], "failure": failure}
         self.event(task_id, "media_result", result)
+        if job.get("windows_path") and result["status"] in {"done", "geometry_only"}:
+            stage("save_result")
+            self.publish(task, result, job["windows_path"])
         return "done" if result["status"] in {"done", "geometry_only"} else "failed"
 
     def scene(self, task, job, reference, artifacts, stage, cancel):
@@ -555,6 +566,31 @@ class PanelMedia:
             return {**result, "files": []}
         return result
 
+    def publish(self, task, result, windows_path):
+        try:
+            paths = {}
+            for name in result.get("files", ()):
+                if name not in ARTIFACT_TYPES or (task["kind"] == "image") != (name == "image.png"):
+                    continue
+                with self.workspace(task["id"]).open_file(name, "rb") as stream:
+                    data = stream.read(EXPORT_LIMIT + 1)
+                if len(data) > EXPORT_LIMIT:
+                    raise ValueError("Превышен лимит результата")
+                paths[name] = self.managed.publish(task["id"], windows_path, name, data)
+            self.event(task["id"], "media_save", {"paths": paths})
+            return paths
+        except (OSError, ToolError, ProjectPathError, ValueError) as error:
+            detail = "Не удалось записать результат в папку Windows. Проверьте диск и права, затем повторите сохранение."
+            self.event(task["id"], "media_save", {"error": detail})
+            raise MediaSaveError(detail) from error
+
+    def read_artifact(self, task_id, name, limit):
+        entry = self.managed.entry(task_id, name)
+        if entry and entry["ready"]:
+            return self.managed.read(entry, limit)
+        with self.workspace(task_id).open_file(name, "rb") as stream:
+            return stream.read(limit + 1)
+
     def artifact(self, task_id, name):
         if name not in ARTIFACT_TYPES:
             raise KeyError(name)
@@ -613,11 +649,10 @@ def media_routes(worker, authorize):
         except PermissionError as error:
             raise HTTPException(403, str(error)) from error
 
-    def enqueue(kind, value, reference, *, destination=None, mode_snapshot=False):
+    def enqueue(kind, value, reference, *, windows_path=None):
         options = value.model_dump(exclude={"prompt", "project_id", "reference", "mime"})
-        if destination is not None:
-            options["destination"] = destination
-            options["mode_snapshot"] = mode_snapshot
+        if windows_path:
+            options["windows_path"] = windows_path
         return {"id": worker.enqueue(value.prompt, "", value.project_id, kind, options, reference)}
 
     @routes.post("/scene/tasks", status_code=201)
@@ -625,7 +660,7 @@ def media_routes(worker, authorize):
         from starlette.concurrency import run_in_threadpool
 
         value, reference = await media_input(request, SceneInput)
-        project(value.project_id)
+        selected_project = project(value.project_id)
         if (value.dimensions_mm and not all(0 < size <= 100_000 for size in value.dimensions_mm)
                 or any(len(feature) > 200 for feature in value.features)):
             raise HTTPException(422, "Проверьте габариты и список признаков")
@@ -635,7 +670,8 @@ def media_routes(worker, authorize):
         if (not capabilities["coder"] or not capabilities["critic"]
                 or reference is not None and not capabilities["vision"]):
             raise HTTPException(503, "Проверьте роли Ollama coder, heavy и vision (для фото)")
-        return enqueue("scene", value, reference)
+        return enqueue("scene", value, reference,
+                       windows_path=selected_project["windows_path"] if selected_project else None)
 
     @routes.post("/images/compose")
     def compose_image(value: ComposeImageInput):
@@ -657,21 +693,30 @@ def media_routes(worker, authorize):
 
     @routes.post("/images/tasks", status_code=201)
     async def enqueue_image(request: Request):
+        return await generate_image(request, legacy=True)
+
+    @routes.post("/images/generate", status_code=201)
+    async def generate_panel_image(request: Request):
+        return await generate_image(request, legacy=False)
+
+    async def generate_image(request: Request, *, legacy):
         from starlette.concurrency import run_in_threadpool
 
         value, reference = await media_input(request, ImageInput)
         selected_project = project(value.project_id)
+        if not legacy:
+            value.mature_mode = None
         adapter = None
         try:
             adapter = await run_in_threadpool(media.image_provider, value.model_dump(), selected_project, reference)
-            media.check_art(value.prompt, value.project_id, adapter, reference is not None)
+            media.check_art(value.prompt, value.project_id, adapter, reference is not None, legacy=legacy)
 
             validate_art_request(value.description + "\n" + value.prompt, True, has_reference=reference is not None)
             validate_mature_mode(value.description + "\n" + value.prompt, value.mature_mode)
             if isinstance(adapter, ComfyUIProvider):
                 value.prompt, value.description, value.options = await run_in_threadpool(
                     media.prepare_comfy, value.prompt, value.description, value.options, adapter, value.project_id, value.mature_mode)
-                media.check_art(value.prompt, value.project_id, adapter, reference is not None)
+                media.check_art(value.prompt, value.project_id, adapter, reference is not None, legacy=legacy)
             elif not value.prompt.strip():
                 raise ValueError("Введите запрос изображения")
             elif hasattr(adapter, "generate_job"):
@@ -693,9 +738,13 @@ def media_routes(worker, authorize):
             raise HTTPException(403, str(error)) from error
         except (ValueError, TypeError) as error:
             raise HTTPException(422, str(error)) from error
+        snapshot = {"panel_generation": not legacy, "destination": adapter.destination,
+                    "mode_snapshot": legacy and value.mature_mode is not None}
+        if selected_project and not legacy:
+            snapshot["windows_path"] = selected_project["windows_path"]
         if value.series == 1:
-            return enqueue("image", value, reference, destination=adapter.destination,
-                           mode_snapshot=value.mature_mode is not None)
+            options = value.model_dump(exclude={"prompt", "project_id", "reference", "mime"})
+            return {"id": worker.enqueue(value.prompt, "", value.project_id, "image", {**options, **snapshot}, reference)}
         if "seed" not in value.options:
             raise HTTPException(422, "Серия поддерживается только для провайдера с seed (ComfyUI)")
         series_id, base, ids = uuid.uuid4().hex, int(value.options["seed"]), []
@@ -704,7 +753,7 @@ def media_routes(worker, authorize):
             frame.options = {**value.options, "seed": (base + index) % (2**53)}
             frame_options = {"series_id": series_id, "series_index": index, "series_size": value.series}
             options = frame.model_dump(exclude={"prompt", "project_id", "reference", "mime"})
-            options.update(frame_options, destination=adapter.destination, mode_snapshot=value.mature_mode is not None)
+            options.update(frame_options, **snapshot)
             ids.append(worker.enqueue(frame.prompt, "", frame.project_id, "image", options, reference))
         return {"id": ids[0], "ids": ids, "series_id": series_id}
 
@@ -772,9 +821,8 @@ def media_routes(worker, authorize):
 
         try:
             parameters = media.export_parameters(task_id)
-            with media.workspace(task_id).open_file("image.png", "rb") as stream:
-                content = stream.read(media.result_limit + 1)
-        except (KeyError, OSError, ToolError) as error:
+            content = media.read_artifact(task_id, "image.png", media.result_limit)
+        except (KeyError, OSError, ToolError, ProjectPathError) as error:
             raise HTTPException(404, "Кадр недоступен") from error
         if len(content) > media.result_limit:
             raise HTTPException(413, "Файл результата превышает лимит")
@@ -791,9 +839,8 @@ def media_routes(worker, authorize):
     def download(task_id: str, name: str):
         try:
             media.artifact(task_id, name)
-            with media.workspace(task_id).open_file(name, "rb") as stream:
-                content = stream.read(EXPORT_LIMIT + 1)
-        except (KeyError, OSError, ToolError) as error:
+            content = media.read_artifact(task_id, name, EXPORT_LIMIT)
+        except (KeyError, OSError, ToolError, ProjectPathError) as error:
             raise HTTPException(404, "Файл результата недоступен") from error
         if len(content) > EXPORT_LIMIT:
             raise HTTPException(413, "Файл результата превышает лимит")
@@ -823,7 +870,13 @@ def media_routes(worker, authorize):
 
     @routes.get("/images/trash")
     def list_trash(project_id: str | None = None):
-        project(project_id)
+        selected = project(project_id)
+        if selected:
+            try:
+                with media.managed.directory(selected["windows_path"], "img", trash=True, create=True):
+                    pass
+            except (OSError, ProjectPathError) as error:
+                raise HTTPException(409, "Папка корзины Windows недоступна") from error
         return media.trash.list(project_id)
 
     @routes.get("/images/trash/{task_id}/thumbnail")
@@ -836,7 +889,7 @@ def media_routes(worker, authorize):
                 image.thumbnail((240, 240))
                 bitmap = BytesIO()
                 image.save(bitmap, format="PNG")
-        except (KeyError, OSError, ValueError) as error:
+        except (KeyError, OSError, ValueError, ProjectPathError) as error:
             raise HTTPException(404, "Изображение в корзине недоступно") from error
         return Response(bitmap.getvalue(), media_type="image/png",
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
@@ -847,17 +900,54 @@ def media_routes(worker, authorize):
             media.trash.restore(task_id)
         except KeyError as error:
             raise HTTPException(404, "Изображение в корзине не найдено") from error
-        except ValueError as error:
+        except (ValueError, OSError, ProjectPathError) as error:
             raise HTTPException(409, str(error)) from error
         return {"ok": True}
 
     @routes.delete("/media/{task_id}/image.png")
     def delete_image(task_id: str):
         try:
+            task = worker.store.task(task_id)
+            entry = media.managed.entry(task_id, "image.png") or {}
+            if (task["kind"] == "image" and task["project_id"] and task["status"] == "done"
+                    and media.trash.available(task_id) and not entry.get("ready")):
+                target = project(task["project_id"])
+                media.artifact(task_id, "image.png")
+                media.publish(task, media.result(task_id), entry.get("windows_path") or target["windows_path"])
             media.trash.put(task_id)
         except KeyError as error:
             raise HTTPException(404, "Изображение не найдено") from error
+        except (OSError, ProjectPathError, MediaSaveError) as error:
+            raise HTTPException(409, "Не удалось переместить файл. Проверьте диск и повторите.") from error
         return {"ok": True}
+
+    @routes.post("/media/{task_id}/publish")
+    def publish_result(task_id: str):
+        try:
+            task = worker.store.task(task_id)
+            result = media.result(task_id)
+            target = project(task["project_id"])
+            saving = media.latest(task_id, "media_save") or {}
+            if (not target or not result or result["status"] not in {"done", "geometry_only"}
+                    or not result.get("files") or task["status"] not in {"done", "failed", "interrupted"}):
+                raise ValueError("Нет готового результата для записи в Windows")
+            if task["kind"] == "image" and not media.trash.available(task_id):
+                raise ValueError("Кадр удалён или недоступен")
+            with worker.store.connection() as db:
+                job = db.execute("SELECT options FROM panel_jobs WHERE task_id=?", (task_id,)).fetchone()
+            snapshot = json.loads(job["options"]).get("windows_path") if job else None
+            paths = media.publish(task, result, snapshot or target["windows_path"])
+            if saving.get("error") or task["status"] == "interrupted":
+                with worker.store.connection() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    if db.execute("UPDATE tasks SET status='done' WHERE id=? AND status IN ('failed','interrupted')",
+                                  (task_id,)).rowcount:
+                        worker.store._event(db, task_id, "state", {"status": "done"})
+            return {"paths": paths}
+        except KeyError as error:
+            raise HTTPException(404, "Задача не найдена") from error
+        except (ValueError, MediaSaveError) as error:
+            raise HTTPException(409, str(error)) from error
 
     @routes.post("/media/{task_id}/save")
     def save_image(task_id: str, value: SaveImage):

@@ -76,6 +76,7 @@ def finish(app, client, task):
 @pytest.mark.parametrize(("method", "path"), [
     ("GET", "/scene/capabilities"), ("POST", "/scene/tasks"),
     ("GET", "/images/providers"), ("POST", "/images/tasks"),
+    ("POST", "/images/generate"), ("POST", "/media/task/publish"),
     ("GET", "/images/gallery"), ("GET", "/images/trash"),
     ("GET", "/images/trash/task/thumbnail"), ("POST", "/images/trash/task/restore"),
     ("GET", "/media/task/image.png"), ("DELETE", "/media/task/image.png"),
@@ -183,7 +184,7 @@ def test_scene_preflight_and_export(panel, monkeypatch):
     assert client.get(f"/media/{task}/reference.png", headers=HEADERS).status_code == 404
 
 
-def test_image_artifact_can_be_saved_downloaded_and_deleted(panel, tmp_path):
+def test_image_artifact_can_be_saved_downloaded_and_deleted(panel, tmp_path, monkeypatch):
     adapter = TestAdapter()
     app, client = panel({"local": adapter})
     root = project(app, tmp_path)
@@ -200,6 +201,7 @@ def test_image_artifact_can_be_saved_downloaded_and_deleted(panel, tmp_path):
     assert (root / "работа.png").read_bytes() == data
     assert client.post(f"/media/{task}/save", headers=HEADERS, json={"filename": "работа.png"}).status_code == 409
     assert client.get(f"/media/{task}/%2e%2e%2fstate.sqlite", headers=HEADERS).status_code == 404
+    monkeypatch.setattr(app.state.worker.media.managed, "root", lambda _: root)
     assert client.delete(f"/media/{task}/image.png", headers=HEADERS).status_code == 200
     assert client.get(f"/media/{task}/image.png", headers=HEADERS).status_code == 404
     assert (root / "работа.png").read_bytes() == data

@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 STATES = frozenset(["queued", "running", "awaiting_approval", "pause_requested", "cancel_requested", "paused", "interrupted", "completed", "failed", "cancelled", "done", "gave_up", "verify_failed", "unverified", "stuck", "budget_steps", "budget_time", "context_exhausted", "error"])
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 _CHANGES: dict[str, int] = {}
 INDEXES = (
     "CREATE INDEX IF NOT EXISTS actions_task ON actions(task_id,status)",
@@ -130,6 +130,10 @@ class Store:
                 """CREATE TABLE IF NOT EXISTS image_trash(
               task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, deleted_at TEXT NOT NULL)""",
                 "CREATE INDEX IF NOT EXISTS image_trash_expiry ON image_trash(deleted_at)",
+                """CREATE TABLE IF NOT EXISTS managed_media(
+              task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, artifact TEXT NOT NULL,
+              windows_path TEXT NOT NULL, folder TEXT NOT NULL, filename TEXT NOT NULL,
+              digest TEXT NOT NULL, ready INTEGER NOT NULL, PRIMARY KEY(task_id,artifact))""",
                 "CREATE UNIQUE INDEX IF NOT EXISTS projects_windows_path_unique ON projects(windows_path)",
             ):
                 db.execute(statement)
@@ -142,6 +146,10 @@ class Store:
                 db.execute("ALTER TABLE tasks ADD COLUMN project_id TEXT")
             if "kind" not in columns:
                 db.execute("ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'code'")
+            trash_columns = {row["name"] for row in db.execute("PRAGMA table_info(image_trash)")}
+            for name in ("phase", "trash_name", "restore_name"):
+                if name not in trash_columns:
+                    db.execute(f"ALTER TABLE image_trash ADD COLUMN {name} TEXT")
             panel_columns = {row["name"] for row in db.execute("PRAGMA table_info(panel_jobs)")}
             if "options" not in panel_columns:
                 db.execute("ALTER TABLE panel_jobs ADD COLUMN options TEXT NOT NULL DEFAULT '{}'")

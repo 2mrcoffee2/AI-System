@@ -231,13 +231,9 @@ async function handle(route, w) {
     return json(route, {ok: true});
   }
   if (/^\/media\/[^/]+\/(image|preview)\.png$/.test(p)) return route.fulfill({status: 200, contentType: 'image/png', body: PNG});
-  if (p === '/images/tasks' && method === 'POST') {
+  if (p === '/images/generate' && method === 'POST') {
     const body = route.request().postDataJSON();
     if (body.provider === 'external-test') { w.externalBody = body; return json(route, {id: 'external-task'}, 201); }
-    if (!w.consent[body.project_id || 'none']) {
-      w.denied = (w.denied || 0) + 1;
-      return json(route, {code: 'consent_required', detail: 'Нужно подтверждение'}, 403);
-    }
     w.imageBody = body;
     return json(route, {id: 'smoke-image'}, 201);
   }
@@ -317,7 +313,7 @@ async function checkActionDialogs(page, w, choose, go) {
   await page.locator('#image-prompt').fill(text);
   const generate = page.getByRole('button', {name: 'Отправить', exact: true});
   const dialog = page.locator('#action-dialog');
-  const before = w.calls.filter(call => call === 'POST /images/tasks').length;
+  const before = w.calls.filter(call => call === 'POST /images/generate').length;
   await generate.click();
   await dialog.getByRole('heading', {name: 'Внешняя отправка'}).waitFor();
   check((await dialog.locator('#action-dialog-message').textContent()).endsWith('?\n\n' + text)
@@ -335,9 +331,9 @@ async function checkActionDialogs(page, w, choose, go) {
   await page.evaluate(() => document.dispatchEvent(new CustomEvent('agentos-system')));
   await page.keyboard.press('Escape');
   await dialog.waitFor({state: 'detached'});
-  check(await focused(generate) && w.calls.filter(call => call === 'POST /images/tasks').length === before,
+  check(await focused(generate) && w.calls.filter(call => call === 'POST /images/generate').length === before,
     'Esc закрывает диалог и возвращает фокус, запрос не отправлен');
-  await exerciseDialog(page, w, generate, 'Внешняя отправка', 'POST /images/tasks', 'images.example.test');
+  await exerciseDialog(page, w, generate, 'Внешняя отправка', 'POST /images/generate', 'images.example.test');
   check(w.externalBody.prompt === text && w.externalBody.confirmed && w.externalBody.project_id === 'game',
     'во внешний сервис подтверждён точный текст и проект');
 
@@ -490,92 +486,39 @@ async function main() {
   await page.getByText('seed 418230').waitFor().then(() => check(true, 'галерея показывает seed'), () => check(false, 'галерея показывает seed'));
   check((await text()).includes('2 готово · 1 готовится'), 'счётчик галереи');
   const generate = page.getByRole('button', {name: 'Отправить'});
-  const consentBox = page.locator('#image-consent');
-  const agree = consentBox.getByRole('checkbox');
-  const consentHint = consentBox.getByText('Отметьте галочку, чтобы генерировать в этом проекте');
   const dialogs = [];
   const onDialog = dialog => { dialogs.push(dialog.type()); dialog.dismiss(); };
   page.on('dialog', onDialog);
   await openOptions(page);
-  await agree.waitFor();
-  check(await agree.count() === 1 && await consentBox.getByRole('button').count() === 0, 'только один чекбокс согласия');
-  await page.locator('#image-prompt').fill('lighthouse');
-  const writes = () => w.calls.filter(call => call === 'POST /images/tasks').length;
-  const before = writes();
-  await generate.click();
-  await consentHint.waitFor();
-  check(writes() === before && await agree.evaluate(node => node === document.activeElement), 'без согласия видна подсказка и запроса нет');
-  w.failConsent = true;
-  await agree.click();
-  await consentBox.getByText(/Не удалось сохранить согласие/).waitFor();
-  check(!(await agree.isChecked()), 'при сбое чекбокс возвращается в прежнее состояние');
-  w.failConsent = false;
-  await agree.check();
-  await consentBox.locator('input:checked:enabled').waitFor({state: 'attached'});
-  check(JSON.stringify(w.consentPosts) === '["game"]', 'ровно один запрос согласия с project_id game');
-  await page.reload();
-  await consentBox.locator('input:checked:enabled').waitFor({state: 'attached'});
-  await page.getByRole('button', {name: /printer-parts/}).click();
-  await page.locator('#project-title').filter({hasText: 'printer-parts'}).waitFor();
-  await consentBox.locator('input:not(:checked)').waitFor({state: 'attached'});
-  await page.getByRole('button', {name: /game-assets/}).click();
-  await consentBox.locator('input:checked:enabled').waitFor({state: 'attached'});
-  await page.locator('#image-prompt').fill('lighthouse');
-  const deniedBefore = w.denied || 0;
-  await generate.click();
-  await page.getByText('Серия из 4 кадров поставлена в очередь').waitFor();
-  check((w.denied || 0) === deniedBefore, 'генерация с согласием проходит');
-  await openOptions(page);
-  const mature = page.getByRole('checkbox', {name: 'Режим 18+ для вымышленных взрослых'});
-  const sent = () => page.waitForResponse(response => response.url().endsWith('/images/tasks')
+  check(await page.locator('#image-consent, #image-mature-mode').count() === 0, 'в форме нет подтверждений 18+');
+  const description = page.locator('#image-description');
+  const positive = page.locator('#image-prompt');
+  const composeAndGenerate = page.getByRole('button', {name: 'Составить и сгенерировать', exact: true});
+  const writes = () => w.calls.filter(call => call === 'POST /images/generate').length;
+  const sent = () => page.waitForResponse(response => response.url().endsWith('/images/generate')
     && response.request().method() === 'POST' && response.status() === 201);
-  await mature.check();
-  await page.locator('#image-description').fill('Старое описание кадра');
-  await page.locator('#image-prompt').fill('photorealistic portrait of an adult fictional cartographer');
+  await description.fill('Старое описание');
+  await positive.fill('red ceramic mug');
   const [byClick] = await Promise.all([sent(), generate.click()]);
-  const [byKey] = await Promise.all([sent(), page.locator('#image-prompt').press('Control+Enter')]);
+  await description.fill('');
+  const [byKey] = await Promise.all([sent(), positive.press('Control+Enter')]);
   const buttonBody = byClick.request().postDataJSON(), keyBody = byKey.request().postDataJSON();
   delete buttonBody.options.seed; delete keyBody.options.seed;
-  check(buttonBody.mature_mode === true && buttonBody.description === '' && !buttonBody.reference
-    && JSON.stringify(buttonBody) === JSON.stringify(keyBody), '18+: клик и Ctrl+Enter отправляют один запрос без старого описания');
-  await mature.uncheck();
+  check(buttonBody.prompt === 'red ceramic mug' && buttonBody.series === 1 && buttonBody.description === ''
+    && JSON.stringify(buttonBody) === JSON.stringify(keyBody), 'клик и Ctrl+Enter используют нижнее поле и создают по кадру');
   await openOptions(page);
-  await agree.uncheck();
-  await consentBox.locator('input:not(:checked):enabled').waitFor({state: 'attached'});
-  check(w.consent.game === false && w.calls.filter(x => x === 'DELETE /art-consent?project_id=game').length === 1, 'чекбокс отозвал согласие');
-  const after = writes();
-  await generate.click();
-  await consentHint.waitFor();
-  check(writes() === after, 'после отзыва генерация заблокирована');
-  await agree.check();
-  await consentBox.locator('input:checked:enabled').waitFor({state: 'attached'});
-  w.consent.game = false;
-  await generate.click();
-  await consentHint.waitFor();
-  check(await generate.isEnabled() && !(await agree.isChecked()), '403 возвращает подсказку и снимает галочку');
-  await agree.focus();
-  await page.keyboard.press('Space');
-  await consentBox.locator('input:checked:enabled').waitFor({state: 'attached'});
-  check(dialogs.length === 0, 'согласие работает с клавиатуры без нативных диалогов');
-
-  const description = page.locator('#image-description');
-  await openOptions(page);
-  const positive = page.locator('#image-prompt');
-  await positive.fill('old lighthouse prompt');
-  await description.fill('портрет рыцаря в доспехах, мягкий свет, масляная живопись');
+  await description.fill('портрет рыцаря в доспехах');
   check(await page.locator('#image-workflow').inputValue() === 'sdxl-pony-v1', 'Pony выбирает граф с CLIP skip');
   w.composeOffline = true;
   const beforeComposition = writes();
-  await generate.click();
+  await composeAndGenerate.click();
   await page.getByText(/введите запрос на английском вручную/i).last().waitFor();
   check(writes() === beforeComposition, 'без Ollama описание не ставится в очередь');
   w.composeOffline = false;
-  await Promise.all([page.waitForResponse(response => response.url().endsWith('/images/tasks')
-    && response.request().method() === 'POST' && response.status() === 201), generate.click()]);
-  await page.waitForFunction(() => document.querySelector('#image-prompt').value.startsWith('score_9'));
-  check(writes() === beforeComposition + 1 && w.imageBody.prompt.includes('knight')
+  await Promise.all([sent(), composeAndGenerate.click()]);
+  check(writes() === beforeComposition + 1 && w.imageBody.series === 1 && w.imageBody.prompt.includes('knight')
     && w.imageBody.options.negative_prompt.includes('underage') && w.imageBody.description.includes('рыцаря'),
-    'русское описание отправляется помощнику, а в очередь идут теги и отрицательный запрос');
+    'кнопка параметров использует описание и ставит ровно один кадр');
 
   const presetNames = await page.locator('#image-preset option').allInnerTexts();
   check(presetNames[0] === 'Авто: Pony V6 XL: базовый' && presetNames.includes('Pony: пейзаж') && presetNames.includes('SDXL: черновик (быстро)'),
@@ -603,26 +546,12 @@ async function main() {
   await page.getByText(/Ollama недоступна/).last().waitFor();
   check(await page.locator('#image-prompt').isEditable(), 'без Ollama доступен ручной ввод');
   w.composeOffline = false;
-  const composeAndGenerate = page.getByRole('button', {name: 'Составить и сгенерировать', exact: true});
-  const imagePosts = () => w.calls.filter(call => call.startsWith('POST /images/tasks')).length;
-  const imageCount = imagePosts();
+  const imageCount = writes();
+  w.composeBlocked = true;
   await composeAndGenerate.click();
-  await page.getByText('Проверьте запрос и нажмите «Отправить».').waitFor();
-  check(imagePosts() === imageCount, 'без автозапуска запрос остаётся в форме');
-  await page.getByText('Настройки изображений', {exact: true}).click();
-  const auto = page.getByRole('checkbox', {name: 'Сразу запускать после составления'});
-  check(!(await auto.isChecked()), 'автозапуск выключен по умолчанию');
-  for (const enabled of [false, true]) {
-    await auto.setChecked(enabled);
-    w.composeBlocked = true;
-    await composeAndGenerate.click();
-    await page.getByText(/Запрос заблокирован проверкой/).last().waitFor();
-    check(imagePosts() === imageCount, 'срабатывает блокировка при автозапуске ' + (enabled ? 'включён' : 'выключен'));
-  }
+  await page.getByText(/Запрос заблокирован проверкой/).last().waitFor();
+  check(writes() === imageCount, 'проверка содержания блокирует отправку из параметров');
   w.composeBlocked = false;
-  await composeAndGenerate.click();
-  await page.getByText('Серия из 4 кадров поставлена в очередь').waitFor();
-  check(imagePosts() === imageCount + 1, 'автозапуск ставит одну серию в очередь');
   const go = name => page.getByRole('button', {name, exact: true}).click();
   const draftReady = () => page.locator('.form-col-inner[data-section="image"]:not([inert])').waitFor({state: 'attached'});
   const choose = async (name, title) => {
@@ -639,7 +568,6 @@ async function main() {
   await choose(/game-assets/, 'game-assets');
   check(await words.inputValue() === 'маяк проекта A', 'описание A восстановилось после возврата');
   await openOptions(page);
-  check(await auto.isChecked(), 'настройка автозапуска восстановлена из черновика проекта');
   await go('Код');
   check(await page.locator('#code-request').inputValue() === 'черновик задачи A', 'текст кода A восстановился');
   await page.waitForTimeout(450);

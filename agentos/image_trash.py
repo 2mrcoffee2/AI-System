@@ -6,6 +6,9 @@ import sqlite3
 import stat
 from contextlib import ExitStack, contextmanager, suppress
 from datetime import UTC, datetime, timedelta
+from pathlib import PureWindowsPath
+
+from .paths import ProjectPathError
 
 RETENTION = timedelta(days=30)
 CLEAN_INTERVAL_S = 3600
@@ -19,9 +22,10 @@ def stamp(moment):
 
 
 class ImageTrash:
-    def __init__(self, store, data_dir, *, now=None):
+    def __init__(self, store, data_dir, *, now=None, managed=None):
         self.store = store
         self.data_dir = data_dir
+        self.managed = managed
         self.now = now or (lambda: datetime.now(UTC))
 
     @contextmanager
@@ -48,7 +52,13 @@ class ImageTrash:
             raise OSError("Хранилище изображения содержит нестандартный файл")
         return True
 
-    def exists(self, task_id):
+    def entry(self, task_id):
+        return self.managed.entry(task_id, "image.png") if self.managed else None
+
+    def exists(self, task_id, *, trash_name=None):
+        entry = self.entry(task_id)
+        if entry and entry["ready"]:
+            return self.managed.exists(entry, trash=trash_name is not None, filename=trash_name)
         try:
             with self.media_directory(task_id) as directory:
                 return self.regular_file(directory, "image.png")
@@ -63,22 +73,68 @@ class ImageTrash:
     def put(self, task_id):
         with self.store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            if db.execute("SELECT 1 FROM image_trash WHERE task_id=?", (task_id,)).fetchone():
+            saved = db.execute("SELECT phase FROM image_trash WHERE task_id=?", (task_id,)).fetchone()
+            if saved is None:
+                task = db.execute("SELECT status FROM tasks WHERE id=? AND kind='image'", (task_id,)).fetchone()
+                if not task or task["status"] != "done" or not self.exists(task_id):
+                    raise KeyError(task_id)
+                entry = self.entry(task_id)
+                phase, name = ("move", entry["filename"]) if entry and entry["ready"] else (None, None)
+                db.execute("INSERT INTO image_trash(task_id,deleted_at,phase,trash_name) VALUES(?,?,?,?)",
+                           (task_id, stamp(self.now()), phase, name))
+            elif saved["phase"] != "move":
                 return
-            task = db.execute("SELECT status FROM tasks WHERE id=? AND kind='image'", (task_id,)).fetchone()
-            if not task or task["status"] != "done" or not self.exists(task_id):
-                raise KeyError(task_id)
-            db.execute("INSERT INTO image_trash(task_id, deleted_at) VALUES(?,?)", (task_id, stamp(self.now())))
+        self.finish_move(task_id)
 
     def restore(self, task_id):
         with self.store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT deleted_at FROM image_trash WHERE task_id=?", (task_id,)).fetchone()
-            if not row:
+            saved = db.execute("SELECT * FROM image_trash WHERE task_id=?", (task_id,)).fetchone()
+            if not saved:
                 raise KeyError(task_id)
-            if self.expiry(row["deleted_at"]) <= self.now() or not self.exists(task_id):
+            if saved["phase"] == "move" or (saved["phase"] != "restore" and self.expiry(saved["deleted_at"]) <= self.now()):
+                raise ValueError("Срок восстановления истёк или корзина ещё обрабатывает файл.")
+            if saved["phase"] != "restore" and not self.exists(task_id, trash_name=saved["trash_name"]):
                 raise ValueError("Срок восстановления истёк или файл уже недоступен.")
-            db.execute("DELETE FROM image_trash WHERE task_id=?", (task_id,))
+            if saved["trash_name"] is None:
+                db.execute("DELETE FROM image_trash WHERE task_id=?", (task_id,))
+                return
+            if saved["phase"] != "restore":
+                entry = self.entry(task_id)
+                db.execute("UPDATE image_trash SET phase='restore',restore_name=? WHERE task_id=?",
+                           (entry["filename"], task_id))
+        self.finish_move(task_id)
+
+    def finish_move(self, task_id):
+        """Довести записанное намерение до согласованных SQLite и файлов."""
+        for _ in range(2):
+            with self.store.connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute("""SELECT m.*,b.phase,b.trash_name,b.restore_name FROM image_trash b
+                    JOIN managed_media m ON m.task_id=b.task_id AND m.artifact='image.png'
+                    WHERE b.task_id=? AND b.phase IN ('move','restore')""", (task_id,)).fetchone()
+                if not row:
+                    return
+                restore = row["phase"] == "restore"
+                column = "restore_name" if restore else "trash_name"
+                destination = row[column]
+                try:
+                    self.managed.move(row, destination, restore=restore)
+                except FileExistsError:
+                    db.execute(f"UPDATE image_trash SET {column}=? WHERE task_id=?",
+                               (self.managed.name(task_id, "image.png"), task_id))
+                    continue
+                if restore:
+                    db.execute("UPDATE managed_media SET filename=? WHERE task_id=? AND artifact='image.png'",
+                               (destination, task_id))
+                    if destination != row["filename"]:
+                        path = str(PureWindowsPath(row["windows_path"]) / "img" / destination)
+                        self.store._event(db, task_id, "media_save", {"paths": {"image.png": path}})
+                    db.execute("DELETE FROM image_trash WHERE task_id=?", (task_id,))
+                else:
+                    db.execute("UPDATE image_trash SET phase=NULL WHERE task_id=?", (task_id,))
+                return
+        raise FileExistsError("Имя файла в корзине занято")
 
     @staticmethod
     def expiry(deleted_at):
@@ -86,17 +142,19 @@ class ImageTrash:
 
     def list(self, project_id):
         with self.store.connection() as db:
-            rows = db.execute("""SELECT t.id, t.request, b.deleted_at FROM image_trash b
-                JOIN tasks t ON t.id=b.task_id WHERE t.project_id IS ? AND b.deleted_at > ?
+            rows = db.execute("""SELECT t.id, t.request, b.deleted_at,b.trash_name FROM image_trash b
+                JOIN tasks t ON t.id=b.task_id WHERE t.project_id IS ? AND b.deleted_at > ? AND b.phase IS NULL
                 ORDER BY b.deleted_at DESC, t.id DESC""", (project_id, stamp(self.now() - RETENTION))).fetchall()
         return [{**dict(row), "expires_at": stamp(self.expiry(row["deleted_at"]))}
-                for row in rows if self.exists(row["id"])]
+                for row in rows if self.exists(row["id"], trash_name=row["trash_name"])]
 
     def thumbnail(self, task_id, limit):
         with self.store.connection() as db:
-            row = db.execute("SELECT deleted_at FROM image_trash WHERE task_id=?", (task_id,)).fetchone()
-            if not row or self.expiry(row["deleted_at"]) <= self.now():
+            row = db.execute("SELECT * FROM image_trash WHERE task_id=?", (task_id,)).fetchone()
+            if not row or row["phase"] or self.expiry(row["deleted_at"]) <= self.now():
                 raise KeyError(task_id)
+            if row["trash_name"]:
+                return self.managed.read(self.entry(task_id), limit, trash=True, filename=row["trash_name"])
             with self.media_directory(task_id) as directory:
                 if not self.regular_file(directory, "image.png"):
                     raise KeyError(task_id)
@@ -106,6 +164,11 @@ class ImageTrash:
 
     def purge(self):
         """Удалять только просроченное. Незавершённую операцию можно повторить."""
+        with self.store.connection() as db:
+            pending = db.execute("SELECT task_id FROM image_trash WHERE phase IS NOT NULL").fetchall()
+        for row in pending:
+            with suppress(OSError, ProjectPathError):
+                self.finish_move(row["task_id"])
         cutoff = stamp(self.now() - RETENTION)
         with self.store.connection() as db:
             expired = db.execute("SELECT task_id FROM image_trash WHERE deleted_at<=?", (cutoff,)).fetchall()
@@ -114,14 +177,19 @@ class ImageTrash:
             task_id = row["task_id"]
             with self.store.connection() as db:
                 db.execute("BEGIN IMMEDIATE")
-                if not db.execute("SELECT 1 FROM image_trash WHERE task_id=? AND deleted_at<=?",
-                                  (task_id, cutoff)).fetchone():
+                item = db.execute("SELECT * FROM image_trash WHERE task_id=? AND deleted_at<=? AND phase IS NULL",
+                                  (task_id, cutoff)).fetchone()
+                if not item:
                     continue
                 try:
+                    if item["trash_name"]:
+                        entry = self.entry(task_id)
+                        self.managed.unlink(entry, trash=True, filename=item["trash_name"])
                     self.unlink_owned(task_id)
-                except OSError:
+                except (OSError, ProjectPathError):
                     # Запись сохраняет задачу и срок даже при частичном удалении.
                     continue
+                db.execute("DELETE FROM managed_media WHERE task_id=? AND artifact='image.png'", (task_id,))
                 db.execute("DELETE FROM image_trash WHERE task_id=?", (task_id,))
                 removed += 1
         return removed

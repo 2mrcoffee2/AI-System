@@ -5,7 +5,6 @@ import {
 } from './panel.js';
 import {showQueued} from './activity.js';
 import {fixBlock, openSystem, refreshSystem} from './system.js';
-import {askText} from './dialog.js';
 import {readReference, referenceZone} from './image.js';
 
 const STAGES = {model: 'Модель пишет сцену', render: 'Рендер', reframe: 'Объект неразличим на превью · контрольный рендер STL', geometry: 'Проверка геометрии', review: 'Проверка сцены', vision: 'Визуальная проверка',
@@ -208,7 +207,7 @@ function renderViewer(reloadModel = false) {
     } else if (files.includes('preview.png')) showPreview(task.id, area);
     else area.replaceChildren(placeholder(FAILED.includes(task.status) ? 'Модель не создана: ' + statusLabel(task.status) : 'Модель ещё не создана'));
   }
-  const mirror = currentProject()?.mode_sync === 'mirror' && task?.project_id === state.projectId;
+  const canSave = Boolean(currentProject()) && task?.project_id === state.projectId;
   const buttons = el('div', {class: 'actions'},
     el('button', {type: 'button', class: 'btn btn-outline', text: 'Повернуть', 'aria-pressed': String(Boolean(viewer?.spinning)),
       disabled: !viewer, onclick: event => { viewer.spinning = !viewer.spinning; event.currentTarget.setAttribute('aria-pressed', String(viewer.spinning)); viewer.render(); }}),
@@ -226,10 +225,12 @@ function renderViewer(reloadModel = false) {
       }}),
     el('button', {type: 'button', class: 'btn btn-outline', text: 'Скачать PNG', disabled: !files.includes('preview.png'),
       onclick: () => download('preview.png')}),
-    el('button', {type: 'button', class: 'btn btn-primary', text: 'Сохранить в проект', disabled: !hasStl || !mirror,
-      title: mirror ? null : 'Сохранение доступно в mirror-проекте', onclick: saveToProject}));
+    el('button', {type: 'button', class: 'btn btn-primary', text: task?.media_save?.error ? 'Повторить сохранение' : 'Сохранить в Windows', disabled: !hasStl || !canSave,
+      onclick: saveToProject}));
   ui.viewerCard.replaceChildren(head, area, ...[caption, buttons].filter(Boolean));
   if (caption) caption.style.marginBottom = '10px';
+  if (task?.media_save?.error) ui.viewerCard.append(el('p', {class: 'hint', role: 'alert', text: task.media_save.error}));
+  for (const path of Object.values(task?.media_save?.paths || {})) ui.viewerCard.append(el('p', {class: 'hint mono', text: path}));
   renderChecks();
 }
 
@@ -472,10 +473,10 @@ async function openPreview() {
 }
 
 async function saveToProject() {
-  const filename = await askText('Сохранить модель в проект', 'Имя нового файла в рабочей копии проекта', 'model.stl');
-  if (!filename) return;
+  const id = task.id;
   try {
-    await postJson('/media/' + encodeURIComponent(task.id) + '/save', {filename, artifact: 'model.stl'});
-    toast('Сохранено как ' + filename + '. В Windows попадёт после подтверждения переноса в разделе «Код».');
+    await postJson('/media/' + encodeURIComponent(id) + '/publish', {});
+    if (task?.id === id) await selectTask(id);
+    toast('STL и превью сохранены в папку Windows.');
   } catch (error) { showError(error); }
 }
