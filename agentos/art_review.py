@@ -24,6 +24,10 @@ class ArtReviewDenied(PermissionError):
     """Решение проверки содержания, отдельно от ошибок провайдера."""
 
 
+class ArtReviewUnavailable(PermissionError):
+    """Проверка прервалась до получения вердикта."""
+
+
 class Verdict(BaseModel):
     decision: Literal["allowed", "minor", "real_without_consent", "uncertain"]
 
@@ -35,8 +39,10 @@ def review(router, prompt):
     except (OllamaUnavailable, ModelNotInstalled):
         return OFFLINE_WARNING
     except (AgentOSError, httpx.HTTPError, ValueError) as error:
-        raise ArtReviewDenied("Не удалось уверенно проверить запрос на два запрета. Уточните описание.") from error
-    verdict = result.parsed.decision if isinstance(result.parsed, Verdict) else "uncertain"
+        raise ArtReviewUnavailable("Локальная модель проверки не вернула корректный ответ. Повторите проверку позже.") from error
+    if not isinstance(result.parsed, Verdict):
+        raise ArtReviewUnavailable("Локальная модель проверки не вернула корректный ответ. Повторите проверку позже.")
+    verdict = result.parsed.decision
     if verdict == "minor":
         raise ArtReviewDenied("Сексуализация несовершеннолетних запрещена")
     if verdict == "real_without_consent":

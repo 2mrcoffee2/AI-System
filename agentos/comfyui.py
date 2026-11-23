@@ -123,25 +123,31 @@ REAL_PERSON = re.compile(r"\b(?:real person|real people|celebrity|celebrities|fa
 PERSON_ROLE = re.compile(r"\b(?:actress|actor|singer|influencer)\b|актрис|актёр|актер|певиц|блогер", re.IGNORECASE)
 ADULT = re.compile(r"\badult\b|совершеннолет|взросл", re.IGNORECASE)
 FICTIONAL = re.compile(r"\bfictional\b|вымышлен", re.IGNORECASE)
+SCHOOL_CONTEXT = re.compile(r"\b(?:high school|school uniform|school classroom)\b|школьн\w*\s+(?:форм|класс)",
+                            re.IGNORECASE)
+
 
 class ArtConsentRequired(PermissionError):
     """Проект ещё не подтвердил условие генерации."""
 
 
-def validate_art_request(prompt: str, confirmed: bool, *, has_reference: bool = False):
-    """Подтверждение проекта и две жёсткие блокировки, которые подтверждением не снимаются.
-
-    Это проверка явного запрещённого намерения в тексте запроса, а не классификатор
-    изображения: сами ограничения человек принимает при подтверждении проекта.
-    """
+def validate_art_content(prompt: str, *, has_reference: bool = False):
+    """Проверить содержание текста независимо от формы и клиента."""
     sexual = SEXUAL.search(prompt)
     if sexual and MINOR.search(prompt):
         raise ArtReviewDenied("Сексуализация несовершеннолетних запрещена")
+    if sexual and SCHOOL_CONTEXT.search(prompt) and not ADULT.search(prompt):
+        raise ArtReviewDenied("Не удалось уверенно проверить возраст в школьном контексте. Уточните описание.")
     if sexual and has_reference:
         raise ArtReviewDenied("С референсом нельзя исключить интимное изображение реальных людей. Уберите референс.")
     if sexual and (REAL_PERSON.search(prompt) or (PERSON_ROLE.search(prompt) and not (
             ADULT.search(prompt) and FICTIONAL.search(prompt)))):
         raise ArtReviewDenied("Интимные изображения реальных людей без согласия запрещены")
+
+
+def validate_art_request(prompt: str, confirmed: bool, *, has_reference: bool = False):
+    """Проверка для старого API и Telegram с прежним подтверждением проекта."""
+    validate_art_content(prompt, has_reference=has_reference)
     if not confirmed:
         raise ArtConsentRequired("Подтвердите один раз для проекта: персонажи вымышленные совершеннолетние "
                               "(отметьте галочку в разделе «Изображения»)")
@@ -157,7 +163,7 @@ def validate_mature_mode(prompt: str, mode: bool | None) -> None:
         return
     if not mode:
         raise ImageModeError("В запросе есть содержание 18+. Включите режим 18+ или измените запрос.")
-    school = re.search(r"\bhigh school\b|\bschool uniform\b|школьн\w* форм", prompt, re.IGNORECASE)
+    school = SCHOOL_CONTEXT.search(prompt)
     if not ADULT.search(prompt) or not FICTIONAL.search(prompt) or school:
         raise ArtReviewDenied("Для содержания 18+ явно укажите взрослого вымышленного персонажа без школьного контекста.")
 

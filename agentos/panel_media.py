@@ -19,7 +19,7 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 from . import stacks as stack_registry
-from .art_review import OFFLINE_WARNING, ArtReviewDenied, review
+from .art_review import OFFLINE_WARNING, ArtReviewDenied, ArtReviewUnavailable, review
 from .bitmaps import MAX_UPLOAD, decode_bitmap
 from .comfyui import (
     CYRILLIC,
@@ -31,6 +31,7 @@ from .comfyui import (
     chosen_preset,
     find_preset,
     prompt_with_prefix,
+    validate_art_content,
     validate_art_request,
     validate_mature_mode,
 )
@@ -178,12 +179,14 @@ class PanelMedia:
         return Workspace(self.worker.data_dir / "runs" / task_id / "media")
 
     def check_art(self, prompt: str, project_id: str | None, adapter, has_reference: bool, *, legacy=True) -> None:
-        """Жёсткие блокировки — для любого генератора; подтверждение проекта — для локального ComfyUI."""
+        """Проверка содержания для всех провайдеров, подтверждение проекта для старого API ComfyUI."""
         from .art_consent import ArtConsent
 
-        needs_consent = legacy and hasattr(adapter, "generate_job")
-        confirmed = ArtConsent(self.worker.store).confirmed(project_id) if needs_consent else True
-        validate_art_request(prompt, confirmed, has_reference=has_reference)
+        if legacy and hasattr(adapter, "generate_job"):
+            validate_art_request(prompt, ArtConsent(self.worker.store).confirmed(project_id),
+                                 has_reference=has_reference)
+        else:
+            validate_art_content(prompt, has_reference=has_reference)
 
     def review_art(self, prompt, cancel=None, on_wait=None):
         router = self.worker.router
@@ -219,14 +222,14 @@ class PanelMedia:
     def compose(self, value: ComposeImageInput) -> dict:
         if not value.description.strip():
             raise ValueError("Введите описание изображения")
-        validate_art_request(value.description, True)
+        validate_art_content(value.description)
         validate_mature_mode(value.description, value.mature_mode)
         tags = self.write_image_tags(value.description)
         presets = self.worker.router.cfg.comfyui.presets
         preset = (chosen_preset(value.preset, value.checkpoint, presets) if value.preset
                   else find_preset(value.checkpoint, presets))
         prompt = prompt_with_prefix(tags, preset)
-        validate_art_request(prompt, True)
+        validate_art_content(prompt)
         validate_mature_mode(value.description + "\n" + prompt, value.mature_mode)
         warning = self.review_art("\n".join(dict.fromkeys((value.description, prompt))))
         if len(prompt) > 4000:
@@ -240,14 +243,14 @@ class PanelMedia:
                 "width": options.get("width", 1024), "height": options.get("height", 1024),
                 "steps": options.get("steps", 25), "safety_warning": warning}
 
-    def prepare_comfy(self, prompt, description, options, adapter, project_id, mature_mode):
+    def prepare_comfy(self, prompt, description, options, adapter, project_id, mature_mode, *, legacy=True):
         """Подготовить текст перед сохранением задачи и её параметров."""
         negative = options.get("negative_prompt", "")
         if not isinstance(negative, str):
             raise TypeError("Отрицательный запрос должен быть текстом")
         prompt, description = prompt.strip(), description.strip()
         if CYRILLIC.search(prompt) or not prompt:
-            description = description or prompt
+            description = (description or prompt) if legacy else (prompt or description)
             if not description:
                 raise ValueError("Введите описание изображения")
             composed = self.compose(ComposeImageInput(project_id=project_id, description=description,
@@ -260,7 +263,7 @@ class PanelMedia:
         selected = adapter.validate(options)
         preset = next((item for item in adapter.presets if item.name == selected["preset"]), None)
         prompt = prompt_with_prefix(prompt, preset)
-        validate_art_request(prompt, True)
+        validate_art_content(prompt)
         validate_mature_mode(description + "\n" + prompt, mature_mode)
         self.require_clip_language(prompt, selected["negative_prompt"])
         return prompt, description, selected
@@ -295,7 +298,7 @@ class PanelMedia:
         adapter = require_provider(
             self.providers, job["provider"], cloud_enabled=self.worker.router.cfg.cloud.enabled,
             privacy=project["privacy"] if project else "confidential",
-            confirmed=job["confirmed"], reference=reference,
+            confirmed=job.get("confirmed", False), reference=reference,
         )
         if adapter.external and scan(job["prompt"], self.worker.router.cfg.projects.sensitive_terms):
             raise PermissionError("Проверка приватности обнаружила чувствительный текст запроса")
@@ -334,6 +337,9 @@ class PanelMedia:
                     self.event(task_id, "stage", {"stage": "gpu_wait", "reason": reason})
 
                 warning = self.review_art(review_text, cancel, on_wait=wait)
+            except ArtReviewUnavailable as error:
+                self.event(task_id, "art_review", {"unavailable": str(error)})
+                raise
             except PermissionError as error:
                 self.event(task_id, "art_review", {"blocked": str(error)})
                 raise
@@ -678,6 +684,8 @@ def media_routes(worker, authorize):
         project(value.project_id)
         try:
             return media.compose(value)
+        except ArtReviewUnavailable as error:
+            return JSONResponse({"code": "review_unavailable", "detail": str(error)}, status_code=503)
         except ArtReviewDenied as error:
             return JSONResponse({"code": "content_review", "detail": str(error)}, status_code=403)
         except ImageModeError as error:
@@ -711,11 +719,12 @@ def media_routes(worker, authorize):
             adapter = await run_in_threadpool(media.image_provider, value.model_dump(), selected_project, reference)
             media.check_art(value.prompt, value.project_id, adapter, reference is not None, legacy=legacy)
 
-            validate_art_request(value.description + "\n" + value.prompt, True, has_reference=reference is not None)
+            validate_art_content(value.description + "\n" + value.prompt, has_reference=reference is not None)
             validate_mature_mode(value.description + "\n" + value.prompt, value.mature_mode)
             if isinstance(adapter, ComfyUIProvider):
                 value.prompt, value.description, value.options = await run_in_threadpool(
-                    media.prepare_comfy, value.prompt, value.description, value.options, adapter, value.project_id, value.mature_mode)
+                    media.prepare_comfy, value.prompt, value.description, value.options, adapter, value.project_id, value.mature_mode,
+                    legacy=legacy)
                 media.check_art(value.prompt, value.project_id, adapter, reference is not None, legacy=legacy)
             elif not value.prompt.strip():
                 raise ValueError("Введите запрос изображения")
@@ -730,6 +739,8 @@ def media_routes(worker, authorize):
                                  "detail": str(error)}, status_code=503)
         except ArtConsentRequired as error:
             return JSONResponse({"code": "consent_required", "detail": str(error)}, status_code=403)
+        except ArtReviewUnavailable as error:
+            return JSONResponse({"code": "review_unavailable", "detail": str(error)}, status_code=503)
         except ArtReviewDenied as error:
             return JSONResponse({"code": "content_review", "detail": str(error)}, status_code=403)
         except ImageModeError as error:
@@ -738,12 +749,18 @@ def media_routes(worker, authorize):
             raise HTTPException(403, str(error)) from error
         except (ValueError, TypeError) as error:
             raise HTTPException(422, str(error)) from error
-        snapshot = {"panel_generation": not legacy, "destination": adapter.destination,
-                    "mode_snapshot": legacy and value.mature_mode is not None}
+        snapshot = {"panel_generation": not legacy, "destination": adapter.destination}
+        if legacy:
+            snapshot["mode_snapshot"] = value.mature_mode is not None
+        excluded = {"prompt", "project_id", "reference", "mime"}
+        if not legacy:
+            excluded.update({"adult_fictional", "mature_mode"})
+            if not adapter.external:
+                excluded.add("confirmed")
         if selected_project and not legacy:
             snapshot["windows_path"] = selected_project["windows_path"]
         if value.series == 1:
-            options = value.model_dump(exclude={"prompt", "project_id", "reference", "mime"})
+            options = value.model_dump(exclude=excluded)
             return {"id": worker.enqueue(value.prompt, "", value.project_id, "image", {**options, **snapshot}, reference)}
         if "seed" not in value.options:
             raise HTTPException(422, "Серия поддерживается только для провайдера с seed (ComfyUI)")
@@ -752,7 +769,7 @@ def media_routes(worker, authorize):
             frame = value.model_copy(deep=True)
             frame.options = {**value.options, "seed": (base + index) % (2**53)}
             frame_options = {"series_id": series_id, "series_index": index, "series_size": value.series}
-            options = frame.model_dump(exclude={"prompt", "project_id", "reference", "mime"})
+            options = frame.model_dump(exclude=excluded)
             options.update(frame_options, **snapshot)
             ids.append(worker.enqueue(frame.prompt, "", frame.project_id, "image", options, reference))
         return {"id": ids[0], "ids": ids, "series_id": series_id}

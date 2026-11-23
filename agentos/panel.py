@@ -34,7 +34,7 @@ from fastapi.responses import (
 from pydantic import BaseModel, Field
 
 from . import stacks
-from .art_review import ArtReviewDenied
+from .art_review import ArtReviewDenied, ArtReviewUnavailable
 from .comfyui import ImageModeError
 from .conversations import History, fingerprint
 from .engine import HANDLED_ERRORS, ApprovalPending, TaskService
@@ -613,6 +613,8 @@ class PanelWorker:
                         code, message = "image_save", str(error)
                     elif isinstance(error, ImageModeError):
                         code, message = "image_mode", str(error)
+                    elif isinstance(error, ArtReviewUnavailable):
+                        code, message = "review_unavailable", str(error)
                     elif isinstance(error, ArtReviewDenied):
                         code, message = "content_review", str(error)
                     elif isinstance(error, LookupError) or (self.media.latest(task_id, "stage") or {}).get("stage") == "generate":

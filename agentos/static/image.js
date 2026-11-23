@@ -401,7 +401,7 @@ async function compose(generate) {
     }
   } catch (error) {
     if (version === composeVersion && project === state.projectId) {
-      ui.composeStatus.textContent = error.status === 503
+      ui.composeStatus.textContent = error.status === 503 && error.code !== 'review_unavailable'
         ? error.message + ' Введите запрос на английском вручную.' : error.message;
       if (generate) toast(ui.composeStatus.textContent, 'error');
     }
@@ -445,7 +445,7 @@ async function enqueueSeries(current, prompt, base, count, firstSeed, descriptio
   updateSubmit();
   try {
     const options = current.id === 'comfyui' ? {...base, seed: firstSeed === null ? randomSeed() : firstSeed} : {};
-    const created = await postJson('/images/generate', {provider: current.id, confirmed: Boolean(current.external), prompt, options,
+    const created = await postJson('/images/generate', {provider: current.id, ...(current.external ? {confirmed: true} : {}), prompt, options,
       project_id: project, description, series: current.id === 'comfyui' ? count : 1});
     toast(count > 1 ? 'Серия из ' + count + ' кадров поставлена в очередь' : 'Кадр поставлен в очередь');
     if (project === state.projectId) {
@@ -551,7 +551,7 @@ function renderGallery() {
     params?.negative_prompt ? el('p', {text: 'Отрицательный запрос: ' + params.negative_prompt}) : null,
     params ? el('pre', {text: JSON.stringify(params, null, 2)}) : null);
   const failure = current.media_save?.error || current.image_failure?.message || current.art_review?.blocked;
-  const stage = imageStages[current.current_action?.stage] || (current.art_review?.blocked ? imageStages.review : '');
+  const stage = imageStages[current.current_action?.stage] || ((current.art_review?.blocked || current.art_review?.unavailable) ? imageStages.review : '');
   const path = current.media_save?.paths?.['image.png'];
   ui.gallery.replaceChildren(head, grid, buttons, ...[(stage && (failure || ACTIVE.includes(current.status))) ? el('p', {class: 'hint', role: 'status', text: stage}) : null,
     path ? el('p', {class: 'hint mono', text: path}) : null,

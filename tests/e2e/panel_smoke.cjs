@@ -505,6 +505,7 @@ async function main() {
   const buttonBody = byClick.request().postDataJSON(), keyBody = byKey.request().postDataJSON();
   delete buttonBody.options.seed; delete keyBody.options.seed;
   check(buttonBody.prompt === 'red ceramic mug' && buttonBody.series === 1 && buttonBody.description === ''
+    && !['confirmed', 'mature_mode', 'adult_fictional'].some(name => Object.hasOwn(buttonBody, name))
     && JSON.stringify(buttonBody) === JSON.stringify(keyBody), 'клик и Ctrl+Enter используют нижнее поле и создают по кадру');
   await openOptions(page);
   await description.fill('портрет рыцаря в доспехах');
