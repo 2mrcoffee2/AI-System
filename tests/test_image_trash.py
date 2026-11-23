@@ -67,6 +67,9 @@ def test_trash_restores_project_series_and_identical_bytes(image_panel, tmp_path
     assert get("/images/trash").json() == []
     row, = get(trash).json()
     assert row["id"] == task and datetime.fromisoformat(row["deleted_at"]) == INITIAL
+    assert (row["project_id"], row["original_name"], row["seed"], row["series_id"]) == (
+        "project", worker.media.managed.entry(task, "image.png")["filename"], 10, "sample-series",
+    )
     assert datetime.fromisoformat(row["expires_at"]) == INITIAL + RETENTION
     preview = get(f"/images/trash/{task}/thumbnail")
     assert preview.status_code == 200
@@ -75,6 +78,7 @@ def test_trash_restores_project_series_and_identical_bytes(image_panel, tmp_path
     clock[0] += RETENTION - timedelta(seconds=1)
     assert client.delete(resource, headers=HEADERS).status_code == 200
     assert get(trash).json() == [row]  # повторный DELETE срока не меняет
+    assert client.post(restore, headers=HEADERS).status_code == 200
     assert client.post(restore, headers=HEADERS).status_code == 200
     assert active() == {task, neighbor}
     assert get(resource).content == original_bytes

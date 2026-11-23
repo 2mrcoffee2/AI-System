@@ -726,7 +726,7 @@ function trashItem(item, version) {
 async function remove(item) {
   const project = state.projectId;
   if (!await confirmAction('Удаление кадра',
-    'Переместить кадр в корзину на 30 дней? Копия, сохранённая в проекте, останется.')) return;
+    'Переместить кадр в корзину на 30 дней?')) return;
   try {
     await api('/media/' + encodeURIComponent(item.id) + '/image.png', {method: 'DELETE'});
     if (state.projectId !== project) return;

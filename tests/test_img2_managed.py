@@ -232,3 +232,37 @@ def test_restart_finishes_recorded_bytes_and_legacy_frame_without_duplicates(ima
         route = "/images/gallery?project_id=project"
         assert {row["id"] for row in restarted.get(route, headers=HEADERS).json()} == {task, legacy}
         assert worker.media.managed.entry(legacy, "image.png") == legacy_entry
+
+
+def test_trash_retains_shared_path_until_last_reference(image_panel, monkeypatch, tmp_path):
+    app, client = image_panel()
+    root = project(app, tmp_path)
+    worker = app.state.worker
+    media = worker.media.managed
+    trash = worker.media.trash
+    monkeypatch.setattr(media, "root", lambda _: root)
+    now = [datetime(2026, 1, 1, tzinfo=UTC)]
+    trash.now = lambda: now[0]
+    first, source = make_frame(worker, 1, project_id="project", series_index=0)
+    second, _ = make_frame(worker, 1, project_id="project", series_index=1)
+    media.publish(first, r"D:\test", "image.png", source.read_bytes())
+    with worker.store.connection() as db:
+        db.execute("""INSERT INTO managed_media
+            SELECT ?,artifact,windows_path,folder,filename,digest,ready FROM managed_media WHERE task_id=?""",
+                   (second, first))
+
+    name = media.entry(first, "image.png")["filename"]
+    original = root / "img" / name
+    deleted = root / "img" / "trash" / name
+    assert client.delete(f"/media/{first}/image.png", headers=HEADERS).status_code == 200
+    assert original.is_file() and deleted.is_file()
+    assert client.get(f"/media/{second}/image.png", headers=HEADERS).content == source.read_bytes()
+    now[0] += timedelta(seconds=1)
+    assert client.delete(f"/media/{second}/image.png", headers=HEADERS).status_code == 200
+    assert not original.exists() and deleted.is_file()
+    now[0] += RETENTION - timedelta(seconds=1)
+    assert trash.purge() == 1 and deleted.is_file()
+    assert client.get(f"/images/trash/{second}/thumbnail", headers=HEADERS).status_code == 200
+    now[0] += timedelta(seconds=1)
+    assert trash.purge() == 1 and not deleted.exists()
+    assert trash.purge() == 0

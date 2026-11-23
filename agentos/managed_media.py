@@ -142,7 +142,7 @@ class ManagedMedia:
         with self.directory(row["windows_path"], row["folder"], trash=trash) as directory:
             return self.read_file(directory, filename or row["filename"], limit)
 
-    def move(self, row, target, *, restore=False):
+    def move(self, row, target, *, restore=False, keep_source=False):
         """Связать новое имя, затем убрать старое. Два имени одного inode — прерванное перемещение."""
         name = row["trash_name"] if restore else row["filename"]
         with (self.directory(row["windows_path"], "img", trash=restore) as source,
@@ -156,7 +156,8 @@ class ManagedMedia:
                     raise OSError("Управляемый файл изменён")
                 if not new:
                     os.link(name, target, src_dir_fd=source, dst_dir_fd=dest, follow_symlinks=False)
-                os.unlink(name, dir_fd=source)
+                if not keep_source:
+                    os.unlink(name, dir_fd=source)
             elif not new or not self.matches(dest, target, row["digest"]):
                 raise FileNotFoundError(name)
 

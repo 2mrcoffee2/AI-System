@@ -96,6 +96,11 @@ class ImageTrash:
             db.execute("BEGIN IMMEDIATE")
             saved = db.execute("SELECT * FROM image_trash WHERE task_id=?", (task_id,)).fetchone()
             if not saved:
+                restored = db.execute(
+                    "SELECT 1 FROM events WHERE task_id=? AND component='image_restored' LIMIT 1",
+                    (task_id,)).fetchone()
+                if restored and self.exists(task_id):
+                    return
                 raise KeyError(task_id)
             if saved["phase"] == "move" or (saved["phase"] != "restore" and self.expiry(saved["deleted_at"]) <= self.now()):
                 raise ValueError("Срок восстановления истёк или корзина ещё обрабатывает файл.")
@@ -103,12 +108,26 @@ class ImageTrash:
                 raise ValueError("Срок восстановления истёк или файл уже недоступен.")
             if saved["trash_name"] is None:
                 db.execute("DELETE FROM image_trash WHERE task_id=?", (task_id,))
+                self.store._event(db, task_id, "image_restored", {})
                 return
             if saved["phase"] != "restore":
                 entry = self.entry(task_id)
                 db.execute("UPDATE image_trash SET phase='restore',restore_name=? WHERE task_id=?",
                            (entry["filename"], task_id))
         self.finish_move(task_id)
+
+    @staticmethod
+    def shared_path(db, entry, name, *, trash):
+        """Другие записи могут ссылаться на то же имя в старой базе."""
+        return db.execute("""SELECT 1 FROM managed_media m
+            LEFT JOIN image_trash b ON b.task_id=m.task_id
+            WHERE m.task_id<>? AND m.artifact='image.png' AND m.ready=1
+              AND m.windows_path=? COLLATE NOCASE AND m.folder=?
+              AND (CASE WHEN ? THEN b.trash_name=? COLLATE NOCASE ELSE
+                  ((b.task_id IS NULL OR b.phase='move') AND m.filename=? COLLATE NOCASE)
+                  OR (b.phase='restore' AND b.restore_name=? COLLATE NOCASE) END)
+            LIMIT 1""", (entry["task_id"], entry["windows_path"], entry["folder"],
+                         trash, name, name, name)).fetchone() is not None
 
     def finish_move(self, task_id):
         """Довести записанное намерение до согласованных SQLite и файлов."""
@@ -124,7 +143,9 @@ class ImageTrash:
                 column = "restore_name" if restore else "trash_name"
                 destination = row[column]
                 try:
-                    self.managed.move(row, destination, restore=restore)
+                    source = row["trash_name"] if restore else row["filename"]
+                    shared = self.shared_path(db, row, source, trash=restore)
+                    self.managed.move(row, destination, restore=restore, keep_source=shared)
                 except FileExistsError:
                     db.execute(f"UPDATE image_trash SET {column}=? WHERE task_id=?",
                                (self.managed.name(task_id, "image.png"), task_id))
@@ -136,6 +157,7 @@ class ImageTrash:
                         path = str(PureWindowsPath(row["windows_path"]) / "img" / destination)
                         self.store._event(db, task_id, "media_save", {"paths": {"image.png": path}})
                     db.execute("DELETE FROM image_trash WHERE task_id=?", (task_id,))
+                    self.store._event(db, task_id, "image_restored", {})
                 else:
                     db.execute("UPDATE image_trash SET phase=NULL WHERE task_id=?", (task_id,))
                 return
@@ -147,8 +169,17 @@ class ImageTrash:
 
     def list(self, project_id):
         with self.store.connection() as db:
-            rows = db.execute("""SELECT t.id, t.request, b.deleted_at,b.trash_name FROM image_trash b
-                JOIN tasks t ON t.id=b.task_id WHERE t.project_id IS ? AND b.deleted_at > ? AND b.phase IS NULL
+            rows = db.execute("""SELECT t.id,t.request,t.project_id,b.deleted_at,b.trash_name,
+                COALESCE(m.filename,'image.png') AS original_name,
+                COALESCE(json_extract(j.options,'$.options.seed'),
+                    (SELECT json_extract(payload,'$.parameters.seed') FROM events
+                     WHERE task_id=t.id AND component='media_result' ORDER BY sequence DESC LIMIT 1)) AS seed,
+                json_extract(j.options,'$.series_id') AS series_id,
+                json_extract(j.options,'$.series_index') AS series_index
+                FROM image_trash b JOIN tasks t ON t.id=b.task_id
+                LEFT JOIN panel_jobs j ON t.id=j.task_id
+                LEFT JOIN managed_media m ON t.id=m.task_id AND m.artifact='image.png'
+                WHERE t.project_id IS ? AND b.deleted_at > ? AND b.phase IS NULL
                 ORDER BY b.deleted_at DESC, t.id DESC""", (project_id, stamp(self.now() - RETENTION))).fetchall()
         return [{**dict(row), "expires_at": stamp(self.expiry(row["deleted_at"]))}
                 for row in rows if self.exists(row["id"], trash_name=row["trash_name"])]
@@ -189,7 +220,11 @@ class ImageTrash:
                 try:
                     if item["trash_name"]:
                         entry = self.entry(task_id)
-                        self.managed.unlink(entry, trash=True, filename=item["trash_name"])
+                        if not entry:
+                            continue
+                        name = item["trash_name"]
+                        if not self.shared_path(db, entry, name, trash=True):
+                            self.managed.unlink(entry, trash=True, filename=name)
                     self.unlink_owned(task_id)
                 except (OSError, ProjectPathError):
                     # Запись сохраняет задачу и срок даже при частичном удалении.
