@@ -11,6 +11,7 @@ const MAX_REFERENCE = 2000000;
 const ui = {};
 let providers = [], gallery = [], selected = null, poll = null, galleryVersion = 0;
 let galleryError = "";
+let focusedFailure = null;
 const imageStages = {review: "Проверка запроса", gpu_wait: "Ожидание GPU", generate: "Генерация ComfyUI",
   prepare_result: "Подготовка PNG", save_result: "Сохранение в Windows"};
 const thumbs = new Map();
@@ -18,6 +19,12 @@ let trashVersion = 0;
 const trashThumbs = new Map();
 
 /* ---------- Общие помощники ---------- */
+
+export function checkReference(file) {
+  if (['image/png', 'image/jpeg'].includes(file.type) && file.size <= MAX_REFERENCE) return true;
+  toast('Нужен PNG или JPEG до 2 МБ', 'error');
+  return false;
+}
 
 /** Зона перетаскивания фото: PNG/JPEG до 2 МБ, превью и «Убрать фото». */
 export function referenceZone(prefix, text) {
@@ -31,16 +38,16 @@ export function referenceZone(prefix, text) {
   const clear = () => {
     if (url) URL.revokeObjectURL(url);
     file = null; url = null; input.value = '';
+    input.dispatchEvent(new CustomEvent('agentos-reference', {bubbles: true, detail: null}));
     preview.hidden = true; preview.removeAttribute('src'); remove.hidden = true; label.textContent = enabled ? text : disabledText;
   };
   const take = candidate => {
-    if (!candidate) return;
-    if (!['image/png', 'image/jpeg'].includes(candidate.type) || candidate.size > MAX_REFERENCE) {
-      toast('Нужен PNG или JPEG до 2 МБ', 'error'); return;
-    }
+    if (!candidate || !enabled) return;
+    if (!checkReference(candidate)) return;
     clear();
     file = candidate; url = URL.createObjectURL(candidate);
     preview.src = url; preview.hidden = false; remove.hidden = false; label.textContent = candidate.name;
+    input.dispatchEvent(new CustomEvent('agentos-reference', {bubbles: true, detail: {name: file.name, url}}));
   };
   const pick = () => { if (enabled) input.click(); };
   zone.addEventListener('click', pick);
@@ -54,6 +61,7 @@ export function referenceZone(prefix, text) {
     node: el('div', {class: 'field'}, el('span', {class: 'field-label', text: 'Фото-референс (необязательно)'}), zone, input, remove),
     get file() { return file; },
     clear,
+    take,
     setEnabled(value, reason) {
       enabled = value; disabledText = reason || '';
       input.disabled = !value;
@@ -99,7 +107,7 @@ export function mount(form, work) {
     if (state.section === 'image') { loadProviders(); }
   });
   on('connected', () => { if (state.section === 'image') loadProviders(); });
-  on('open-task', detail => { if (detail.kind === 'image') { selected = detail.id; recordDraft('image'); loadGallery(); } });
+  on('open-task', detail => { if (detail.kind === 'image') { focusedFailure = null; selected = detail.id; recordDraft('image'); loadGallery(); } });
   document.addEventListener('agentos-system', () => { if (state.section === 'image') renderFormState(); });
 }
 
@@ -111,6 +119,7 @@ export function resetDraft() {
   composing = false;
   clearInterval(poll);
   gallery = []; selected = null;
+  focusedFailure = null;
   galleryError = "";
   for (const url of thumbs.values()) URL.revokeObjectURL(url);
   thumbs.clear();
@@ -449,6 +458,7 @@ async function enqueueSeries(current, prompt, base, count, firstSeed, descriptio
       project_id: project, description, series: current.id === 'comfyui' ? count : 1});
     toast(count > 1 ? 'Серия из ' + count + ' кадров поставлена в очередь' : 'Кадр поставлен в очередь');
     if (project === state.projectId) {
+      focusedFailure = null;
       selected = created.id;
       recordDraft('image');
     }
@@ -481,7 +491,10 @@ async function loadGallery() {
     })));
     if (version !== galleryVersion || project !== state.projectId) return;
     keepPolling ||= detailPending;
-    gallery = details.filter(item => item.kind === 'image' && (item.project_id || null) === project && (item.status !== 'done' || hasImage(item)));
+    const sameProject = details.filter(item => item.kind === 'image' && (item.project_id || null) === project);
+    gallery = sameProject.filter(item => ACTIVE.includes(item.status) || hasImage(item) || item.can_retry_save);
+    const failure = sameProject.find(item => item.id === selected && !gallery.includes(item) && imageFailure(item));
+    if (failure) focusedFailure = failure;
     galleryError = "";
     for (const id of [...thumbs.keys()]) if (!gallery.some(item => item.id === id)) { URL.revokeObjectURL(thumbs.get(id)); thumbs.delete(id); }
     renderGallery();
@@ -514,13 +527,13 @@ function renderGallery() {
     }});
   const head = el('div', {class: 'card-head gallery-head'}, title, el('div', {class: 'actions'}, count, trash));
   if (galleryError) {
-    ui.bubble.hidden = true;
+    renderImageBubble();
     ui.gallery.replaceChildren(head, el('p', {class: 'hint', role: 'alert', text: galleryError}),
       el('button', {type: 'button', class: 'btn btn-outline', text: 'Повторить загрузку', onclick: loadGallery}));
     return;
   }
   if (!gallery.length) {
-    ui.bubble.hidden = true;
+    renderImageBubble();
     ui.gallery.replaceChildren(head, el('p', {class: 'empty', text: state.connected
       ? 'Галерея пуста. Опишите изображение внизу и нажмите «Отправить».' : 'Подключитесь к панели, чтобы увидеть галерею.'}));
     return;
@@ -528,8 +541,7 @@ function renderGallery() {
   if (!gallery.some(item => item.id === selected)) selected = (gallery.find(hasImage) || gallery[0]).id;
   const grid = el('div', {class: 'gallery'}, gallery.map(tile));
   const current = gallery.find(item => item.id === selected);
-  ui.bubble.hidden = false;
-  ui.bubble.textContent = current.request;
+  renderImageBubble(current);
   const can = hasImage(current);
   const canSave = current.project_id === state.projectId && Boolean(currentProject()) && (can || current.media_save?.error);
   const series = current.series;
@@ -566,6 +578,13 @@ function renderGallery() {
     path ? el('p', {class: 'hint mono', text: path}) : null,
     failure ? el('p', {class: 'hint', role: 'status', text: failure}) : null, current.art_review?.warning
     ? el('p', {class: 'hint', text: current.art_review.warning}) : null, details, extras].filter(Boolean));
+}
+
+function renderImageBubble(current) {
+  ui.bubble.hidden = !focusedFailure && !current;
+  ui.bubble.textContent = focusedFailure
+    ? focusedFailure.request + ' · ' + imageFailure(focusedFailure)
+    : current?.request || '';
 }
 
 function imageFailure(item) {
@@ -610,7 +629,7 @@ function tile(item) {
     frame.append(el('span', {class: 'hint', text: item.status === 'done' ? 'файл удалён' : statusLabel(item.status)}));
   }
   return el('button', {type: 'button', class: 'tile', 'aria-pressed': String(item.id === selected),
-    'aria-label': item.request.slice(0, 80) + ' · ' + caption, onclick: () => { selected = item.id; recordDraft('image'); renderGallery(); }},
+    'aria-label': item.request.slice(0, 80) + ' · ' + caption, onclick: () => { focusedFailure = null; selected = item.id; recordDraft('image'); renderGallery(); }},
   frame, el('span', {class: 'tile-caption', text: caption}));
 }
 

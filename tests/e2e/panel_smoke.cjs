@@ -79,7 +79,7 @@ const imageTasks = [
   {id: 'img2', request: 'Рыцарь в доспехах, масляная живопись', status: 'done', created: now, project_id: 'game', kind: 'image', media_result: {status: 'done', files: ['image.png'], provider: 'comfyui', parameters: {seed: 418231}}},
   {id: 'img3', request: 'Рыцарь в доспехах, масляная живопись', status: 'running', created: now, project_id: 'game', kind: 'image', media_result: null, current_action: {stage: 'generate'}},
 ];
-const timedOutFrame = {...imageTasks[2], status: 'failed',
+const timedOutFrame = {...imageTasks[2], request: 'Отказ проверки изображения', status: 'failed',
   image_failure: {code: 'review_unavailable', message: 'Проверяющая модель не ответила вовремя.'}};
 const frames = w => w.completeFrame ? [...imageTasks.slice(0, 2), {
   ...imageTasks[2], status: 'done', media_result: {status: 'done', files: ['image.png'], parameters: {seed: 418232}},
@@ -195,7 +195,7 @@ async function handle(route, w) {
   if (p === '/tasks' && method === 'GET') {
     if (kind === 'code' && project === 'shop') return json(route, url.searchParams.get('status') === 'done' ? [] : [codeTask(w)]);
     if (kind === 'code' && project === 'game' && w.created) return json(route, [w.created]);
-    if (kind === 'image' && project === 'game') return json(route, imageTasks);
+    if (kind === 'image' && project === 'game') return json(route, frames(w));
     if (kind === 'scene' && project === 'printer') return json(route, w.secondScene ? [sceneTask, secondScene] : [sceneTask]);
     return json(route, []);
   }
@@ -258,7 +258,7 @@ async function handle(route, w) {
       {prompt: 'старый маяк в тумане', provider: 'comfyui', count: 2, last_used: now,
         options: {checkpoint: 'sdxl_base.safetensors', width: 1024, height: 1024, steps: 30, sampler: 'euler', negative_prompt: 'люди'}}]});
   }
-  if (p === '/scene/capabilities') return json(route, {docker_image: 'agentos-sandbox:3d', image_available: true, coder: true, critic: true, vision: false});
+  if (p === '/scene/capabilities') return json(route, {docker_image: 'agentos-sandbox:3d', image_available: true, coder: true, critic: true, vision: Boolean(w.sceneVision)});
   if (p === '/images/providers' && w.dialogCases) return json(route, {providers: [
     {id: 'external-test', name: 'Внешний тестовый сервис', destination: 'images.example.test', external: true, available: true},
   ]});
@@ -501,8 +501,13 @@ async function main() {
   w.completeFrame = false;
   w.reviewTimeout = true;
   await page.reload();
-  await page.locator('.gallery .tile-caption').filter({hasText: 'Проверяющая модель не ответила вовремя'}).waitFor();
-  check(true, 'после F5 карточка показывает сохранённую причину сбоя проверки');
+  await page.getByText('seed 418230').waitFor();
+  check(await page.locator('.gallery .tile').count() === 2, 'после F5 галерея скрывает отказ без PNG');
+  await openQueue(page);
+  await page.locator('#open-history').click();
+  await page.locator('#history-dialog .open').filter({hasText: timedOutFrame.request}).click();
+  await page.locator('.task-bubble').filter({hasText: 'Проверяющая модель не ответила вовремя'}).waitFor();
+  check(true, 'причина скрытого из галереи отказа доступна из истории');
   w.reviewTimeout = false;
   await page.reload();
   await page.getByText('seed 418230').waitFor();
@@ -611,6 +616,34 @@ async function main() {
     async () => check(false, 'Three.js отрисовал canvas: ' + await page.locator('.viewer').innerText()));
   check((await text()).includes('модель не установлена'), 'vision не готова отмечена');
   check((await text()).includes('Только геометрическая проверка'), 'статус geometry_only виден в проверках 3D');
+  w.sceneVision = true;
+  await page.getByRole('button', {name: 'Код', exact: true}).click();
+  await page.getByRole('button', {name: '3D', exact: true}).click();
+  await page.waitForFunction(() => !document.querySelector('#scene-reference').disabled);
+  const dropPhoto = (name, type) => page.locator('#scene-prompt').evaluate((target, file) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([new Uint8Array(file.bytes)], file.name, {type: file.type}));
+    target.dispatchEvent(new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer}));
+  }, {name, type, bytes: [...PNG]});
+  const uploadsBefore = w.calls.filter(call => call === 'POST /scene/tasks').length;
+  await dropPhoto('first.png', 'image/png');
+  await page.locator('.composer-attachment').getByText('first.png').waitFor();
+  check(w.calls.filter(call => call === 'POST /scene/tasks').length === uploadsBefore, 'перетаскивание прикрепляет фото без отправки');
+  await dropPhoto('text.txt', 'text/plain');
+  await page.getByText('Нужен PNG или JPEG до 2 МБ').waitFor();
+  check(await page.locator('.composer-attachment').getByText('first.png').isVisible(), 'неподдерживаемый файл сохраняет прикреплённое фото');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'),
+    page.getByRole('button', {name: 'Прикрепить фото'}).click()]);
+  await chooser.setFiles({name: 'second.png', mimeType: 'image/png', buffer: PNG});
+  await page.locator('.composer-attachment').getByText('second.png').waitFor();
+  check(await page.locator('#options-scene .dropzone').getByText('second.png').isVisible(), 'выбор фото и параметры показывают одно вложение');
+  await page.getByRole('button', {name: 'Убрать вложение'}).click();
+  check(!await page.locator('.composer-attachment').isVisible(), 'удаление очищает вложение черновика');
+  await dropPhoto('before-switch.png', 'image/png');
+  await choose(/game-assets/, 'game-assets');
+  check(!await page.locator('.composer-attachment').isVisible(), 'смена проекта очищает вложение черновика');
+  await choose(/printer-parts/, 'printer-parts');
+  await page.locator('.viewer canvas').waitFor();
   const previewButton = page.getByRole('button', {name: 'Показать PNG'});
   await previewButton.click();
   const preview = page.locator('.preview-dialog');

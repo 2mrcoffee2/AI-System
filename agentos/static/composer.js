@@ -1,5 +1,6 @@
 // Нижняя форма использует уже смонтированные поля и штатные обработчики разделов.
 import {el, icon, on, recordDraft, setSection, state} from './panel.js';
+import {checkReference} from './image.js';
 
 const modes = [
   ['auto', 'Авто', 'spark'], ['code', 'Код', 'code'],
@@ -128,6 +129,37 @@ export function mountComposer(root, sectionRoots) {
         showOptions(name, true);
       }
     }, true);
+  }
+
+  const photoDraft = el('div', {class: 'composer-attachment', hidden: true});
+  forms.scene.prompt.after(photoDraft);
+  forms.scene.form.addEventListener('agentos-reference', event => {
+    const value = event.detail;
+    photoDraft.hidden = !value;
+    photoDraft.replaceChildren(...(value ? [el('img', {src: value.url, alt: ''}), el('span', {text: value.name}),
+      el('button', {type: 'button', class: 'btn btn-outline btn-small', 'aria-label': 'Убрать вложение', text: 'Убрать',
+        onclick: () => forms.scene.form.dispatchEvent(new CustomEvent('agentos-clear-photo', {bubbles: true}))})] : []));
+  });
+  for (const target of [root, document.getElementById('work-col')]) {
+    target.addEventListener('dragover', event => {
+      if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
+    });
+    target.addEventListener('drop', event => {
+      if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return;
+      event.preventDefault();
+      const file = event.dataTransfer.files[0];
+      if (!file || !state.connected || !checkReference(file)) return;
+      if (state.section !== 'scene') {
+        const text = forms[state.section]?.prompt.value;
+        setAuto(false);
+        setSection('scene');
+        if (text && !forms.scene.prompt.value) {
+          forms.scene.prompt.value = text;
+          recordDraft('scene');
+        }
+      }
+      forms.scene.form.dispatchEvent(new CustomEvent('agentos-accept-photo', {bubbles: true, detail: file}));
+    });
   }
 
   function showOptions(name, open) {

@@ -313,3 +313,42 @@ def test_find_tool_exposes_only_selected_generated_schema(tmp_path):
     service.run("найди парсер", max_steps=2, use_memory=False)
     names = [spec["function"]["name"] for spec in fake.seen[-1]]
     assert "sample_tool" in names
+
+
+def test_openscad_recovers_text_write_before_native_finish(tmp_path):
+    from agentos.scene_pipeline import OPENSCAD_STACK
+
+    source = "cube(12);\n"
+    message = {
+        "role": "assistant",
+        "content": ("<function=write_file>\n<parameter=path>\nmodel.scad\n</parameter>\n"
+                    f"<parameter=content>\n{source}</parameter>\n</function>\n</tool_call>"),
+        "tool_calls": [{"function": {"name": "finish", "arguments": {"summary": "Готово", "success": True}}}],
+    }
+
+    class Fake:
+        cfg = Config.model_validate({"roles": {"coder": {"model": "fake"}}})
+
+        def chat(self, role, *args, **kwargs):
+            return ChatResult(role, "fake", message["content"], raw={"message": message})
+
+    class Recorder(LocalExecutor):
+        def run(self, command, timeout_s):
+            assert command == "openscad -o _renders/model.stl model.scad"
+            assert self.ws.resolve("model.scad").read_text() == source
+            return ExecResult(0, "", "")
+
+    service = TaskService(Fake(), tmp_path / "data")
+    task = service.run("Куб", stack=OPENSCAD_STACK, executor_factory=Recorder,
+                       verify="openscad -o _renders/model.stl model.scad", confirm=lambda *_: True)
+    assert service.store.task(task)["status"] == "done"
+
+
+def test_openscad_text_write_refuses_another_path():
+    from agentos.engine import _recover_openscad_write
+
+    content = ("<function=write_file>\n<parameter=path>\n../model.scad\n</parameter>\n"
+               "<parameter=content>\ncube(12);\n</parameter>\n</function>\n</tool_call>")
+    message = {"content": content}
+    assert not _recover_openscad_write(message)
+    assert message == {"content": content}

@@ -1,5 +1,6 @@
 """Диагностика 3D без передачи содержимого запросов и ответов модели."""
 
+import json
 import re
 import sqlite3
 from contextlib import closing
@@ -15,7 +16,7 @@ _REASONS = {
     "stuck": ("Агент остановился после повторных неудачных действий.",
               "Уточните описание сцены или повторите с другой локальной моделью кодера."),
     "verify_failed": ("Дочерняя задача не прошла проверку сценария.",
-                      "Проверьте сценарий в Blender и повторите задачу."),
+                      "Проверьте сценарий выбранным движком и повторите задачу."),
     "preview_unassessable": ("Объект неразличим на превью.",
                              "Проверьте кадрирование и освещение после контрольного рендера."),
     "review_failed": ("Сцена не прошла проверку требований.", "Уточните описание или допуски и повторите задачу."),
@@ -31,10 +32,12 @@ _STAGES = {
 
 
 def scene_failure(stage: str | None, attempt: int | None, error: str,
-                  *, child_id: str | None = None) -> dict:
+                  *, child_id: str | None = None, backend: str | None = None) -> dict:
     """Сформировать безопасную причину для истории задачи."""
     reason, next_step = _REASONS.get(error) or _STAGES.get(stage, (
         "Подробности сбоя не сохранились.", "Повторите задачу для записи диагностики."))
+    if backend == "openscad" and error == "verify_failed":
+        next_step = "Проверьте вывод компилятора OpenSCAD и исправьте model.scad."
     return {"stage": stage, "attempt": attempt, "reason": reason, "next_step": next_step,
             **({"child_id": child_id} if child_id else {})}
 
@@ -77,4 +80,36 @@ def recorded_blender_failure(data_dir: Path, failure: dict) -> dict:
         return {**failure, "step": "blender_verify",
                 "reason": "Сценарий обращается к Mesh.use_auto_smooth, которого нет в Blender 4.3.",
                 "next_step": "Уточните в запросе версию Blender и повторите задачу с совместимым сценарием."}
+    return failure
+
+
+def recorded_openscad_failure(data_dir: Path, failure: dict) -> dict:
+    """Показать первый сбой компиляции или подтверждённый пробел старой проверки."""
+    path = data_dir / "state.sqlite"
+    child_id = failure.get("child_id") or ""
+    if (failure.get("stage") != "model" or not re.fullmatch("[0-9a-f]{32}", child_id)
+            or path.is_symlink() or data_dir.is_symlink() or not path.is_file()):
+        return failure
+    try:
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
+            actions = db.execute("""SELECT payload,result FROM actions WHERE task_id=?
+                AND json_extract(payload,'$.stage')='verify' AND result IS NOT NULL ORDER BY rowid""", (child_id,)).fetchall()
+            rejected = db.execute("""SELECT 1 FROM events WHERE task_id=? AND component='final_review'
+                AND json_extract(payload,'$.critic_passed')=0 LIMIT 1""", (child_id,)).fetchone()
+    except sqlite3.Error:
+        return failure
+    actions = [(json.loads(command).get("command", ""), json.loads(result)) for command, result in actions]
+    for command, result in actions:
+        if "openscad" in command and (result.get("exit_code") or result.get("timed_out")):
+            lines = result.get("stderr", "").splitlines()
+            prefixes = ("ERROR:", "Parser error", "WARNING:", "Can't open input file")
+            message = next((line for line in lines if line.lstrip().startswith(prefixes)), "")
+            detail = ("истекло время проверки" if result.get("timed_out")
+                      else f"код {result['exit_code']}" + (f" · {message.strip()[:240]}" if message else ""))
+            return {**failure, "step": "openscad_verify", "reason": f"OpenSCAD: {detail}.",
+                    "next_step": "Исправьте model.scad и повторите задачу."}
+    if rejected and actions and all(command == "test -s model.scad" for command, _ in actions):
+        return {**failure, "step": "openscad_verify",
+                "reason": "Проверили только наличие model.scad. Критик отклонил сценарий без результата компиляции OpenSCAD.",
+                "next_step": "Повторите задачу со штатной проверкой компилятором OpenSCAD."}
     return failure

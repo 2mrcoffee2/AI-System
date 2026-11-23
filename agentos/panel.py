@@ -1027,6 +1027,8 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
                     "art_review": worker.media.latest(task_id, "art_review") if task["kind"] == "image" else None,
                     "media_save": worker.media.latest(task_id, "media_save"),
                     "image_failure": worker.media.latest(task_id, "image_failure") if task["kind"] == "image" and task["status"] != "done" else None,
+                    "can_retry_save": task["kind"] == "image" and task["status"] != "done" and worker.media.can_retry_image(task_id),
+                    "scene_status": worker.media.scene_status(task_id) if task["kind"] == "scene" else None,
                     "backend_cancellation": worker.media.latest(task_id, "comfy_cancel")}
         root = worker.data_dir / "projects" / task_id
         report = None

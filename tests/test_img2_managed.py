@@ -98,6 +98,8 @@ def test_retry_windows_output_uses_existing_result_without_generation(image_pane
     assert detail["status"] == "failed"
     assert detail["media_save"]["error"] and detail["image_failure"]["code"] == "image_save"
     assert detail["current_action"]["stage"] == "save_result"
+    assert detail["can_retry_save"]
+    assert [row["id"] for row in client.get("/images/gallery?project_id=project", headers=HEADERS).json()] == [task]
     monkeypatch.setattr(worker.media.managed, "root", lambda _: root)
     result = client.post(f"/media/{task}/publish", headers=HEADERS)
     assert result.status_code == 200
@@ -266,3 +268,18 @@ def test_trash_retains_shared_path_until_last_reference(image_panel, monkeypatch
     now[0] += timedelta(seconds=1)
     assert trash.purge() == 1 and not deleted.exists()
     assert trash.purge() == 0
+
+
+def test_empty_failed_series_frames_stay_in_history_but_leave_gallery(image_panel):
+    app, client = image_panel()
+    worker = app.state.worker
+    ready, _ = make_frame(worker, 1, series_index=0)
+    failed = worker.enqueue("Отклонённый кадр", "", None, "image", {"options": {"seed": 2},
+                            "series_id": "sample-series", "series_index": 1, "series_size": 2})
+    worker.store.transition(failed, "running")
+    assert {item["id"] for item in client.get("/images/gallery", headers=HEADERS).json()} == {ready, failed}
+    worker.media.event(failed, "image_failure", {"code": "content_review", "message": "Проверка отклонила кадр"})
+    worker.store.transition(failed, "failed")
+    assert {item["id"] for item in client.get("/images/gallery", headers=HEADERS).json()} == {ready}
+    assert client.get(f"/tasks/{failed}", headers=HEADERS).json()["image_failure"]["code"] == "content_review"
+    assert client.get("/images/trash", headers=HEADERS).json() == []

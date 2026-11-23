@@ -267,3 +267,111 @@ def test_control_preview_uses_only_exported_mesh_in_docker(tmp_path):
             return SimpleNamespace(exit_code=0, timed_out=False)
 
     assert SceneTools(ws, Recorder(ws, "agentos-sandbox:3d")).preview_mesh("part.stl") == "_renders/mesh-preview.png"
+
+
+def test_openscad_compilation_is_reused_as_scene_mesh(tmp_path, monkeypatch):
+    monkeypatch.setattr(scene_pipeline.ModelManager, "switch", lambda *_: None)
+    router = SimpleNamespace(cfg=SimpleNamespace(sandbox=SimpleNamespace(memory="1g", cpus=1), roles={}))
+    calls = []
+
+    class Service:
+        def __init__(self, *_):
+            self.store = SimpleNamespace(task=lambda _: {"status": "done"})
+
+        def run(self, _request, *, workspace, verify, stack, criteria, **options):
+            assert "openscad --hardwarnings --export-format binstl -o _renders/model.stl model.scad" in verify
+            assert stack.name == "openscad" and criteria
+            assert not options["executor_factory"](Workspace(workspace)).allow_network
+            (workspace / "_renders/model.stl").write_bytes(b"compiled mesh")
+            return "test-child"
+
+    def render(_scene, args):
+        calls.append(args.format)
+        return json.dumps({"path": "_renders/model.png"})
+
+    def inspect(scene, args):
+        assert scene.ws.resolve(args.path).read_bytes() == b"compiled mesh"
+        return json.dumps(report("plate_two_holes"))
+
+    monkeypatch.setattr(scene_pipeline.SceneTools, "render", render)
+    monkeypatch.setattr(scene_pipeline.SceneTools, "inspect", inspect)
+    result = build_scene(need(), router, tmp_path / "db", tmp_path / "work", service_factory=Service)
+    assert result.status == "geometry_only" and result.mesh == "_renders/model.stl"
+    assert calls == ["png"]
+
+
+def test_photo_review_requires_matching_arrangement_and_proportions(tmp_path):
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGB", (96, 96), "white")
+    ImageDraw.Draw(image).rectangle((15, 20, 75, 85), fill="black")
+    preview = tmp_path / "preview.png"
+    image.save(preview)
+    reference = image.copy()
+    ImageDraw.Draw(reference).rectangle((15, 20, 75, 85), fill="blue")
+    reference_path = tmp_path / "reference.png"
+    reference.save(reference_path)
+    encoded = []
+
+    def chat(_role, messages, *, schema, **options):
+        import base64
+
+        assert schema is scene_pipeline.PhotoVisualReview
+        assert len(messages[0]["images"]) == 1
+        assert options["num_predict"] == scene_pipeline.PHOTO_REVIEW_TOKEN_BUDGET
+        encoded.append(base64.b64decode(messages[0]["images"][0]))
+        return SimpleNamespace(parsed=schema(passed=True, arrangement_matches=True, proportions_match=False,
+                                             explanation="Высота предметов не совпадает"))
+
+    from hashlib import sha256
+
+    evidence = []
+    (tmp_path / "_renders").mkdir()
+    router = SimpleNamespace(cfg=SimpleNamespace(roles={"vision": object()}), chat=chat)
+    result = scene_pipeline.assess_preview(
+        Workspace(tmp_path), preview.name, need(), router, None, True, None,
+        lambda *record: evidence.append(record), 1, reference_path.read_bytes(),
+    )
+    delivered = tmp_path / "_renders/vision-attempt-1.png"
+    assert delivered.read_bytes() == encoded[0]
+    assert evidence == [(1, "_renders/vision-attempt-1.png", sha256(encoded[0]).hexdigest())]
+    with Image.open(delivered) as frame:
+        assert frame.size == (656, 272)
+        assert frame.getpixel((160, 130)) == (0, 0, 0)
+        assert frame.getpixel((496, 130)) == (0, 0, 255)
+    assert result.assessable and not result.passed
+    assert "Высота" in result.explanation
+
+
+def test_openscad_keeps_candidate_without_regeneration_on_vision_error(tmp_path, monkeypatch):
+    from agentos.router import StructuredOutputError
+
+    monkeypatch.setattr(scene_pipeline.ModelManager, "switch", lambda *_: None)
+    monkeypatch.setattr(scene_pipeline, "vision_available", lambda _: True)
+    router = SimpleNamespace(cfg=SimpleNamespace(sandbox=SimpleNamespace(memory="1g", cpus=1), roles={}))
+    attempts = []
+    checks = []
+
+    class Service:
+        def __init__(self, *_):
+            self.store = SimpleNamespace(task=lambda _: {"status": "done"})
+
+        def run(self, _request, *, workspace, **_options):
+            attempts.append(workspace)
+            (workspace / "_renders/model.stl").touch()
+            return "test-child"
+
+    def fail_review(*_args):
+        raise StructuredOutputError("Модель остановилась до ответа")
+
+    monkeypatch.setattr(scene_pipeline.SceneTools, "render", lambda *_: '{"path": "_renders/model.png"}')
+    monkeypatch.setattr(scene_pipeline.SceneTools, "inspect", lambda *_: json.dumps(report("plate_two_holes")))
+    monkeypatch.setattr(scene_pipeline, "assess_preview", fail_review)
+    result = build_scene(need(), router, tmp_path / "db", tmp_path / "work", service_factory=Service,
+                         reference=b"reference", on_check=lambda *args: checks.append(args))
+    assert len(attempts) == 1
+    assert (result.status, result.mesh, result.image) == (
+        "review_failed", "_renders/model.stl", "_renders/model.png")
+    assert result.failure["stage"] == "vision"
+    assert result.checks["vision"]["status"] == "unavailable"
+    assert checks[-1] == ("visual", 1, result.checks["vision"])

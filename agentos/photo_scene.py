@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from .model_manager import ModelManager
 from .scene_pipeline import (
+    PHOTO_LAYOUT_TOKEN_BUDGET,
     VISION_TOKEN_BUDGET,
     SceneRequirements,
     SceneResult,
@@ -27,8 +28,14 @@ class PhotoDescription(BaseModel):
     confidence: float = Field(default=0, ge=0, le=1)
 
 
+class PhotoLayout(PhotoDescription):
+    position: str = Field(min_length=1, description="Положение предметов слева направо и в глубину")
+    proportions: str = Field(min_length=1, description="Сравнение высот и ширин предметов")
+    support: str = Field(min_length=1, description="Видимая поверхность опоры или указание, что опора неясна")
+
+
 def describe_photo(path: str, workspace: str | Path, router,
-                   model_manager: ModelManager | None = None) -> PhotoDescription:
+                   model_manager: ModelManager | None = None, *, layout: bool = False) -> PhotoDescription:
     """Извлечь признаки; размеры разрешены только при видимом масштабе."""
     ws = Workspace(workspace)
     image = ws.resolve(path)
@@ -48,8 +55,22 @@ def describe_photo(path: str, workspace: str | Path, router,
     prompt = ("Кратко опиши объект для 3D-моделирования: форма, детали, материал. "
               "Укажи размеры в миллиметрах только если на фото видна линейка или известный масштаб. "
               "Иначе dimensions_mm = null. Верни JSON по схеме. Не более пяти ключевых признаков.")
-    return router.chat("vision", [{"role": "user", "content": prompt, "images": [encoded]}],
-                       schema=PhotoDescription, think=False, num_predict=VISION_TOKEN_BUDGET).parsed
+    schema = PhotoDescription
+    budget = VISION_TOKEN_BUDGET
+    if layout:
+        prompt = ("Briefly identify the shapes and compare their heights and widths. Infer front and back from "
+                  "visible contour overlap. State left/right and front/back in position, relative heights and widths "
+                  "in proportions, and the ground surface in support. Use short Russian strings. "
+                  "Skip physical dimensions unless there is a visible scale. Return JSON.")
+        schema = PhotoLayout
+        budget = PHOTO_LAYOUT_TOKEN_BUDGET
+    photo = router.chat("vision", [{"role": "user", "content": prompt, "images": [encoded]}],
+                        schema=schema, think=False, num_predict=budget).parsed
+    if isinstance(photo, PhotoLayout):
+        photo.description += (
+            f"\nРасположение: {photo.position}\nОтносительные размеры: {photo.proportions}\nОпора: {photo.support}"
+        )
+    return photo
 
 
 def build_scene_from_photo(path: str, router, data_dir: str | Path,

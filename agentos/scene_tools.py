@@ -17,6 +17,14 @@ MESH_REPORT = Path(__file__).with_name("mesh_report.py").read_text(encoding="utf
 BLENDER_PREVIEW = Path(__file__).with_name("blender_preview.py").read_text(encoding="utf-8")
 
 
+def openscad_command(script: str, output: str, *, preview: bool = False) -> str:
+    """Компиляция STL без X11 и кадрирование всей сцены для PNG."""
+    parts = (["xvfb-run", "-a", "openscad", "--autocenter", "--viewall", "--projection=o",
+              "--camera=0,0,0,70,0,12,0", "--imgsize=800,600"] if preview
+             else ["openscad", "--hardwarnings", "--export-format", "binstl"])
+    return shlex.join([*parts, "-o", output, script])
+
+
 class RenderSceneArgs(BaseModel):
     script: str = Field(description="Относительный путь к сценарию в рабочей папке")
     backend: str = Field(pattern="^(blender|openscad|cadquery)$")
@@ -53,11 +61,12 @@ class SceneTools:
         if args.backend == "blender":
             parts = ["blender", "--background", "--threads", "2", "--python-exit-code", "1", "--python",
                      "/opt/agentos/render_blender.py", "--", script, output]
+            command = shlex.join(parts)
         elif args.backend == "openscad":
-            parts = ["xvfb-run", "-a", "openscad", "-o", output, script]
+            command = openscad_command(script, output, preview=args.format == "png")
         else:
-            parts = ["python", "/opt/agentos/render_cadquery.py", script, output]
-        result = self.executor.run(shlex.join(parts), 300)
+            command = shlex.join(["python", "/opt/agentos/render_cadquery.py", script, output])
+        result = self.executor.run(command, 300)
         if result.exit_code or not destination.is_file():
             raise ToolError("Рендер не создал файл: " + result.format(300)[-1500:])
         return json.dumps({"path": destination.relative_to(self.ws.root).as_posix(),

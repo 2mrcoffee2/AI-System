@@ -101,6 +101,25 @@ def _write_path_error(workspace, name, args):
     return None
 
 
+def _recover_openscad_write(message: dict) -> bool:
+    """Восстановить запись model.scad, если Ollama вынесла её в текст ответа."""
+    calls = message.get("tool_calls") or []
+    if any(not isinstance(call, dict) or (call.get("function") or {}).get("name") != "finish" for call in calls):
+        return False
+    match = re.fullmatch(
+        r"\s*(?:<tool_call>\s*)?<function=write_file>\s*"
+        r"<parameter=path>\s*model\.scad\s*</parameter>\s*"
+        r"<parameter=content>\r?\n(.*?)</parameter>\s*</function>\s*</tool_call>\s*",
+        message.get("content") or "", flags=re.DOTALL,
+    )
+    if not match or not match[1].strip():
+        return False
+    arguments = {"path": "model.scad", "content": match[1]}
+    message["tool_calls"] = [{"function": {"name": "write_file", "arguments": arguments}}, *calls]
+    message["content"] = ""
+    return True
+
+
 class FinishArgs(BaseModel):
     summary: str = Field(description="Итог выполненной задачи")
     success: bool = Field(description="Удалось ли выполнить задачу")
@@ -186,7 +205,7 @@ class TaskService:
             autonomy="autonomous-in-sandbox", confirm=None, workspace=None, think=None,
             use_memory=True, web_client=None, cancel_event=None, interrupt_event=None,
             sandbox_image=None, project_id=None, read_only_workspace=False, context_messages=None,
-            stack=stacks.DEFAULT, unity_version=None):
+            stack=stacks.DEFAULT, unity_version=None, on_verify=None):
         if autonomy not in {"ask-always", "ask-risky", "autonomous-in-sandbox"}:
             raise ValueError("Неизвестный уровень автономности")
         stack_spec = stack if isinstance(stack, stacks.Stack) else stacks.require(stack)
@@ -302,6 +321,9 @@ class TaskService:
         deliverable = ("Создай сценарий сцены средствами Blender и вызови finish. Собственный тестовый проект не требуется. "
                        "После finish сценарий будет проверен внутри Blender в песочнице."
                        if stack_spec.name == "3d" else
+                       "Запиши только model.scad и сразу вызови finish. Компилятор OpenSCAD проверит сценарий, "
+                       "а отдельный этап проверит сетку и рендер. Не создавай тестовый проект и не запускай проверки сам."
+                       if stack_spec.name == "openscad" else
                        "Выполни программную задачу инструментами. Создай файлы и тесты, исправь ошибки, вызови finish.")
         system_text = (deliverable + " Для документации доступны защищённые веб-инструменты хоста; код выполняй только в песочнице."
                        + (" Существующие файлы правь через edit_file (только изменяемый фрагмент), а не "
@@ -349,7 +371,7 @@ class TaskService:
         elif CONFIG_POLICY not in messages[0]["content"]:
             messages[0] = {**messages[0], "content": messages[0]["content"] + "\n" + policy}
         try:
-            if start_step == 0 and not continuation:
+            if start_step == 0 and not continuation and stack_spec.name != "openscad":
                 plan_action = self.store.begin_action(task, {"stage": "plan", "role": role})
                 plan = self._observed_chat(role=role, task=task, stage="plan", messages=[
                     {"role": "system", "content": CONFIG_POLICY},
@@ -373,7 +395,10 @@ class TaskService:
                 else:
                     action = self.store.begin_action(task, {"stage": "model", "step": step, "role": role})
                     try:
-                        specs = reg.ollama_specs() + GeneratedRegistry.ollama_specs(list(active_generated.values()))
+                        if stack_spec.name == "openscad":
+                            specs = reg.ollama_specs(["read_file", "write_file", "edit_file", "finish"])
+                        else:
+                            specs = reg.ollama_specs() + GeneratedRegistry.ollama_specs(list(active_generated.values()))
                         response = self._observed_chat(task, role, messages, tools=specs,
                                                        step=step, think=think)
                     except ContextOverflow:
@@ -384,8 +409,11 @@ class TaskService:
                     raw = response.raw.get("message") or {"content": response.content}
                     msg = {key: raw[key] for key in ("role", "content", "tool_calls") if key in raw}
                     msg["role"] = "assistant"
+                    if stack_spec.name == "openscad" and _recover_openscad_write(msg):
+                        calls = msg["tool_calls"]
+                    else:
+                        calls = response.tool_calls or msg.get("tool_calls") or []
                     messages.append(msg)
-                    calls = response.tool_calls or msg.get("tool_calls") or []
                     self.store.finish_action(action, {"message": msg})
                 calls = [{"function": {"name": call.name, "arguments": call.arguments}}
                          if hasattr(call, "name") else call for call in calls]
@@ -535,8 +563,12 @@ class TaskService:
                 for stage_name, gate_cmd in [*early, (gates.FULL, verify_cmd)]:
                     action = self.store.begin_action(task, {"stage": "verify", "step": step, "gate": stage_name,
                                                             "command": gate_cmd})
+                    if on_verify:
+                        on_verify(True)
                     gate_started = time.monotonic()
                     result = executor.run(gate_cmd, min(sb.default_timeout_s, max(1, int(timeout_s - (time.monotonic()-started)))))
+                    if on_verify:
+                        on_verify(False)
                     self.store.finish_action(action, asdict(result))
                     gate_ok = result.exit_code == 0 and not result.timed_out
                     with self.store.connection() as db:
@@ -565,6 +597,11 @@ class TaskService:
                     verified = False
                     with self.store.connection() as db:
                         self.store._event(db, task, "static_check", {"issues": remarks[:50]})
+                if verified and stack_spec.name == "openscad":
+                    with self.store.connection() as db:
+                        self.store._event(db, task, "scene_compile", {"backend": "openscad", "passed": True})
+                    self.store.transition(task, "done")
+                    return task
                 if verified:
                     from .critic import review_step
                     from .orchestrator import Spec

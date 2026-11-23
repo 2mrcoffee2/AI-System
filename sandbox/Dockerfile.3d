@@ -2,12 +2,13 @@
 FROM python:3.12-slim
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends blender openscad xvfb libgl1 \
+    && apt-get install -y --no-install-recommends blender openscad xvfb xauth libgl1 \
     && rm -rf /var/lib/apt/lists/*
 
 RUN pip install --no-cache-dir cadquery trimesh numpy ruff pytest mypy
 COPY render_blender.py /opt/agentos/render_blender.py
 COPY render_cadquery.py /opt/agentos/render_cadquery.py
+COPY xvfb-run /usr/local/bin/xvfb-run
 
 ENV HOME=/tmp \
     PYTHONDONTWRITEBYTECODE=1 \

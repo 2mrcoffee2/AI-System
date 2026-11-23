@@ -8,7 +8,8 @@ import {fixBlock, openSystem, refreshSystem} from './system.js';
 import {readReference, referenceZone} from './image.js';
 
 const STAGES = {model: 'Модель пишет сцену', render: 'Рендер', reframe: 'Объект неразличим на превью · контрольный рендер STL', geometry: 'Проверка геометрии', review: 'Проверка сцены', vision: 'Визуальная проверка',
-  describe_photo: 'Описание фото', prepare_result: 'Подготовка результата', blender_verify: 'Проверка сценария в Blender'};
+  describe_photo: 'Описание фото', prepare_result: 'Подготовка результата', blender_verify: 'Проверка сценария в Blender',
+  openscad_verify: 'Компиляция OpenSCAD', switch_model: 'Переключение модели', save_result: 'Запись в папку Windows'};
 const ui = {};
 let caps = null, task = null, controller = null, poll = null, viewer = null, three = null, modelFor = null;
 let geometryInfo = null, stlBlob = null, selected = null;
@@ -48,6 +49,8 @@ function buildForm() {
   ui.dims = el('input', {id: 'scene-dims', placeholder: '60 40 20', inputmode: 'decimal', autocomplete: 'off'});
   ui.features = el('textarea', {id: 'scene-features', class: 'short', placeholder: 'по одному на строку'});
   ui.reference = referenceZone('scene', 'Перетащите фото-референс сюда (PNG/JPEG)');
+  ui.form.addEventListener('agentos-accept-photo', event => ui.reference.take(event.detail));
+  ui.form.addEventListener('agentos-clear-photo', () => ui.reference.clear());
   ui.holeCount = el('input', {id: 'scene-hole-count', type: 'number', min: '0', max: '200'});
   ui.holeDiameter = el('input', {id: 'scene-hole-diameter', type: 'number', min: '0.01', max: '100000', step: 'any'});
   ui.holeTolerance = el('input', {id: 'scene-hole-tolerance', type: 'number', min: '0', max: '1000', step: 'any'});
@@ -79,14 +82,19 @@ async function loadCaps() {
 }
 
 function renderFormState() {
-  const ready = caps && !caps.error && caps.image_available && caps.coder && caps.critic;
+  const ready = caps && !caps.error && caps.image_available && caps.coder;
+  const blender = ui.backend.querySelector('[value="blender"]');
+  blender.disabled = !caps?.critic;
+  blender.textContent = blender.disabled ? 'Blender (требуется heavy)' : 'Blender';
+  if (blender.disabled && ui.backend.value === 'blender') ui.backend.value = 'openscad';
   ui.fields.hidden = !ready;
   ui.notReady.hidden = Boolean(ready);
   ui.reference.setEnabled(Boolean(caps?.vision), 'Фото недоступно: нужна vision-модель (см. «Система»)');
   if (ready) return;
   const reasons = !caps ? [el('p', {class: 'empty', text: 'Проверка Docker и моделей…'})]
     : caps.error ? [el('p', {class: 'empty', text: '3D недоступно: ' + caps.error})]
-      : [el('p', {text: !caps.image_available ? 'Не собран Docker-образ agentos-sandbox:3d.' : 'Нужны роли Ollama coder и heavy для генерации и независимой проверки.'}),
+      : [el('p', {text: !caps.image_available ? 'Не собран Docker-образ agentos-sandbox:3d.'
+        : 'Для генерации нужна роль Ollama coder, для проверки Blender — heavy.'}),
         ...fixBlock(caps.image_available ? ['ollama'] : ['image_3d', 'docker'])];
   ui.notReady.replaceChildren(...reasons, el('div', {class: 'actions'},
     el('button', {type: 'button', class: 'btn btn-outline', text: 'Проверить снова', onclick: loadCaps}),
@@ -207,7 +215,8 @@ function renderViewer(reloadModel = false) {
     } else if (files.includes('preview.png')) showPreview(task.id, area);
     else area.replaceChildren(placeholder(FAILED.includes(task.status) ? 'Модель не создана: ' + statusLabel(task.status) : 'Модель ещё не создана'));
   }
-  const canSave = Boolean(currentProject()) && task?.project_id === state.projectId;
+  const canSave = Boolean(currentProject()) && task?.project_id === state.projectId
+    && ['done', 'geometry_only'].includes(task?.media_result?.status);
   const buttons = el('div', {class: 'actions'},
     el('button', {type: 'button', class: 'btn btn-outline', text: 'Повернуть', 'aria-pressed': String(Boolean(viewer?.spinning)),
       disabled: !viewer, onclick: event => { viewer.spinning = !viewer.spinning; event.currentTarget.setAttribute('aria-pressed', String(viewer.spinning)); viewer.render(); }}),
@@ -402,7 +411,23 @@ function renderChecks() {
   const result = task?.media_result;
   const visionReady = Boolean(caps?.vision);
   const rows = [];
+  const progress = task?.scene_status;
+  const attempt = task?.current_action?.attempt || result?.attempts;
   const row = (dot, name, value) => rows.push(el('li', {}, el('span', {class: 'dot ' + dot}), el('span', {class: 'name', text: name}), el('span', {class: 'value', text: value})));
+  const visionAvailability = !caps ? 'проверяется' : caps.error ? 'не удалось проверить'
+    : visionReady ? 'модель готова' : 'модель не установлена';
+  row(visionReady ? 'ok' : 'warn', 'Доступность vision', visionAvailability);
+  if (progress?.has_reference) {
+    const photo = progress.photo;
+    row(photo?.status === 'ok' ? 'ok' : 'idle', 'Анализ фото', photo
+      ? photo.description + (photo.scale_confirmed ? '' : ' · масштаб не подтверждён')
+      : (task.current_action?.stage === 'describe_photo' ? 'выполняется' : 'результат отсутствует'));
+  }
+  const geometryCheck = progress?.geometry;
+  if (geometryCheck && geometryCheck.attempt === attempt) {
+    row(geometryCheck.status === 'ok' ? 'ok' : 'error', 'Проверка геометрии',
+      (geometryCheck.detail || 'пройдена') + ' · попытка ' + attempt);
+  }
   if (geometryInfo) {
     const closed = geometryInfo.openEdges;
     row(closed === null ? 'idle' : closed === 0 ? 'ok' : 'error', 'Замкнутость',
@@ -411,7 +436,6 @@ function renderChecks() {
     row('ok', 'Треугольники', geometryInfo.triangles.toLocaleString('ru-RU'));
   }
   if (result) {
-    if (result.status === 'done') row('ok', 'Проверка геометрии агентом', 'пройдена');
     if (result.status === 'geometry_only') row('warn', 'Результат', 'Только геометрическая проверка');
     const failure = result.failure;
     if (failure) {
@@ -434,14 +458,16 @@ function renderChecks() {
     if (Array.isArray(result.hole_requirements)) row(result.hole_requirements.length ? 'error' : 'ok',
       'Требования к отверстиям', result.hole_requirements.join(' · ') || 'выполнены');
     for (const line of result.unavailable || []) row('idle', 'Недоступно', line);
-    row(result.visual_review ? 'ok' : 'warn', 'Визуальная проверка (vision)',
-      result.visual_review ? 'пройдена' : visionReady ? 'не выполнена' : 'модель не установлена');
-  } else {
-    row(visionReady ? 'ok' : 'warn', 'Визуальная проверка (vision)', visionReady ? 'готова' : 'модель не установлена');
   }
+  const visual = progress?.visual?.attempt === attempt ? progress?.visual : null;
+  const verdict = visual || result?.checks?.vision;
+  const visualPassed = verdict?.status === 'ok' && (!progress?.has_reference || Boolean(verdict.detail?.trim()));
+  row(visualPassed ? 'ok' : 'warn', 'Визуальная проверка (vision)', visualPassed
+    ? 'пройдена · попытка ' + attempt
+    : visual?.detail || (task?.current_action?.stage === 'vision' && !result ? 'выполняется' : 'не выполнена'));
   ui.checksCard.replaceChildren(
     el('div', {class: 'card-head'}, el('h2', {class: 'card-title', id: 'checks-title', text: 'Проверки геометрии'}),
-      result ? el('span', {class: 'card-sub', text: result.backend || ''}) : null),
+      task ? el('span', {class: 'card-sub', text: result?.backend || progress?.backend || ''}) : null),
     rows.length ? el('ul', {class: 'checks'}, rows) : el('p', {class: 'empty', text: 'Проверки появятся после создания модели.'}));
 }
 

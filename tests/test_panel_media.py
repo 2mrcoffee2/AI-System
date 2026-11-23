@@ -215,7 +215,7 @@ def test_failed_photo_keeps_safe_diagnostic_after_restart(panel, monkeypatch):
                         lambda router: dict.fromkeys(("coder", "heavy", "vision"), True))
     monkeypatch.setattr("agentos.panel_media.scene_image_available", lambda: True)
 
-    def describe(*args):
+    def describe(*args, **kwargs):
         raise StructuredOutputError("Приватный ответ модели")
 
     monkeypatch.setattr("agentos.panel_media.describe_photo", describe)
@@ -318,6 +318,40 @@ def test_scene_vision_keeps_schema_and_budget_for_thinking_model(tmp_path):
         router = Router(cfg, client)
         assert describe_photo(photo.name, tmp_path, router).description == "Куб"
         assert review_image(photo, SceneRequirements(description="Куб"), router).passed
+
+
+def test_openscad_photo_records_relations_and_separate_size_axes(tmp_path):
+    import json
+
+    import httpx
+
+    from agentos.photo_scene import describe_photo
+    from agentos.router import Router
+    from agentos.scene_pipeline import PHOTO_LAYOUT_TOKEN_BUDGET
+
+    photo = tmp_path / "photo.png"
+    photo.write_bytes(bitmap())
+    response = {"description": "Два тела", "features": ["призма", "овал"],
+                "position": "призма левее и ближе", "proportions": "овал выше и уже",
+                "support": "общая плоскость", "dimensions_mm": None}
+
+    def respond(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "qwen3-vl:4b"}]})
+        payload = json.loads(request.content)
+        assert payload["options"]["num_predict"] == PHOTO_LAYOUT_TOKEN_BUDGET
+        assert {"position", "proportions", "support"} <= set(payload["format"]["required"])
+        assert base64.b64decode(payload["messages"][0]["images"][0]) == photo.read_bytes()
+        return httpx.Response(200, json={"message": {"content": json.dumps(response)}})
+
+    cfg = Config.model_validate({"roles": {"vision": {"model": "qwen3-vl:4b"}}})
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        result = describe_photo(photo.name, tmp_path, Router(cfg, client), layout=True)
+    assert result.features == ["призма", "овал"]
+    assert "призма левее и ближе" in result.description
+    assert "овал выше и уже" in result.description
+    assert "общая плоскость" in result.description
+    assert result.dimensions_mm is None
 
 
 def test_archived_scene_reports_known_blender_api_error_without_raw_log(panel):

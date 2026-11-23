@@ -45,6 +45,7 @@ from .router import AgentOSError, ModelNotInstalled, Router
 from .scene_diagnostics import (
     archived_model_failure,
     recorded_blender_failure,
+    recorded_openscad_failure,
     scene_failure,
 )
 from .scene_pipeline import (
@@ -495,7 +496,10 @@ class PanelMedia:
                                          min_wall_mm=job.get("min_wall_mm"))
         if reference is not None:
             stage("describe_photo", 1)
-            photo = describe_photo("reference.png", artifacts.root, router)
+            photo = describe_photo("reference.png", artifacts.root, router, layout=job["backend"] == "openscad")
+            self.event(task["id"], "scene_photo", {"status": "ok", "attempt": 1, "description": photo.description,
+                                                  "features": photo.features,
+                                                  "scale_confirmed": bool(photo.scale_evidence.strip() and photo.dimensions_mm)})
             requirements.description += "\nОписание референса: " + photo.description
             requirements.features.extend(photo.features)
             if requirements.dimensions_mm is None and photo.scale_evidence.strip():
@@ -504,6 +508,9 @@ class PanelMedia:
         result = build_scene(requirements, router, run / "scene-state", run / "scene-work",
                              backend=job["backend"], cancel_event=cancel,
                              interrupt_event=self.worker.stop_event, on_stage=stage,
+                             reference=reference if job["backend"] == "openscad" else None,
+                             on_check=lambda name, attempt, value: self.event(
+                                 task["id"], "scene_" + name, {"attempt": attempt, **value}),
                              on_preview=lambda attempt, path, digest: self.event(task["id"], "vision_input", {
                                  "attempt": attempt, "path": path, "sha256": digest}))
         stage("prepare_result", result.attempts)
@@ -523,7 +530,7 @@ class PanelMedia:
             files.append(name)
         geometry = result.geometry or {}
         return {"status": result.status, "attempts": result.attempts, "files": files,
-                "backend": job["backend"], "visual_review": result.status == "done",
+                "backend": job["backend"], "visual_review": result.checks.get("vision", {}).get("status") == "ok",
                 # T19.11: что измерено в контейнере и какие проверки недоступны (с причиной).
                 "geometry": {key: geometry.get(key) for key in (
                     "extents", "watertight", "normals", "shells", "genus", "volume_mm3", "holes", "cavities", "wall")}
@@ -549,10 +556,9 @@ class PanelMedia:
         if task["status"] != "failed":
             return result
         if result and result.get("failure"):
-            if result.get("backend") != "blender":
-                return result
             data_dir = self.worker.data_dir / "runs" / task_id / "scene-state"
-            failure = recorded_blender_failure(data_dir, result["failure"])
+            diagnose = recorded_openscad_failure if result.get("backend") == "openscad" else recorded_blender_failure
+            failure = diagnose(data_dir, result["failure"])
             if failure is result["failure"]:
                 return result
             return {**result, "failure": failure, "feedback": failure["reason"]}
@@ -638,6 +644,20 @@ class PanelMedia:
             row = db.execute("SELECT payload FROM events WHERE task_id=? AND component=? "
                              "ORDER BY sequence DESC LIMIT 1", (task_id, component)).fetchone()
         return json.loads(row["payload"]) if row else None
+
+    def can_retry_image(self, task_id):
+        saving = self.latest(task_id, "media_save") or {}
+        result = self.result(task_id) or {}
+        return bool(saving.get("error") and "image.png" in result.get("files", ())
+                    and (self.trash.internal_exists(task_id) or self.trash.exists(task_id)))
+
+    def scene_status(self, task_id):
+        with self.worker.store.connection() as db:
+            job = db.execute("SELECT options FROM panel_jobs WHERE task_id=?", (task_id,)).fetchone()
+        options = json.loads(job["options"]) if job else {}
+        return {"backend": options.get("backend"), "has_reference": options.get("has_reference"),
+                **{name: self.latest(task_id, "scene_" + name)
+                   for name in ("photo", "geometry", "visual", "script")}}
 
     def image_result(self, task_id):
         result = self.result(task_id)
@@ -754,9 +774,9 @@ def media_routes(worker, authorize):
         capabilities = await run_in_threadpool(scene_capabilities)
         if not capabilities["image_available"]:
             raise HTTPException(503, f"Требуется локальный Docker-образ {SCENE_IMAGE}")
-        if (not capabilities["coder"] or not capabilities["critic"]
+        if (not capabilities["coder"] or (value.backend == "blender" and not capabilities["critic"])
                 or reference is not None and not capabilities["vision"]):
-            raise HTTPException(503, "Проверьте роли Ollama coder, heavy и vision (для фото)")
+            raise HTTPException(503, "Нужны роли Ollama coder, heavy для Blender и vision для фото")
         return enqueue("scene", value, reference,
                        windows_path=selected_project["windows_path"] if selected_project else None)
 
@@ -954,13 +974,15 @@ def media_routes(worker, authorize):
             rows = db.execute("""SELECT t.id,t.request,t.status,t.created,t.project_id,t.kind
                 FROM tasks t WHERE t.kind='image' AND t.archived=0 AND t.project_id IS ?
                 AND NOT EXISTS (SELECT 1 FROM image_trash WHERE task_id=t.id)
-                AND (t.status<>'done' OR EXISTS (SELECT 1 FROM json_each(
+                AND (t.status IN ('queued','running','awaiting_approval','cancel_requested','pause_requested') OR EXISTS (SELECT 1 FROM json_each(
                     (SELECT payload FROM events WHERE task_id=t.id AND component='media_result'
                      ORDER BY sequence DESC LIMIT 1), '$.files') WHERE value='image.png'))
                 ORDER BY t.created DESC,t.rowid DESC""", (project_id,))
             items = []
             for row in rows:
-                if row["status"] != "done" or media.trash.exists(row["id"]):
+                active = row["status"] in {"queued", "running", "awaiting_approval", "cancel_requested", "pause_requested"}
+                available = row["status"] == "done" and media.trash.exists(row["id"])
+                if active or available or media.can_retry_image(row["id"]):
                     items.append(dict(row))
                     if len(items) == limit:
                         break

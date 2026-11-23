@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 
 from . import stacks
@@ -17,15 +17,19 @@ from .bitmaps import MAX_PIXELS, MAX_UPLOAD
 from .engine import TaskService
 from .model_manager import ModelManager
 from .router import AgentOSError
-from .scene_diagnostics import scene_failure
-from .scene_tools import InspectMeshArgs, RenderSceneArgs, SceneTools
+from .scene_diagnostics import recorded_openscad_failure, scene_failure
+from .scene_tools import InspectMeshArgs, RenderSceneArgs, SceneTools, openscad_command
 from .tools.base import ToolError
 from .tools.sandbox import DockerExecutor
 from .tools.workspace import Workspace
 
 # Бюджет включает внутреннее рассуждение thinking-варианта Qwen3-VL.
 VISION_TOKEN_BUDGET = 3072
+PHOTO_LAYOUT_TOKEN_BUDGET = 6144
+PHOTO_REVIEW_TOKEN_BUDGET = 3500
 UNASSESSABLE_PREVIEW = "Объект неразличим на превью"
+OPENSCAD_STACK = stacks.Stack("openscad", "OpenSCAD", tests="none", review="none")
+OPENSCAD_MESH = "_renders/model.stl"
 
 
 class SceneRequirements(BaseModel):
@@ -48,6 +52,12 @@ class VisualReview(BaseModel):
     missing_features: list[str] = Field(default_factory=list)
     explanation: str = ""
     assessable: bool = Field(default=True, description="Объект различим и ракурс позволяет оценить его признаки")
+
+
+class PhotoVisualReview(VisualReview):
+    arrangement_matches: bool
+    proportions_match: bool
+    explanation: str = Field(min_length=1)
 
 
 @dataclass(frozen=True)
@@ -163,8 +173,20 @@ def preview_has_contrast(data: bytes) -> bool:
     return False
 
 
+def _comparison_frame(render: bytes, reference: bytes) -> bytes:
+    """Свести рендер и референс в один кадр без обрезки силуэтов."""
+    canvas = Image.new("RGB", (656, 272), (235, 235, 235))
+    for index, data in enumerate((render, reference)):
+        with Image.open(BytesIO(data)) as source:
+            frame = ImageOps.contain(source.convert("RGB"), (320, 272), method=Image.Resampling.LANCZOS)
+        canvas.paste(frame, (index * 336 + (320 - frame.width) // 2, (272 - frame.height) // 2))
+    output = BytesIO()
+    canvas.save(output, "PNG")
+    return output.getvalue()
+
+
 def review_image(path: Path, requirements: SceneRequirements, router,
-                 model_manager: ModelManager | None = None, *, on_sent=None) -> VisualReview:
+                 model_manager: ModelManager | None = None, *, on_sent=None, reference=None) -> VisualReview:
     """Передать читаемый рендер только локальной визуальной роли Ollama."""
     with path.open("rb") as stream:
         data = stream.read(MAX_UPLOAD + 1)
@@ -176,21 +198,37 @@ def review_image(path: Path, requirements: SceneRequirements, router,
         raise ToolError("Визуальная модель не установлена: ollama pull qwen3-vl:4b")
     if model_manager:
         model_manager.switch("vision")
-    image = base64.b64encode(data).decode("ascii")
-    prompt = ("Сначала определи, различим ли объект и позволяет ли ракурс, кадрирование и освещение "
-              "оценить его признаки. Если оценка невозможна, верни assessable=false, passed=false "
-              "и пустые списки признаков. Указывай отсутствие деталей только на читаемом кадре. "
-              "Описание: " + requirements.description
-              + "\nОбязательные признаки: " + ", ".join(requirements.features)
-              + ". При читаемом кадре укажи assessable=true. Верни JSON по схеме.")
+    schema = VisualReview
+    budget = VISION_TOKEN_BUDGET
+    if reference is None:
+        prompt = ("Сначала определи, различим ли объект и позволяет ли ракурс, кадрирование и освещение "
+                  "оценить его признаки. Если оценка невозможна, верни assessable=false, passed=false "
+                  "и пустые списки признаков. Указывай отсутствие деталей только на читаемом кадре. "
+                  "Описание: " + requirements.description
+                  + "\nОбязательные признаки: " + ", ".join(requirements.features)
+                  + ". При читаемом кадре укажи assessable=true. Верни JSON по схеме.")
+    else:
+        schema = PhotoVisualReview
+        budget = PHOTO_REVIEW_TOKEN_BUDGET
+        data = _comparison_frame(data, reference)
+        prompt = ("One side-by-side image: render on the LEFT, reference on the RIGHT. Compare only the major shapes, "
+                  "their front/back and left/right arrangement, and approximate relative heights and widths. "
+                  "Ignore colors, lighting and background. If the render is unclear, set assessable=false. "
+                  "Answer directly with the JSON verdict and one short Russian sentence.")
     if on_sent:
-        on_sent(hashlib.sha256(data).hexdigest())
+        on_sent(data)
+    image = base64.b64encode(data).decode("ascii")
     result = router.chat("vision", [{"role": "user", "content": prompt, "images": [image]}],
-                         schema=VisualReview, think=False, num_predict=VISION_TOKEN_BUDGET)
-    return result.parsed if result.parsed.assessable else unassessable_preview()
+                         schema=schema, think=False, num_predict=budget).parsed
+    if not result.assessable:
+        return unassessable_preview()
+    if isinstance(result, PhotoVisualReview):
+        result.passed = (result.passed and result.arrangement_matches and result.proportions_match
+                         and bool(result.explanation.strip()))
+    return result
 
 
-def assess_preview(ws, relative, requirements, router, manager, visual_ready, on_stage, on_preview, attempt):
+def assess_preview(ws, relative, requirements, router, manager, visual_ready, on_stage, on_preview, attempt, reference=None):
     if relative is None:
         return unassessable_preview()
     path = ws.resolve(relative)
@@ -202,14 +240,22 @@ def assess_preview(ws, relative, requirements, router, manager, visual_ready, on
         return None if preview_has_contrast(data) else unassessable_preview()
     if on_stage:
         on_stage("vision", attempt)
-    return review_image(path, requirements, router, manager, on_sent=(
-        (lambda digest: on_preview(attempt, relative, digest)) if on_preview else None))
+    def sent(data):
+        evidence = relative
+        if reference is not None:
+            evidence = f"_renders/vision-attempt-{attempt}.png"
+            with ws.open_file(evidence, "wb") as stream:
+                stream.write(data)
+        on_preview(attempt, evidence, hashlib.sha256(data).hexdigest())
+
+    return review_image(path, requirements, router, manager, on_sent=sent if on_preview else None,
+                        reference=reference)
 
 
 def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
                 workspace: str | Path, *, backend: str = "openscad", max_attempts: int = 3,
                 service_factory=TaskService, cancel_event=None, interrupt_event=None,
-                on_stage=None, on_preview=None) -> SceneResult:
+                on_stage=None, on_preview=None, on_check=None, reference=None) -> SceneResult:
     """Создать сценарий, визуализировать и вернуть замечания для следующей правки."""
     if backend not in {"openscad", "blender"}:
         raise ValueError("Цикл поддерживает OpenSCAD и Blender")
@@ -227,8 +273,10 @@ def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
     failure = None
     for attempt in range(1, max_attempts + 1):
         if on_stage:
-            on_stage("model", attempt)
+            on_stage("switch_model", attempt)
         manager.switch("coder")
+        if on_stage:
+            on_stage("model", attempt)
         instruction = (f"Создай 3D-сцену в {script} для {backend}. Описание: {requirements.description}. "
                        f"Признаки: {', '.join(requirements.features)}. "
                        "Размеры задавай в миллиметрах. "
@@ -237,7 +285,29 @@ def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
         service = service_factory(router, data_dir)
         options = {}
         verify = f"test -s {script}"
-        if backend == "blender":
+        if backend == "openscad":
+            target = ws.resolve(OPENSCAD_MESH, writable=True)
+            target.parent.mkdir(exist_ok=True)
+            target.unlink(missing_ok=True)
+            verify = (f"rm -f {OPENSCAD_MESH} && " + openscad_command(script, OPENSCAD_MESH)
+                      + f" && test -s {OPENSCAD_MESH}")
+            options.update(stack=OPENSCAD_STACK, criteria="OpenSCAD компилирует model.scad в непустой STL")
+            if on_stage:
+                options["on_verify"] = lambda entering, attempt=attempt: on_stage("openscad_verify" if entering else "model", attempt)
+            instruction += (" Сохраняй раздельность предметов, учитывай отдельно высоту и ширину. "
+                            "Камера смотрит со стороны отрицательных Y. X растёт вправо, Z вверх. "
+                            "Сначала задай числовые координаты центров и проверь их: если A перед B, "
+                            "то center_y(A) < center_y(B), например -10 < +10. "
+                            "Для фото без заданных координат помести передний ряд на Y=0, дальний на положительном Y. "
+                            "Если предметы стоят на опоре, их минимальный Z равен нулю. "
+                            "Для центрированного тела на опоре его center_z = высота / 2. "
+                            "sphere(r) всегда центрирована, параметра center у неё нет. Её высота и ширина равны 2*r. "
+                            "До завершения подставь числа и проверь порядок высот всех тел из описания фото. "
+                            "Если силуэты перекрываются на фото, сблизь тела по X и разнеси по Y, "
+                            "чтобы в проекции они перекрывались, а в STL оставались раздельны. "
+                            "При неизвестном масштабе соблюдай относительные пропорции. "
+                            "Задай гладкость кривых поверхностей. Запиши только model.scad.")
+        else:
             instruction += (" Создай только model.py. Скрипт исполняется внутри Blender с bpy. "
                             "Удали стартовые объекты, настрой свет. Создай камеру и явно назначь её в bpy.context.scene.camera. "
                             "Поставь камеру вне сетки, направь на центр габаритов, помести всю модель в кадр. "
@@ -251,15 +321,20 @@ def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
                               executor_factory=executor, use_memory=False,
                               cancel_event=cancel_event, interrupt_event=interrupt_event, **options)
         status = service.store.task(task_id)["status"]
+        if on_check:
+            on_check("script", attempt, {"status": "ok" if status == "done" else "fail", "child_id": task_id})
         if status != "done":
-            return SceneResult("agent_failed", attempt, ws.root, None, None, status,
-                               failure=scene_failure("model", attempt, status, child_id=task_id))
+            failure = scene_failure("model", attempt, status, child_id=task_id, backend=backend)
+            if backend == "openscad":
+                failure = recorded_openscad_failure(Path(data_dir), failure)
+            return SceneResult("agent_failed", attempt, ws.root, None, None, status, failure=failure)
         stage = "render"
         geometry, checks = None, {}
         try:
             if on_stage:
                 on_stage("render", attempt)
-            mesh = json.loads(scene.render(RenderSceneArgs(script=script, backend=backend, format="stl")))["path"]
+            mesh = (OPENSCAD_MESH if backend == "openscad" and ws.resolve(OPENSCAD_MESH).is_file()
+                    else json.loads(scene.render(RenderSceneArgs(script=script, backend=backend, format="stl")))["path"])
             image = None
             try:
                 image = json.loads(scene.render(RenderSceneArgs(script=script, backend=backend, format="png")))["path"]
@@ -272,10 +347,12 @@ def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
             geometry = json.loads(scene.inspect(InspectMeshArgs(path=mesh)))
             checks = dict(geometry.get("checks") or {})
             problems = _geometry_feedback(geometry, requirements)
+            if on_check:
+                on_check("geometry", attempt, {"status": "fail" if problems else "ok", "detail": "; ".join(problems)})
             failure = scene_failure(stage, attempt, "review_failed", child_id=task_id) if problems else None
             stage = "vision" if visual_ready else "render"
             visual = assess_preview(ws, image, requirements, router, manager, visual_ready,
-                                    on_stage, on_preview, attempt) if visual_ready or backend == "blender" else None
+                                    on_stage, on_preview, attempt, reference) if visual_ready or backend == "blender" else None
             if backend == "blender" and visual is not None and not visual.assessable:
                 stage = "reframe"
                 if on_stage:
@@ -284,7 +361,7 @@ def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
                 checks["preview"] = {"status": "ok", "detail": "Контрольный рендер экспортированного STL"}
                 stage = "vision" if visual_ready else "reframe"
                 visual = assess_preview(ws, image, requirements, router, manager, visual_ready,
-                                        on_stage, on_preview, attempt)
+                                        on_stage, on_preview, attempt, reference)
             if visual is not None and not visual.assessable:
                 checks["vision"] = {"status": "unavailable", "detail": UNASSESSABLE_PREVIEW}
                 failure = scene_failure(stage, attempt, "preview_unassessable", child_id=task_id)
@@ -299,10 +376,18 @@ def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
             else:
                 checks["vision"] = {"status": "unavailable", "detail": "визуальная модель не установлена: "
                                     "ollama pull qwen3-vl:4b"}
+            if on_check:
+                on_check("visual", attempt, checks["vision"])
         except InterruptedError:
             raise
         except (AgentOSError, ToolError, ValueError, OSError) as error:
             failure = scene_failure(stage, attempt, type(error).__name__, child_id=task_id)
+            if stage == "vision" and reference is not None and isinstance(error, AgentOSError):
+                checks["vision"] = {"status": "unavailable", "detail": failure["reason"]}
+                if on_check:
+                    on_check("visual", attempt, checks["vision"])
+                return SceneResult("review_failed", attempt, ws.root, mesh, image,
+                                   failure["reason"], geometry, checks, failure)
             problems = [str(error)]
             mesh = image = None
         if not problems:
