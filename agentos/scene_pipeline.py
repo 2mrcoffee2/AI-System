@@ -16,7 +16,7 @@ from . import stacks
 from .bitmaps import MAX_PIXELS, MAX_UPLOAD
 from .engine import TaskService
 from .model_manager import ModelManager
-from .router import AgentOSError
+from .router import AgentOSError, StructuredOutputError
 from .scene_diagnostics import recorded_openscad_failure, scene_failure
 from .scene_tools import InspectMeshArgs, RenderSceneArgs, SceneTools, openscad_command
 from .tools.base import ToolError
@@ -218,8 +218,10 @@ def review_image(path: Path, requirements: SceneRequirements, router,
     if on_sent:
         on_sent(data)
     image = base64.b64encode(data).decode("ascii")
+    # Для одиночного превью qwen3-vl:4b может заполнять лишь thinking при think=false.
+    think = reference is None and router.cfg.roles["vision"].model == "qwen3-vl:4b"
     result = router.chat("vision", [{"role": "user", "content": prompt, "images": [image]}],
-                         schema=schema, think=False, num_predict=budget).parsed
+                         schema=schema, think=think, num_predict=budget, max_retries=0 if think else 2).parsed
     if not result.assessable:
         return unassessable_preview()
     if isinstance(result, PhotoVisualReview):
@@ -312,7 +314,10 @@ def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
                             "Удали стартовые объекты, настрой свет. Создай камеру и явно назначь её в bpy.context.scene.camera. "
                             "Поставь камеру вне сетки, направь на центр габаритов, помести всю модель в кадр. "
                             "Настраивай сцену API Blender 4.x: для сглаживания используй use_smooth у полигонов. "
-                            "Оставь рендер и экспорт STL и PNG обёртке. После записи model.py вызови finish.")
+                            "В model.py только настрой сцену. Не запускай рендер, экспорт или сохранение .blend из скрипта. "
+                            "Рендер PNG и экспорт STL выполняет обёртка. "
+                            "После записи model.py вызови инструмент finish отдельным вызовом. "
+                            "Не добавляй вызов finish в Python-код.")
             options["stack"] = stacks.get("3d")
             options["criteria"] = "model.py настраивает объекты и камеру сцены Blender через bpy"
             verify += (" && blender --background --threads 2 --python-exit-code 1 --python model.py"
@@ -382,7 +387,9 @@ def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
             raise
         except (AgentOSError, ToolError, ValueError, OSError) as error:
             failure = scene_failure(stage, attempt, type(error).__name__, child_id=task_id)
-            if stage == "vision" and reference is not None and isinstance(error, AgentOSError):
+            if stage == "vision" and isinstance(error, AgentOSError):
+                if isinstance(error, StructuredOutputError) and error.detail:
+                    failure["reason"] += f" {error.detail}."
                 checks["vision"] = {"status": "unavailable", "detail": failure["reason"]}
                 if on_check:
                     on_check("visual", attempt, checks["vision"])

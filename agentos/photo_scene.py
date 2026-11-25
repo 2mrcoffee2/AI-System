@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import base64
 from pathlib import Path
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from .model_manager import ModelManager
+from .router import StructuredOutputError
 from .scene_pipeline import (
     PHOTO_LAYOUT_TOKEN_BUDGET,
     VISION_TOKEN_BUDGET,
@@ -19,9 +21,11 @@ from .scene_pipeline import (
 from .tools.base import ToolError
 from .tools.workspace import Workspace
 
+PhotoText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
 
 class PhotoDescription(BaseModel):
-    description: str = Field(min_length=1)
+    description: PhotoText
     features: list[str] = Field(default_factory=list)
     dimensions_mm: tuple[float, float, float] | None = None
     scale_evidence: str = ""
@@ -29,9 +33,9 @@ class PhotoDescription(BaseModel):
 
 
 class PhotoLayout(PhotoDescription):
-    position: str = Field(min_length=1, description="Положение предметов слева направо и в глубину")
-    proportions: str = Field(min_length=1, description="Сравнение высот и ширин предметов")
-    support: str = Field(min_length=1, description="Видимая поверхность опоры или указание, что опора неясна")
+    position: PhotoText = Field(description="Положение предметов слева направо и в глубину")
+    proportions: PhotoText = Field(description="Сравнение высот и ширин предметов")
+    support: PhotoText = Field(description="Видимая поверхность опоры или указание, что опора неясна")
 
 
 def describe_photo(path: str, workspace: str | Path, router,
@@ -64,8 +68,16 @@ def describe_photo(path: str, workspace: str | Path, router,
                   "Skip physical dimensions unless there is a visible scale. Return JSON.")
         schema = PhotoLayout
         budget = PHOTO_LAYOUT_TOKEN_BUDGET
-    photo = router.chat("vision", [{"role": "user", "content": prompt, "images": [encoded]}],
-                        schema=schema, think=False, num_predict=budget).parsed
+    messages = [{"role": "user", "content": prompt, "images": [encoded]}]
+    try:
+        photo = router.chat("vision", messages, schema=schema, think=False,
+                            num_predict=budget, max_retries=0).parsed
+    except StructuredOutputError as error:
+        if not error.empty_thinking:
+            raise
+        # Ollama может вернуть только thinking, даже если запрос явно его отключил.
+        photo = router.chat("vision", messages, schema=schema, think=True,
+                            num_predict=budget, max_retries=0).parsed
     if isinstance(photo, PhotoLayout):
         photo.description += (
             f"\nРасположение: {photo.position}\nОтносительные размеры: {photo.proportions}\nОпора: {photo.support}"

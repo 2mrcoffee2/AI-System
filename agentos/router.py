@@ -30,6 +30,10 @@ class OllamaTimeout(AgentOSError):
     """Истёк тайм-аут обращения к Ollama."""
 
 
+class OllamaTransportError(AgentOSError):
+    """Соединение с Ollama оборвалось до получения ответа."""
+
+
 class ModelNotInstalled(AgentOSError):
     """Модель из конфига не установлена в Ollama."""
 
@@ -40,6 +44,11 @@ class ContextOverflow(AgentOSError):
 
 class StructuredOutputError(AgentOSError):
     """Модель не смогла вернуть JSON по схеме за допустимое число попыток."""
+
+    def __init__(self, message, *, detail="", empty_thinking=False):
+        super().__init__(message)
+        self.detail = detail
+        self.empty_thinking = empty_thinking
 
 
 def estimate_tokens(text: str) -> int:
@@ -141,6 +150,8 @@ class Router:
             ) from e
         except httpx.TimeoutException as e:
             raise OllamaTimeout(f"Тайм-аут {timeout:.0f} с на {path}") from e
+        except httpx.TransportError as e:
+            raise OllamaTransportError(f"Сбой связи с Ollama на {path}: {type(e).__name__}") from e
         if r.status_code == 404:
             raise ModelNotInstalled(f"Ollama ответила 404 на {path}: {r.text[:300]}")
         if r.status_code >= 400:
@@ -189,6 +200,7 @@ class Router:
         rc = self.role(role)
         msgs = list(messages)
         last_error = ""
+        empty_thinking = False
         for _ in range(max_retries + 1):
             res = self._chat_once(role, rc, msgs, schema, think, num_predict, num_ctx, tools, keep_alive)
             if schema is None:
@@ -197,7 +209,17 @@ class Router:
                 res.parsed = schema.model_validate_json(res.content)
                 return res
             except ValidationError as e:
-                last_error = str(e).splitlines()[0] if str(e) else "невалидный JSON"
+                codes = ", ".join(sorted({item["type"] for item in e.errors()}))
+                if res.done_reason == "length":
+                    cause = "ответ оборван по лимиту"
+                elif not (res.content or "").strip():
+                    cause = "пустой content"
+                elif codes == "json_invalid":
+                    cause = "синтаксически неверный JSON"
+                else:
+                    cause = "JSON не соответствует схеме"
+                last_error = f"{cause}, валидатор: {codes}, токенов: {res.completion_tokens}"
+                empty_thinking = cause == "пустой content" and res.done_reason == "stop" and bool(res.thinking)
                 msgs = msgs + [
                     {"role": "assistant", "content": res.content},
                     {"role": "user", "content": (
@@ -206,7 +228,8 @@ class Router:
                     )},
                 ]
         raise StructuredOutputError(
-            f"Роль '{role}' ({rc.model}) не вернула валидный JSON за {max_retries + 1} попыток: {last_error}"
+            f"Роль '{role}' ({rc.model}) не вернула валидный JSON за {max_retries + 1} попыток: {last_error}",
+            detail=last_error, empty_thinking=empty_thinking,
         )
 
     def _chat_once(self, role, rc, msgs, schema, think, num_predict, num_ctx, tools, keep_alive) -> ChatResult:

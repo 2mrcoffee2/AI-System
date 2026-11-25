@@ -345,10 +345,25 @@ def test_openscad_recovers_text_write_before_native_finish(tmp_path):
 
 
 def test_openscad_text_write_refuses_another_path():
-    from agentos.engine import _recover_openscad_write
+    from agentos.engine import _recover_scene_write
 
     content = ("<function=write_file>\n<parameter=path>\n../model.scad\n</parameter>\n"
                "<parameter=content>\ncube(12);\n</parameter>\n</function>\n</tool_call>")
     message = {"content": content}
-    assert not _recover_openscad_write(message)
+    assert not _recover_scene_write(message, "model.scad")
     assert message == {"content": content}
+
+
+def test_recover_blender_write_with_prose_prefix():
+    from agentos.engine import _recover_scene_write
+
+    source = "import bpy\n"
+    content = ("Создам сценарий.\n\n<function=write_file>\n<parameter=path>\nmodel.py\n</parameter>\n"
+               f"<parameter=content>\n{source}</parameter>\n</function>\n</tool_call>")
+    message = {"content": content}
+    assert _recover_scene_write(message, "model.py")
+    assert message["tool_calls"] == [
+        {"function": {"name": "write_file", "arguments": {"path": "model.py", "content": source}}},
+    ]
+    for invalid in (content.replace("model.py", "other.py"), content.removesuffix("</tool_call>")):
+        assert not _recover_scene_write({"content": invalid}, "model.py")

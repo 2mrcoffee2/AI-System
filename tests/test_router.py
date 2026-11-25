@@ -8,6 +8,7 @@ from agentos.router import (
     AgentOSError,
     ContextOverflow,
     ModelNotInstalled,
+    OllamaTransportError,
     OllamaUnavailable,
     StructuredOutputError,
     ToolCall,
@@ -105,6 +106,14 @@ def test_structured_gives_up(cfg):
     r = make_router(cfg, lambda req: ok_reply("мусор"))
     with pytest.raises(StructuredOutputError):
         r.chat("fast", [{"role": "user", "content": "q"}], schema=Answer, max_retries=1)
+
+
+def test_transport_interruption_is_distinct_from_structured_output_error(cfg):
+    def handler(req):
+        raise httpx.RemoteProtocolError("connection closed", request=req)
+
+    with pytest.raises(OllamaTransportError, match="RemoteProtocolError"):
+        make_router(cfg, handler).chat("fast", [{"role": "user", "content": "q"}], schema=Answer)
 
 
 def test_prompt_too_big_is_rejected_before_sending(cfg):

@@ -142,6 +142,8 @@ def test_blender_checks_generated_script_in_blender_and_keeps_child_id(tmp_path,
 
         def run(self, request, *, verify, stack, executor_factory, **options):
             assert "bpy" in request
+            assert "Не запускай рендер, экспорт или сохранение .blend из скрипта" in request
+            assert "вызови инструмент finish отдельным вызовом" in request
             assert options["criteria"] == "model.py настраивает объекты и камеру сцены Blender через bpy"
             assert verify.startswith("test -s model.py && blender --background --threads 2 --python-exit-code 1 --python model.py")
             assert "assert bpy.context.scene.camera" in verify
@@ -240,7 +242,7 @@ def test_blender_reframes_before_retrying_geometry(tmp_path, monkeypatch, vision
     monkeypatch.setattr(scene_pipeline.SceneTools, "preview_mesh", reframe)
     monkeypatch.setattr(scene_pipeline.ModelManager, "switch", lambda *args: None)
     router = SimpleNamespace(cfg=SimpleNamespace(sandbox=SimpleNamespace(memory="1g", cpus=1),
-                                                  roles={"vision": object()}), chat=chat)
+                                                  roles={"vision": SimpleNamespace(model="test")}), chat=chat)
     result = build_scene(need(), router, tmp_path / "db", tmp_path / "work", backend="blender",
                          service_factory=Service, on_stage=lambda *stage: stages.append(stage),
                          on_preview=lambda *item: evidence.append(item))
@@ -343,7 +345,8 @@ def test_photo_review_requires_matching_arrangement_and_proportions(tmp_path):
     assert "Высота" in result.explanation
 
 
-def test_openscad_keeps_candidate_without_regeneration_on_vision_error(tmp_path, monkeypatch):
+@pytest.mark.parametrize("backend", ["openscad", "blender"])
+def test_scene_keeps_candidate_without_regeneration_on_vision_error(tmp_path, monkeypatch, backend):
     from agentos.router import StructuredOutputError
 
     monkeypatch.setattr(scene_pipeline.ModelManager, "switch", lambda *_: None)
@@ -358,20 +361,24 @@ def test_openscad_keeps_candidate_without_regeneration_on_vision_error(tmp_path,
 
         def run(self, _request, *, workspace, **_options):
             attempts.append(workspace)
-            (workspace / "_renders/model.stl").touch()
+            if backend == "openscad":
+                (workspace / "_renders/model.stl").touch()
             return "test-child"
 
     def fail_review(*_args):
-        raise StructuredOutputError("Модель остановилась до ответа")
+        raise StructuredOutputError("Модель остановилась до ответа", detail="пустой content")
 
-    monkeypatch.setattr(scene_pipeline.SceneTools, "render", lambda *_: '{"path": "_renders/model.png"}')
+    monkeypatch.setattr(scene_pipeline.SceneTools, "render",
+                        lambda _scene, args: json.dumps({"path": f"_renders/model.{args.format}"}))
     monkeypatch.setattr(scene_pipeline.SceneTools, "inspect", lambda *_: json.dumps(report("plate_two_holes")))
     monkeypatch.setattr(scene_pipeline, "assess_preview", fail_review)
-    result = build_scene(need(), router, tmp_path / "db", tmp_path / "work", service_factory=Service,
-                         reference=b"reference", on_check=lambda *args: checks.append(args))
+    result = build_scene(need(), router, tmp_path / "db", tmp_path / "work", backend=backend,
+                         service_factory=Service, reference=b"reference" if backend == "openscad" else None,
+                         on_check=lambda *args: checks.append(args))
     assert len(attempts) == 1
     assert (result.status, result.mesh, result.image) == (
         "review_failed", "_renders/model.stl", "_renders/model.png")
     assert result.failure["stage"] == "vision"
+    assert "пустой content" in result.failure["reason"]
     assert result.checks["vision"]["status"] == "unavailable"
     assert checks[-1] == ("visual", 1, result.checks["vision"])

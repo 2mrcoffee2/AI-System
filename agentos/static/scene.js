@@ -419,9 +419,11 @@ function renderChecks() {
   row(visionReady ? 'ok' : 'warn', 'Доступность vision', visionAvailability);
   if (progress?.has_reference) {
     const photo = progress.photo;
-    row(photo?.status === 'ok' ? 'ok' : 'idle', 'Анализ фото', photo
+    const photoFailed = task.status === 'failed' && result?.failure?.stage === 'describe_photo';
+    row(photoFailed ? 'error' : photo?.status === 'ok' ? 'ok' : 'idle', 'Анализ фото', photoFailed ? 'сбой' : photo
       ? photo.description + (photo.scale_confirmed ? '' : ' · масштаб не подтверждён')
-      : (task.current_action?.stage === 'describe_photo' ? 'выполняется' : 'результат отсутствует'));
+      : (task.status === 'running' && task.current_action?.stage === 'describe_photo'
+        ? 'выполняется' : 'результат отсутствует'));
   }
   const geometryCheck = progress?.geometry;
   if (geometryCheck && geometryCheck.attempt === attempt) {

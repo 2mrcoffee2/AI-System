@@ -11,6 +11,8 @@ _REASONS = {
                               "Повторите задачу. При повторном сбое выберите instruct-вариант модели vision."),
     "OllamaTimeout": ("Истекло время ожидания Ollama.", "Проверьте нагрузку Ollama и повторите задачу."),
     "OllamaUnavailable": ("Ollama недоступна.", "Запустите локальную Ollama и повторите задачу."),
+    "OllamaTransportError": ("Соединение с Ollama оборвалось.",
+                             "Проверьте журнал локальной Ollama и повторите задачу."),
     "blender_python": ("Проверка пыталась импортировать bpy обычным Python.",
                        "Повторите задачу с проверкой сценария внутри Blender."),
     "stuck": ("Агент остановился после повторных неудачных действий.",
@@ -70,16 +72,28 @@ def recorded_blender_failure(data_dir: Path, failure: dict) -> dict:
         return failure
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-            match = db.execute(
-                "SELECT 1 FROM actions WHERE task_id=? AND json_extract(payload, '$.stage')='verify' "
-                "AND json_extract(result, '$.exit_code') != 0 AND instr(result, ?) > 0 LIMIT 1",
-                (child_id, "Mesh' object has no attribute 'use_auto_smooth'")).fetchone()
+            errors = db.execute(
+                "SELECT json_extract(result, '$.stderr') FROM actions WHERE task_id=? "
+                "AND json_extract(payload, '$.stage')='verify' "
+                "AND json_extract(result, '$.exit_code') != 0 ORDER BY rowid DESC",
+                (child_id,)).fetchall()
     except sqlite3.Error:
         return failure
-    if match:
-        return {**failure, "step": "blender_verify",
-                "reason": "Сценарий обращается к Mesh.use_auto_smooth, которого нет в Blender 4.3.",
-                "next_step": "Уточните в запросе версию Blender и повторите задачу с совместимым сценарием."}
+    known = {
+        "Mesh' object has no attribute 'use_auto_smooth'": (
+            "Сценарий обращается к Mesh.use_auto_smooth, которого нет в Blender 4.3.",
+            "Уточните в запросе версию Blender и повторите задачу с совместимым сценарием."),
+        'Calling operator "bpy.ops.export_mesh.stl" error': (
+            "Сценарий вызвал устаревший оператор экспорта STL.",
+            "Оставьте экспорт STL штатной обёртке Blender."),
+        "NameError: name 'finish' is not defined": (
+            "Сценарий вызвал инструмент finish внутри Python-кода.",
+            "Вызывайте finish отдельно после записи model.py."),
+    }
+    for (stderr,) in errors:
+        for signature, (reason, next_step) in known.items():
+            if signature in (stderr or ""):
+                return {**failure, "step": "blender_verify", "reason": reason, "next_step": next_step}
     return failure
 
 

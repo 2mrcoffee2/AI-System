@@ -41,7 +41,7 @@ from .managed_media import ManagedMedia
 from .paths import ProjectPathError
 from .photo_scene import describe_photo
 from .privacy import scan
-from .router import AgentOSError, ModelNotInstalled, Router
+from .router import AgentOSError, ModelNotInstalled, Router, StructuredOutputError
 from .scene_diagnostics import (
     archived_model_failure,
     recorded_blender_failure,
@@ -469,6 +469,8 @@ class PanelMedia:
             except (AgentOSError, ToolError, ValueError, OSError, RuntimeError) as error:
                 latest = self.latest(task_id, "stage") or {}
                 failure = scene_failure(latest.get("stage"), latest.get("attempt"), type(error).__name__)
+                if isinstance(error, StructuredOutputError) and error.detail:
+                    failure["reason"] += f" {error.detail}."
                 self.event(task_id, "error", {"type": type(error).__name__})
                 result = {"status": "failed", "backend": job["backend"], "files": [],
                           "feedback": failure["reason"], "failure": failure}

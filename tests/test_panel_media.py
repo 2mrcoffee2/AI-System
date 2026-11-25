@@ -216,14 +216,17 @@ def test_failed_photo_keeps_safe_diagnostic_after_restart(panel, monkeypatch):
     monkeypatch.setattr("agentos.panel_media.scene_image_available", lambda: True)
 
     def describe(*args, **kwargs):
-        raise StructuredOutputError("Приватный ответ модели")
+        raise StructuredOutputError("Приватный ответ модели", detail="пустой content")
 
     monkeypatch.setattr("agentos.panel_media.describe_photo", describe)
-    task = client.post("/scene/tasks", headers=HEADERS, json={
+    payload = {
         "prompt": "куб", "backend": "blender", "mime": "image/png",
         "reference": base64.b64encode(bitmap()).decode(),
-    }).json()["id"]
-    assert finish(app, client, task)["status"] == "failed"
+    }
+    task = client.post("/scene/tasks", headers=HEADERS, json=payload).json()["id"]
+    following = client.post("/scene/tasks", headers=HEADERS, json=payload).json()["id"]
+    assert finish(app, client, following)["status"] == "failed"
+    assert client.get(f"/tasks/{task}", headers=HEADERS).json()["status"] == "failed"
     with TestClient(create_app(app.state.worker.router, app.state.worker.data_dir,
                                token="test-panel")) as restarted:
         detail = restarted.get(f"/tasks/{task}", headers=HEADERS)
@@ -231,6 +234,7 @@ def test_failed_photo_keeps_safe_diagnostic_after_restart(panel, monkeypatch):
     assert result["failure"]["stage"] == "describe_photo"
     assert result["failure"]["attempt"] == 1
     assert result["failure"]["next_step"]
+    assert "пустой content" in result["failure"]["reason"]
     assert "Приватный ответ модели" not in detail.text
 
 
@@ -306,9 +310,9 @@ def test_scene_vision_keeps_schema_and_budget_for_thinking_model(tmp_path):
             return httpx.Response(200, json={"models": [{"name": "qwen3-vl:4b"}]})
         payload = json.loads(request.content)
         assert payload["model"] == "qwen3-vl:4b"
-        assert payload["think"] is False
         assert base64.b64decode(payload["messages"][0]["images"][0]) == photo.read_bytes()
         field = payload["format"]["required"][0]
+        assert payload["think"] is (field == "passed")
         if payload["options"]["num_predict"] <= 1536:
             return httpx.Response(200, json={"done_reason": "length", "message": {"content": ""}})
         return httpx.Response(200, json={"message": {"content": json.dumps(response_by_field[field])}})
@@ -318,6 +322,49 @@ def test_scene_vision_keeps_schema_and_budget_for_thinking_model(tmp_path):
         router = Router(cfg, client)
         assert describe_photo(photo.name, tmp_path, router).description == "Куб"
         assert review_image(photo, SceneRequirements(description="Куб"), router).passed
+
+
+@pytest.mark.parametrize(("content", "reason", "thinking", "expected"), [
+    ("", "stop", "Анализ изображения", None),
+    ("", "stop", "", "пустой content"),
+    ('{"description":', "length", "", "ответ оборван по лимиту"),
+    ('{"description":', "stop", "", "синтаксически неверный JSON"),
+    ('{"description": "  "}', "stop", "", "JSON не соответствует схеме"),
+    ('{"features": ["Куб"]}', "stop", "", "JSON не соответствует схеме"),
+], ids=["thinking-only", "empty", "length", "syntax", "blank-description", "missing-description"])
+def test_describe_photo_handles_invalid_content(tmp_path, content, reason, thinking, expected):
+    import json
+
+    import httpx
+
+    from agentos.photo_scene import describe_photo
+    from agentos.router import Router, StructuredOutputError
+
+    photo = tmp_path / "photo.png"
+    photo.write_bytes(bitmap())
+    calls = []
+
+    def respond(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "qwen3-vl:4b"}]})
+        payload = json.loads(request.content)
+        calls.append(payload)
+        if thinking and payload["think"]:
+            return httpx.Response(200, json={"message": {"content": '{"description": "Куб"}'}})
+        return httpx.Response(200, json={"done_reason": reason,
+                                        "message": {"content": content, "thinking": thinking}})
+
+    cfg = Config.model_validate({"roles": {"vision": {"model": "qwen3-vl:4b"}}})
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        router = Router(cfg, client)
+        if expected is None:
+            assert describe_photo(photo.name, tmp_path, router).description == "Куб"
+            assert [call["think"] for call in calls] == [False, True]
+            assert calls[1] == {**calls[0], "think": True}
+        else:
+            with pytest.raises(StructuredOutputError, match=expected):
+                describe_photo(photo.name, tmp_path, router)
+            assert len(calls) == 1
 
 
 def test_openscad_photo_records_relations_and_separate_size_axes(tmp_path):
@@ -354,7 +401,12 @@ def test_openscad_photo_records_relations_and_separate_size_axes(tmp_path):
     assert result.dimensions_mm is None
 
 
-def test_archived_scene_reports_known_blender_api_error_without_raw_log(panel):
+@pytest.mark.parametrize(("signature", "reason"), [
+    ("AttributeError: 'Mesh' object has no attribute 'use_auto_smooth'", "Mesh.use_auto_smooth"),
+    ('AttributeError: Calling operator "bpy.ops.export_mesh.stl" error', "устаревший оператор экспорта STL"),
+    ("NameError: name 'finish' is not defined", "инструмент finish внутри Python-кода"),
+])
+def test_archived_scene_reports_known_blender_error_without_raw_log(panel, signature, reason):
     from agentos.scene_diagnostics import scene_failure
     from agentos.state import Store
 
@@ -371,7 +423,7 @@ def test_archived_scene_reports_known_blender_api_error_without_raw_log(panel):
     })
     worker.store.transition(task, "failed")
 
-    log = "AttributeError: 'Mesh' object has no attribute 'use_auto_smooth'. Приватный вывод"
+    log = signature + ". Приватный вывод"
     action = store.begin_action(child, {"stage": "verify"})
     store.finish_action(action, {"exit_code": 0, "stderr": log})
     response = client.get(f"/tasks/{task}", headers=HEADERS)
@@ -383,6 +435,6 @@ def test_archived_scene_reports_known_blender_api_error_without_raw_log(panel):
     failure = response.json()["media_result"]["failure"]
     assert failure["stage"] == "model" and failure["attempt"] == 1
     assert failure["step"] == "blender_verify"
-    assert "Mesh.use_auto_smooth" in failure["reason"]
-    assert "Blender" in failure["next_step"]
+    assert reason in failure["reason"]
+    assert failure["next_step"]
     assert "Приватн" not in response.text

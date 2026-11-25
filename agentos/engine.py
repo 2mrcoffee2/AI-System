@@ -101,20 +101,21 @@ def _write_path_error(workspace, name, args):
     return None
 
 
-def _recover_openscad_write(message: dict) -> bool:
-    """Восстановить запись model.scad, если Ollama вынесла её в текст ответа."""
+def _recover_scene_write(message: dict, script: str) -> bool:
+    """Восстановить запись сценария, которую Ollama вынесла в текст ответа."""
     calls = message.get("tool_calls") or []
     if any(not isinstance(call, dict) or (call.get("function") or {}).get("name") != "finish" for call in calls):
         return False
+    prefix = r"[^<>]*" if script == "model.py" else r"\s*"
     match = re.fullmatch(
-        r"\s*(?:<tool_call>\s*)?<function=write_file>\s*"
-        r"<parameter=path>\s*model\.scad\s*</parameter>\s*"
+        prefix + r"(?:<tool_call>\s*)?<function=write_file>\s*"
+        rf"<parameter=path>\s*{re.escape(script)}\s*</parameter>\s*"
         r"<parameter=content>\r?\n(.*?)</parameter>\s*</function>\s*</tool_call>\s*",
         message.get("content") or "", flags=re.DOTALL,
     )
     if not match or not match[1].strip():
         return False
-    arguments = {"path": "model.scad", "content": match[1]}
+    arguments = {"path": script, "content": match[1]}
     message["tool_calls"] = [{"function": {"name": "write_file", "arguments": arguments}}, *calls]
     message["content"] = ""
     return True
@@ -409,7 +410,8 @@ class TaskService:
                     raw = response.raw.get("message") or {"content": response.content}
                     msg = {key: raw[key] for key in ("role", "content", "tool_calls") if key in raw}
                     msg["role"] = "assistant"
-                    if stack_spec.name == "openscad" and _recover_openscad_write(msg):
+                    script = {"openscad": "model.scad", "3d": "model.py"}.get(stack_spec.name)
+                    if script and _recover_scene_write(msg, script):
                         calls = msg["tool_calls"]
                     else:
                         calls = response.tool_calls or msg.get("tool_calls") or []
