@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Agent-OS</title>
+<link rel="stylesheet" href="/static/panel-fonts.css">
+<link rel="stylesheet" href="/static/panel.css">
+<link rel="stylesheet" href="/static/panel-ui.css">
+<script type="module" src="/static/panel.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Перейти к рабочей области</a>
+<div class="app">
+  <aside class="rail" id="rail" aria-label="Проекты и система">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">A</div>
+      <div class="brand-text">
+        <div class="brand-name">Agent-OS</div>
+        <div class="brand-sub">студия агентов</div>
+      </div>
+      <button type="button" class="icon-btn only-narrow" id="rail-close" aria-label="Закрыть меню проектов">×</button>
+    </div>
+    <section class="rail-block" aria-labelledby="projects-label">
+      <h2 class="label" id="projects-label">Проекты</h2>
+      <div id="project-list" class="project-list"></div>
+      <button type="button" id="new-project" class="btn dashed-btn">Новый проект</button>
+    </section>
+    <section class="rail-block system-block" aria-label="Система и настройки">
+      <button type="button" id="system-summary" class="system-summary"><span class="dot idle"></span><span><strong>Система</strong><small>Проверяем сервисы…</small></span></button>
+      <button type="button" id="open-settings" class="btn btn-outline">Настройки</button>
+    </section>
+  </aside>
+  <div class="backdrop" id="backdrop" hidden></div>
+  <div class="main-wrap">
+    <header class="topbar">
+      <button type="button" class="btn only-narrow" id="rail-open" aria-label="Проекты" aria-controls="rail" aria-expanded="false"></button>
+      <div class="project-head">
+        <div class="project-title" id="project-title">Проект не выбран</div>
+        <div class="mono small muted" id="project-path"></div>
+      </div>
+      <div id="activity" class="activity"></div>
+      <div class="pill pill-outline" id="privacy-pill">Закрытый · облако выключено</div>
+    </header>
+    <div id="banners" class="banners"></div>
+    <main id="main" class="main" tabindex="-1">
+      <div id="feed" class="feed">
+        <div class="feed-inner">
+          <div id="task-feed" class="task-feed"></div>
+          <div class="work-col" id="work-col"></div>
+        </div>
+      </div>
+      <div class="dock">
+        <div class="form-col" id="form-col"></div>
+      </div>
+    </main>
+  </div>
+</div>
+<dialog id="settings-dialog" class="dialog settings-dialog" aria-labelledby="settings-dialog-title">
+  <div class="settings-head">
+    <h2 id="settings-dialog-title">Настройки</h2>
+    <button type="button" id="close-settings" class="btn btn-outline">Готово</button>
+  </div>
+  <div class="settings-layout">
+    <nav id="settings-nav" class="settings-nav" aria-label="Настройки"></nav>
+    <div id="settings-content" class="settings-content"></div>
+  </div>
+</dialog>
+<dialog id="project-dialog" class="dialog" aria-labelledby="project-dialog-title"></dialog>
+<dialog id="manage-project-dialog" class="dialog" aria-labelledby="manage-project-title"></dialog>
+<dialog id="history-dialog" class="dialog dialog-wide" aria-labelledby="history-dialog-title"></dialog>
+</body>
+</html>

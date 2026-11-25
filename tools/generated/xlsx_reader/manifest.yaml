@@ -1,0 +1,22 @@
+name: xlsx_reader
+version: 0.1.0
+description: Извлекать строки и листы из XLSX книги
+input_schema:
+  type: object
+  properties:
+    path:
+      type: string
+  required:
+  - path
+output_schema:
+  type: object
+rights:
+  network: false
+  files:
+  - $path
+limits:
+  timeout_s: 300
+  max_output_kb: 256
+status: experimental
+verified_sha256: f8dcdd8fd8ffd867cb401d33c18e428d85505f6b6962a2cfffb0fe4bb31e0ca2
+verified_version: 0.1.0

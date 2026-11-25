@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -24,6 +26,14 @@ class OllamaUnavailable(AgentOSError):
     """Ollama не отвечает по адресу из config.yaml."""
 
 
+class OllamaTimeout(AgentOSError):
+    """Истёк тайм-аут обращения к Ollama."""
+
+
+class OllamaTransportError(AgentOSError):
+    """Соединение с Ollama оборвалось до получения ответа."""
+
+
 class ModelNotInstalled(AgentOSError):
     """Модель из конфига не установлена в Ollama."""
 
@@ -35,10 +45,21 @@ class ContextOverflow(AgentOSError):
 class StructuredOutputError(AgentOSError):
     """Модель не смогла вернуть JSON по схеме за допустимое число попыток."""
 
+    def __init__(self, message, *, detail="", empty_thinking=False):
+        super().__init__(message)
+        self.detail = detail
+        self.empty_thinking = empty_thinking
+
 
 def estimate_tokens(text: str) -> int:
     """Грубая оценка числа токенов (кириллица и код ~3 символа на токен)."""
     return len(text) // 3 + 1
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    name: str
+    arguments: dict[str, Any]
 
 
 @dataclass
@@ -55,6 +76,7 @@ class ChatResult:
     prompt_eval_s: float = 0.0
     eval_s: float = 0.0
     parsed: Any = None
+    tool_calls: list[ToolCall] = field(default_factory=list)
     raw: dict = field(default_factory=dict, repr=False)
 
     @property
@@ -68,6 +90,37 @@ class ChatResult:
 
 def _ns(value: Any) -> float:
     return float(value or 0) / 1e9
+
+
+def parse_tool_calls(message: dict, tools: list[dict] | None) -> list[ToolCall]:
+    """Разобрать вызовы Ollama или текстовый резервный формат известных инструментов."""
+    known = {item.get("function", {}).get("name") for item in tools or []}
+    calls: list[ToolCall] = []
+    raw_calls = message.get("tool_calls") or []
+    if not raw_calls:
+        content = message.get("content", "") or ""
+        candidates = re.findall(r"<tool_call>\s*(.*?)\s*</tool_call>", content, re.DOTALL)
+        if not candidates:
+            candidates = re.findall(r"```(?:json)?\s*(.*?)\s*```", content, re.DOTALL)
+        for candidate in candidates:
+            try:
+                raw_calls.append(json.loads(candidate))
+            except json.JSONDecodeError:
+                continue
+    for raw in raw_calls:
+        function = raw.get("function", raw) if isinstance(raw, dict) else {}
+        name = function.get("name")
+        if name not in known:
+            continue
+        arguments = function.get("arguments", {})
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except json.JSONDecodeError:
+                continue
+        if isinstance(arguments, dict):
+            calls.append(ToolCall(name, arguments))
+    return calls
 
 
 class Router:
@@ -96,7 +149,9 @@ class Router:
                 f"Из WSL нужен режим networkingMode=mirrored. ({e})"
             ) from e
         except httpx.TimeoutException as e:
-            raise AgentOSError(f"Тайм-аут {timeout:.0f} с на {path}") from e
+            raise OllamaTimeout(f"Тайм-аут {timeout:.0f} с на {path}") from e
+        except httpx.TransportError as e:
+            raise OllamaTransportError(f"Сбой связи с Ollama на {path}: {type(e).__name__}") from e
         if r.status_code == 404:
             raise ModelNotInstalled(f"Ollama ответила 404 на {path}: {r.text[:300]}")
         if r.status_code >= 400:
@@ -112,6 +167,11 @@ class Router:
 
     def running(self) -> list[dict]:
         return self._request("GET", "/api/ps").get("models", [])
+
+    def unload(self, model: str) -> None:
+        """Выгрузить модель перед сменой тяжёлой роли."""
+        self._request("POST", "/api/generate", body={"model": model, "prompt": "",
+                                                "keep_alive": 0, "stream": False})
 
     def check_roles(self) -> list[tuple[str, str, bool]]:
         installed = self.installed_models()
@@ -134,20 +194,32 @@ class Router:
         num_ctx: int | None = None,
         tools: list[dict] | None = None,
         max_retries: int = 2,
+        keep_alive: int | str | None = None,
     ) -> ChatResult:
         """Один вызов модели роли. Со `schema` вернёт результат с заполненным `.parsed`."""
         rc = self.role(role)
         msgs = list(messages)
         last_error = ""
+        empty_thinking = False
         for _ in range(max_retries + 1):
-            res = self._chat_once(role, rc, msgs, schema, think, num_predict, num_ctx, tools)
+            res = self._chat_once(role, rc, msgs, schema, think, num_predict, num_ctx, tools, keep_alive)
             if schema is None:
                 return res
             try:
                 res.parsed = schema.model_validate_json(res.content)
                 return res
             except ValidationError as e:
-                last_error = str(e).splitlines()[0] if str(e) else "невалидный JSON"
+                codes = ", ".join(sorted({item["type"] for item in e.errors()}))
+                if res.done_reason == "length":
+                    cause = "ответ оборван по лимиту"
+                elif not (res.content or "").strip():
+                    cause = "пустой content"
+                elif codes == "json_invalid":
+                    cause = "синтаксически неверный JSON"
+                else:
+                    cause = "JSON не соответствует схеме"
+                last_error = f"{cause}, валидатор: {codes}, токенов: {res.completion_tokens}"
+                empty_thinking = cause == "пустой content" and res.done_reason == "stop" and bool(res.thinking)
                 msgs = msgs + [
                     {"role": "assistant", "content": res.content},
                     {"role": "user", "content": (
@@ -156,12 +228,15 @@ class Router:
                     )},
                 ]
         raise StructuredOutputError(
-            f"Роль '{role}' ({rc.model}) не вернула валидный JSON за {max_retries + 1} попыток: {last_error}"
+            f"Роль '{role}' ({rc.model}) не вернула валидный JSON за {max_retries + 1} попыток: {last_error}",
+            detail=last_error, empty_thinking=empty_thinking,
         )
 
-    def _chat_once(self, role, rc, msgs, schema, think, num_predict, num_ctx, tools) -> ChatResult:
+    def _chat_once(self, role, rc, msgs, schema, think, num_predict, num_ctx, tools, keep_alive) -> ChatResult:
         ctx = num_ctx or rc.num_ctx
-        est = sum(estimate_tokens(m.get("content", "")) for m in msgs)
+        est = sum(estimate_tokens(str(m.get("content", ""))) for m in msgs)
+        if tools:
+            est += estimate_tokens(json.dumps(tools, ensure_ascii=False))
         if est > ctx * 0.95:
             raise ContextOverflow(
                 f"Запрос ≈{est} токенов, окно роли '{role}' = {ctx}. "
@@ -176,7 +251,7 @@ class Router:
             "messages": msgs,
             "stream": False,
             "options": options,
-            "keep_alive": self.cfg.ollama.keep_alive,
+            "keep_alive": keep_alive if keep_alive is not None else rc.keep_alive or self.cfg.ollama.keep_alive,
         }
         if tools:
             body["tools"] = tools
@@ -200,6 +275,7 @@ class Router:
             load_s=_ns(data.get("load_duration")),
             prompt_eval_s=_ns(data.get("prompt_eval_duration")),
             eval_s=_ns(data.get("eval_duration")),
+            tool_calls=parse_tool_calls(msg, tools),
             raw=data,
         )
         # Ollama молча обрезает вход, если он не влез в окно: ловим это явно.
@@ -216,6 +292,6 @@ class Router:
     # ---------- эмбеддинги ----------
     def embed(self, texts: list[str], role: str = "embed") -> list[list[float]]:
         rc = self.role(role)
-        body = {"model": rc.model, "input": texts, "keep_alive": self.cfg.ollama.keep_alive}
+        body = {"model": rc.model, "input": texts, "keep_alive": rc.keep_alive or self.cfg.ollama.keep_alive}
         data = self._request("POST", "/api/embed", body=body, timeout=rc.timeout_s)
         return data.get("embeddings", [])

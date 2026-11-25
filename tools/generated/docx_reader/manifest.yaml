@@ -1,0 +1,22 @@
+name: docx_reader
+version: 0.1.0
+description: Извлекать абзацы из DOCX документа
+input_schema:
+  type: object
+  properties:
+    path:
+      type: string
+  required:
+  - path
+output_schema:
+  type: object
+rights:
+  network: false
+  files:
+  - $path
+limits:
+  timeout_s: 300
+  max_output_kb: 256
+status: experimental
+verified_sha256: f0e582d8a092d13abb5ba11e3513d623c29ab0706fa2c89dfc66461beeaf46e8
+verified_version: 0.1.0

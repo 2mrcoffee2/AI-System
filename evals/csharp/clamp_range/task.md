@@ -1,0 +1,1 @@
+В библиотеке `Kata` (проект `Kata/Kata.csproj`, пространство имён `Kata`) создайте публичный статический класс `Ranges` с методом `public static int Clamp(int value, int low, int high)`: ограничивает число замкнутым интервалом. При `low > high` бросайте `ArgumentException`. Добавьте тесты xUnit в `Kata.Tests`.

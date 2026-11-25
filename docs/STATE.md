@@ -1,0 +1,173 @@
+# Состояние Agent-OS
+
+Актуальный цикл — 17 ноября 2026, исходный HEAD `f2382b1`.
+Владелец подтвердил стабильность очереди после рестарта, доступная агенту
+WSL-сессия не показывала слушателей панели и ComfyUI. Default SQLite прочитана
+без записи, схема 10 и задача `f21fc5c…` со статусом `cancelled`.
+ComfyUI теперь имеет опциональный реальный API-адаптер basic-v1, проверенный
+через тестовый HTTP-сервер. Инструкция — [COMFYUI.md](COMFYUI.md).
+Полная карта потоков и дефекты — [SYSTEM_AUDIT.md](SYSTEM_AUDIT.md).
+Числа в абзацах с датами ниже относятся к предыдущим прогонам.
+
+Текущий результат: `pytest -q` и `pytest -q -m "not live"` — по **230 passed**;
+security — **34 passed**, Docker integrations — **8 passed**. Ruff, check_state,
+sandbox check и Node syntax check прошли. В браузере проверен тестовый ComfyUI
+backend: выбор проекта и checkpoint, задание, PNG, конечный статус и переключение
+разделов. Реальная генерация ComfyUI и 3D не проверена: сервис/образ отсутствуют.
+
+Версия 2 ROADMAP, обновлено 12 ноября 2026 года. Работа ведётся в WSL `~/agent-os`. Исходный прогон после `2d42f0c`: `pytest -q` — 135 passed, 2 failed; обе тестовые предпосылки исправлены. После исправления панели и новых тестов: `pytest -q` — 167 passed; Docker-интеграции — 7 passed. `ruff check .` — 0 ошибок; `scripts/check_state.py` прошёл. `agentos sandbox check` прошёл. Временный каталог на `/mnt/d` был доступен Docker-контейнеру на запись и виден хосту; это подтверждает только проверенный bind mount, а не любой Windows-диск. Реальный сценарий с локальной моделью и Docker достиг `done` после pytest, Ruff и Critic ранее; в текущем цикле модель не запускалась. Браузерная приёмка обновлённой панели не выполнена из-за тайм-аута инструмента; API и клиентский JavaScript проверены отдельно. Подробности и границы проверки — в `docs/QUALITY_AUDIT.md` и `docs/SMOKE.md`. «Код» означает наличие реализации, **не** приёмку всей задачи; статусы отдельных строк ниже будут обновлены после проверки каждого критерия.
+
+| Задача | Реализовано | Протестировано | Проверено вживую |
+|---|---|---|---|
+| T0.1 | код | нет | нет |
+| T0.2 | код | нет | нет |
+| T0.3 | код | нет | нет |
+| T0.4 | код | нет | нет |
+| T0.5 | код | нет | нет |
+| T0.6 | код | нет | нет |
+| T0.7 | код | нет | нет |
+| T0.8 | нет | нет | нет |
+| T1.1 | код | нет | нет |
+| T1.2 | код | нет | нет |
+| T1.3 | код | нет | нет |
+| T1.4 | код | нет | нет |
+| T1.5 | код | нет | нет |
+| T1.6 | код | нет | нет |
+| T1.7 | код | нет | нет |
+| T1.8 | код | нет | нет |
+| T1.9 | код | нет | нет |
+| T1.10 | код | нет | нет |
+| T2.1 | код | нет | нет |
+| T2.2 | код | нет | нет |
+| T2.3 | код | нет | нет |
+| T2.4 | код | нет | нет |
+| T2.5 | нет | нет | нет |
+| T3.1 | код | нет | нет |
+| T3.2 | код | нет | нет |
+| T3.3 | код | нет | нет |
+| T3.4 | код | нет | нет |
+| T3.5 | код | нет | нет |
+| T3.6 | код | нет | нет |
+| T3.7 | код | нет | нет |
+| T3.8 | код | нет | нет |
+| T4.1 | код | нет | нет |
+| T4.2 | код | нет | нет |
+| T4.3 | код | нет | нет |
+| T4.4 | код | нет | нет |
+| T4.5 | код | нет | нет |
+| T4.6 | код | нет | нет |
+| T4.7 | код | нет | нет |
+| T5.1 | код | нет | нет |
+| T5.2 | код | нет | нет |
+| T5.3 | код | нет | нет |
+| T5.4 | код | нет | нет |
+| T5.5 | код | нет | нет |
+| T5.6 | код | нет | нет |
+| T6.1 | код | нет | нет |
+| T6.2 | код | нет | нет |
+| T6.3 | код | нет | нет |
+| T6.4 | код | нет | нет |
+| T7.1 | код | нет | нет |
+| T7.2 | код | нет | нет |
+| T7.3 | код | нет | нет |
+| T7.4 | нет, опционально | нет | нет |
+| T7.5 | код | нет | нет |
+| T8.1 | код | нет | нет |
+| T8.2 | код | нет | нет |
+| T8.3 | частично | нет | нет |
+| T8.4 | частично | нет | нет |
+| T8.5 | код | нет | нет |
+| T9.1 | код | нет | нет |
+| T9.2 | код | нет | нет |
+| T9.3 | код | нет | нет |
+| T9.4 | нет, опционально | нет | нет |
+| T10.1 | код | нет | нет |
+| T10.2 | код | нет | нет |
+| T10.3 | код | нет | нет |
+| T10.4 | нет | нет | нет |
+
+## Модули и хранилище
+
+16 ноября 2026 года в панели добавлены разделы «Код», «3D», «Изображения и арт».
+Схема SQLite 10 добавляет вид работы и параметры панели. Старые задачи
+сохраняют историю и получают вид `code`. Браузерный smoke во временном
+mirror-проекте прошёл до отчёта с тестовым исполнителем. В 3D проверено
+предупреждение об отсутствующем Docker-образе, в 2D — состояние пустого
+реестра. Полный pytest в WSL дал 191 passed, Ruff чист. Семь Docker-интеграций
+и проверка песочницы прошли. Живой рендер и генерация 2D ожидают установленных сред.
+
+`agentos/config.py`, `router.py`, `engine.py` задают настройки, Ollama и цикл агента. `agentos/tools/` содержит файловые операции, Docker без сети и git-снапшоты вне рабочей папки. `state.py` хранит задачи, действия, события, чекпоинты, шаги, сводки, рецепты и использование инструментов в SQLite. `orchestrator.py`, `planner.py`, `execution.py`, `critic.py`, `escalation.py`, `delivery.py` реализуют путь от запроса до отчёта и архива.
+
+`memory.py`, `code_index.py`, `recipes.py` отвечают за поиск и память. `forge.py`, `tool_forge.py`, `generated_registry.py`, `tool_lifecycle.py` — за сгенерированные инструменты. `web_tools.py`, `docs_research.py`, `cloud.py` — за внешний поиск, документы и подтверждаемое облако. `panel.py` и `panel.html` — за локальную панель. `dependencies.py` — за пакеты. `scene_tools.py`, `scene_pipeline.py`, `photo_scene.py` — за 3D. `communications.py`, `drafting.py`, `outbox.py`, `connectors.py` — за контакты и сообщения в отдельной БД.
+
+CLI сейчас содержит `run`, `run-report`, `eval`, `queue`, `skills`, `ping`, `roles`, `chat`, `bench`, `cloud`, `tools`, `tool`, `sandbox`, `panel`, `scene`, `message`. Установка: `pip install -e ".[dev]"` в `.venv` WSL. Эта команда в текущем цикле не выполнялась.
+
+## S18. C# и Unity (ветка sprint-18, 18 ноября 2026)
+
+| Задача S18 | Реализовано | Протестировано | Проверено вживую |
+|---|---|---|---|
+| T18.1 реестр стеков | код | tests/test_stacks.py | нет |
+| T18.2 образ dotnet | код | tests/test_dotnet_image.py, integration_tests/test_dotnet_image.py | 2026-11-18: sandbox build, sandbox check --all |
+| T18.3 стек csharp | код | tests/test_csharp_stack.py, integration_tests/test_csharp_e2e.py | 2026-11-18: подставная модель + настоящий dotnet |
+| T18.4 стек unity | код | tests/test_unity_stack.py, integration_tests/test_unity_compile.py | заглушки: 2026-11-18; каталог Unity: нет |
+| T18.5 правила Unity | код | tests/test_unity_rules.py | нет |
+| T18.6 mirror Unity | код | tests/test_unity_sync.py | нет |
+| T18.7 панель и CLI | код | tests/test_panel_csharp_unity.py, tests/e2e/panel_smoke.cjs | нет |
+| T18.8 evals и docs | код | tests/test_evals_csharp_unity.py, integration_tests/test_evals_csharp_unity.py | dry-run и validate: 2026-11-18; прогон с моделью: нет |
+
+Ручная проверка человеком (Definition of Done S18), отметьте дату и итог:
+
+- [ ] C#-библиотека по описанию из панели с зелёными тестами (живая модель).
+- [ ] Unity-скрипт по описанию компилируется против `unity.managed_path`
+      (строка «Источник ссылок: каталог Unity …» в журнале).
+- [ ] Перенос в Unity-проект Windows через «Применить»; `.meta` не тронуты.
+- [ ] Проект открыт в Unity без ошибок в Console; EditMode-тесты в Test Runner.
+- [ ] Поведение в игре проверено вручную (Agent-OS его не проверяет).
+
+## S17 (доведение) и S19 (ветка sprint-19, 18–19 ноября 2026)
+
+«Проверено вживую» — дата и что именно. «агент» — запущено агентом на ноутбуке
+владельца (реальные Ollama, Docker, GPU), «человек» — ждёт владельца по
+`scripts/live_checklist.md`. Числа «до/после» — [PERF.md](PERF.md).
+
+| Задача | Реализовано | Протестировано | Проверено вживую |
+|---|---|---|---|
+| T17.1 workflow sdxl-pony-v1, пресеты | да, 55ab643 | tests/test_comfyui_pony.py | граф снят с запуска владельца (180.1 с); кадр агентом не генерировался — человек |
+| T17.2 лимит PNG 16 МБ из конфига | да, 19e49e4 | tests/test_image_limits.py | нет — человек |
+| T17.3 GPU-блокировка, выгрузка Ollama, /free | да, 71827ab | tests/test_gpu_lock.py | выгрузка keep_alive 0: агент 2026-11-18 (`agentos profile`); очередь Ollama↔ComfyUI — человек |
+| T17.4 серии, seed, прогресс, отмена | да, 1e27a22 | tests/test_image_series.py | WebSocket ComfyUI: агент 2026-11-18 (событие status); серия из 4 кадров — человек |
+| T17.5 COMFYUI.md для GTX 1660 Ti | да, dd1478e | tests/test_docs_comfyui.py | нет — человек |
+| T17.6 «Система» и готовность 3D | да (Панель 2.0) | tests/test_panel_static.py | /system/status: агент 2026-11-18 (всё ok, кроме каталога Unity) |
+| T17.7 Панель 2.0 | да (Панель 2.0) | tests/e2e/panel_smoke.cjs, tests/test_panel_static.py | смоук в Edge на подставном API: агент 2026-11-19; сверка с макетом — человек |
+| T17.8 галерея и сохранение | да (Панель 2.0) | tests/test_panel_media.py, tests/test_comfyui.py | нет — человек |
+| S17 подтверждение проекта и жёсткие блокировки | да, 2e4792c | tests/test_art_consent.py (security) | нет — человек |
+| T19.0 auto для node и build-tools | да, 1c34b72 | tests/test_verify_detect.py, integration_tests/test_verify_detect.py | Docker: агент 2026-11-18 |
+| T19.1 agentos profile, базовая линия | да, 9f01d1b, 3d542aa | tests/test_perf.py | агент 2026-11-18: Ollama 5 ролей, nvidia-smi, Docker, SQLite, ComfyUI |
+| T19.2 планирование моделей | да, db805ae | tests/test_scheduling.py | нет (симуляция очереди) — человек |
+| T19.3 экономия контекста | да, 4fd0148 | tests/test_context_economy.py | нет (подставная модель) — человек |
+| T19.4 тёплый контейнер, кэш колёс | да, 32eea98 | tests/test_warm_container.py, integration_tests/test_warm_container.py | Docker: агент 2026-11-19 (серия из 10 команд) |
+| T19.5 ступени проверки | да, 1f0348c | tests/test_gates.py, integration_tests/test_gates.py | Docker: агент 2026-11-19 (быстрая ступень и точечные тесты в песочнице) |
+| T19.6 индексы, SSE, ETag/gzip | да, cccba35 | tests/test_db_panel_perf.py | замеры в процессе: агент 2026-11-19; панель в браузере с backend — человек |
+| T19.7 скорость тестов и CI | да, 2e47392 | tests/test_ci_config.py | локально: агент 2026-11-19 (`scripts/time_tests.sh`); время задачи в GitHub Actions — человек |
+| T19.8 метрики, agentos stats | да, d210fb7 | tests/test_task_stats.py, tests/e2e/panel_smoke.cjs | `agentos stats` на базе владельца: агент 2026-11-19 |
+| T19.9 цикл исправления, таксономия | да, 7b23064 | tests/test_fix_loop.py | логи записаны в песочнице: агент 2026-11-19; задача с живой моделью — человек |
+| T19.10 пресеты, история, экспорт | да, b187c97 | tests/test_image_library.py, tests/e2e/panel_smoke.cjs | нет — человек |
+| T19.11 3D: отверстия, стенки, нормали | да, 0dcfe42 | tests/test_mesh_checks.py, integration_tests/test_mesh_checks.py | agentos-sandbox:3d на эталонных сетках: агент 2026-11-19; сцена от модели — человек |
+| T19.12 Tool-Forge: версии и проверка | да, c799ff8 | tests/test_tool_versions.py, tests/test_forge.py | 6 инструментов проверены в Docker: агент 2026-11-19 |
+| T19.13 Telegram на подставном API | да, 544e839 | tests/test_telegram_mock_api.py (security) | нет (подставной API) — человек с настоящим ботом |
+| T19.14 подтверждения | да, 252aa89 (до S19) | tests/test_panel_api.py, tests/test_conversations.py, tests/test_engine.py | нет — человек |
+
+## S20. Прозрачность очереди и управление проектами
+
+| Задача | Реализовано | Протестировано | Проверено вживую |
+| --- | --- | --- | --- |
+| T20.1 Ресурсы при подтверждении | Да | tests/test_s20_queue.py, tests/test_gpu_lock.py | Владелец |
+| T20.2 Центр активности | Да | tests/test_s20_queue.py, браузерный смоук | Владелец |
+| T20.3 Управление проектами | Да | tests/test_project_admin.py, браузерный смоук | Владелец |
+| T20.4 Изоляция черновиков | Проверена реализация H.4 | tests/test_project_ui_state.py, tests/e2e/project_drafts.cjs, браузерный смоук | Владелец |
+| T20.5 Обзор проекта | Да | tests/test_project_admin.py, браузерный смоук | Владелец |
+| T20.6 Состояния и время кадра | Да | tests/test_task_view_s20.py, браузерный смоук | Владелец |
+| T20.7 Решения владельца | Да | tests/test_s20_pony.py, tests/test_s20_art_review.py, tests/test_scheduling.py, tests/test_tool_forge.py, tests/test_mesh_checks.py | Владелец |
+| T20.8 Документация и приёмка | Да | check_state.py и проверки чистого клона | GitHub после пуша владельца |
+| T20.9 Автоответы в Telegram | Да, по умолчанию выключены | tests/test_telegram_auto_owner.py с MockTransport | Владелец |
+| T20.10 Автозапуск кадра | Да, по умолчанию выключен | браузерный смоук и тесты API изображений | Владелец |

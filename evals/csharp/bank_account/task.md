@@ -1,0 +1,1 @@
+В библиотеке `Kata` создайте `public sealed class Account`: свойство `decimal Balance` (начально 0), `Deposit(decimal amount)` и `Withdraw(decimal amount)`. Сумма должна быть больше нуля (иначе `ArgumentOutOfRangeException`); снятие больше остатка — `InvalidOperationException`, баланс при ошибке не меняется. Добавьте тесты xUnit.

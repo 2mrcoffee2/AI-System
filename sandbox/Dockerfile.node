@@ -1,0 +1,11 @@
+# Node/TypeScript для проектов; выполнение по-прежнему без сети.
+FROM node:22-bookworm-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV HOME=/tmp \
+    NODE_PATH=/work/.agentos-node/node_modules
+
+WORKDIR /work

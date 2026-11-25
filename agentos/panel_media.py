@@ -1,0 +1,1104 @@
+"""Локальная очередь 3D и изображений, экспорт и галерея."""
+
+import base64
+import hashlib
+import json
+import os
+import re
+import subprocess
+import uuid
+from contextlib import nullcontext, suppress
+from io import BytesIO
+from typing import Literal
+from urllib.parse import urlsplit
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response
+from PIL import Image
+from pydantic import BaseModel, Field
+
+from . import stacks as stack_registry
+from .art_review import OFFLINE_WARNING, ArtReviewDenied, ArtReviewUnavailable, review
+from .bitmaps import MAX_UPLOAD, decode_bitmap
+from .comfyui import (
+    CYRILLIC,
+    MAX_RESULT,
+    ArtConsentRequired,
+    ComfyUIProvider,
+    ImageModeError,
+    apply_preset,
+    chosen_preset,
+    find_preset,
+    prompt_with_prefix,
+    validate_art_content,
+    validate_art_request,
+    validate_mature_mode,
+)
+from .image_providers import provider_ready, require_provider
+from .image_trash import ImageTrash
+from .managed_media import ManagedMedia
+from .paths import ProjectPathError
+from .photo_scene import describe_photo
+from .privacy import scan
+from .router import AgentOSError, ModelNotInstalled, Router, StructuredOutputError
+from .scene_diagnostics import (
+    archived_model_failure,
+    recorded_blender_failure,
+    recorded_openscad_failure,
+    scene_failure,
+)
+from .scene_pipeline import (
+    SceneRequirements,
+    build_scene,
+    hole_feedback,
+    unavailable_checks,
+)
+from .tools.base import ToolError
+from .tools.workspace import Workspace
+
+SCENE_IMAGE = stack_registry.get("3d").image
+EXPORT_LIMIT = 32_000_000
+ARTIFACT_TYPES = {
+    "preview.png": "image/png", "image.png": "image/png", "model.stl": "application/octet-stream",
+}
+# T19.10: параметры, которые подставляются из истории (seed — нет: история даёт новый кадр).
+HISTORY_FIELDS = ("checkpoint", "workflow", "negative_prompt", "width", "height", "steps", "sampler", "cfg", "preset")
+EXPORT_FIELDS = (*HISTORY_FIELDS, "seed")
+
+
+class MediaSaveError(RuntimeError):
+    """Результат уже получен, запись в папку можно повторить."""
+
+
+class MediaInput(BaseModel):
+    project_id: str | None = None
+    chat_id: str | None = None
+    prompt: str = Field(min_length=1, max_length=4000)
+    reference: str | None = None
+    mime: str = ""
+
+
+class SceneInput(MediaInput):
+    backend: Literal["openscad", "blender"] = "openscad"
+    features: list[str] = Field(default_factory=list, max_length=25)
+    dimensions_mm: tuple[float, float, float] | None = None
+    # T19.11: требования к отверстиям и стенкам; проверяются по сетке в контейнере.
+    hole_count: int | None = Field(default=None, ge=0, le=200)
+    hole_diameter_mm: float | None = Field(default=None, gt=0, le=100_000)
+    hole_tolerance_mm: float | None = Field(default=None, ge=0, le=1000)
+    hole_diameters_mm: list[float] = Field(default_factory=list, max_length=50)
+    min_wall_mm: float | None = Field(default=None, gt=0, le=1000)
+
+
+class ImageInput(MediaInput):
+    prompt: str = Field(default="", max_length=4000)
+    provider: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=4000)
+    confirmed: bool = False
+    options: dict = Field(default_factory=dict)
+    # Устарело (S17): заменено подтверждением на уровне проекта (agentos/art_consent.py), не учитывается.
+    adult_fictional: bool = False
+    mature_mode: bool | None = None
+    # Серия из N кадров (1–8): seed кадра i = seed первого кадра + i.
+    series: int = Field(default=1, ge=1, le=8)
+
+
+class ComposeImageInput(BaseModel):
+    mature_mode: bool | None = None
+    project_id: str | None = None
+    description: str = Field(min_length=1, max_length=4000)
+    checkpoint: str = Field(min_length=1, max_length=300)
+    negative_prompt: str = Field(default="", max_length=4000)
+    preset: str | None = Field(default=None, max_length=60)
+
+
+class ArtConsentInput(BaseModel):
+    project_id: str | None = None
+    text: str = Field(min_length=1, max_length=1000)
+
+
+class SaveImage(BaseModel):
+    filename: str = Field(pattern=r"^[\w][\w .-]{0,90}\.(?:png|stl)$")
+    artifact: Literal["image.png", "model.stl"] = "image.png"
+
+
+def local_ollama(router) -> bool:
+    endpoint = urlsplit(router.cfg.ollama.base_url)
+    return endpoint.scheme in {"http", "https"} and endpoint.hostname in {"localhost", "127.0.0.1", "::1"}
+
+
+def installed_roles(router, *, timeout=2) -> dict[str, bool]:
+    if not local_ollama(router):
+        return dict.fromkeys(router.cfg.roles, False)
+    with httpx.Client(trust_env=False) as client:
+        response = client.get(router.cfg.ollama.base_url.rstrip("/") + "/api/tags", timeout=timeout)
+        response.raise_for_status()
+        inventory = response.json()["models"]
+    if not isinstance(inventory, list) or any(not isinstance(item["name"], str) for item in inventory):
+        raise ValueError("Некорректный список моделей")
+    models = {item["name"] for item in inventory}
+    return {role: spec.model in models or f"{spec.model}:latest" in models
+            for role, spec in router.cfg.roles.items()}
+
+
+def scene_image_available() -> bool:
+    try:
+        return subprocess.run(["docker", "image", "inspect", SCENE_IMAGE], timeout=4,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              check=False).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+async def media_input(request, schema):
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > (MAX_UPLOAD * 4 // 3 + 65_536):
+            raise HTTPException(413, "Запрос превышает лимит загрузки")
+        body.extend(chunk)
+    try:
+        value = schema.model_validate_json(body)
+        incoming = (base64.b64decode(value.reference, validate=True)
+                    if value.reference is not None else None)
+        if incoming is not None and len(incoming) > MAX_UPLOAD:
+            raise HTTPException(413, "Изображение превышает 2 МБ")
+        reference = decode_bitmap(incoming, value.mime) if incoming is not None else None
+    except (ValueError, OSError, Image.DecompressionBombError) as error:
+        raise HTTPException(422, "Проверьте поля и референс PNG/JPEG до 2 МБ") from error
+    return value, reference
+
+
+class PanelMedia:
+    def __init__(self, worker, providers=None):
+        self.worker = worker
+        self.providers = dict(providers or {})
+        self.managed = ManagedMedia(worker.projects)
+        self.trash = ImageTrash(worker.store, worker.data_dir, managed=self.managed)
+
+    def workspace(self, task_id):
+        return Workspace(self.worker.data_dir / "runs" / task_id / "media")
+
+    def check_art(self, prompt: str, project_id: str | None, adapter, has_reference: bool, *, legacy=True) -> None:
+        """Проверка содержания для всех провайдеров, подтверждение проекта для старого API ComfyUI."""
+        from .art_consent import ArtConsent
+
+        if legacy and hasattr(adapter, "generate_job"):
+            validate_art_request(prompt, ArtConsent(self.worker.store).confirmed(project_id),
+                                 has_reference=has_reference)
+        else:
+            validate_art_content(prompt, has_reference=has_reference)
+
+    def review_art(self, prompt, cancel=None, on_wait=None):
+        router = self.worker.router
+        if not isinstance(router, Router) or not local_ollama(router) or "small" not in router.cfg.roles:
+            return OFFLINE_WARNING
+        with self.worker.gpu.model_work(cancel=cancel, on_wait=on_wait):
+            return review(router, prompt)
+
+    def write_image_tags(self, text: str) -> str:
+        router = self.worker.router
+        if not local_ollama(router):
+            raise LookupError("Для составления запроса нужна локальная Ollama. Запрос можно ввести вручную.")
+        messages = [{"role": "system", "content": (
+            "Преобразуй описание изображения в теги на английском через запятую. "
+            "Сохрани смысл, не добавляй и не удаляй детали. Верни только теги, без комментариев."
+        )}, {"role": "user", "content": text}]
+        with self.worker.gpu.model_work():
+            for role in dict.fromkeys((router.cfg.images.prompt_writer_role, "small")):
+                if role not in router.cfg.roles:
+                    continue
+                try:
+                    result = router.chat(role, messages, think=False, num_predict=400, keep_alive=0)
+                    break
+                except ModelNotInstalled:
+                    continue
+            else:
+                raise LookupError("Роль для составления запроса недоступна. Запрос можно ввести вручную.")
+        tags = re.sub(r"<(think|analysis)>.*?</\1>", "", result.content, flags=re.IGNORECASE | re.DOTALL).strip()
+        if not tags or CYRILLIC.search(tags) or re.search(r"</?(?:think|analysis)\b", tags, re.IGNORECASE):
+            raise ValueError("Модель не вернула теги на английском. Запрос можно ввести вручную.")
+        return tags
+
+    def compose(self, value: ComposeImageInput) -> dict:
+        if not value.description.strip():
+            raise ValueError("Введите описание изображения")
+        validate_art_content(value.description)
+        validate_mature_mode(value.description, value.mature_mode)
+        tags = self.write_image_tags(value.description)
+        presets = self.worker.router.cfg.comfyui.presets
+        preset = (chosen_preset(value.preset, value.checkpoint, presets) if value.preset
+                  else find_preset(value.checkpoint, presets))
+        prompt = prompt_with_prefix(tags, preset)
+        validate_art_content(prompt)
+        validate_mature_mode(value.description + "\n" + prompt, value.mature_mode)
+        warning = self.review_art("\n".join(dict.fromkeys((value.description, prompt))))
+        if len(prompt) > 4000:
+            raise ValueError("Составленный запрос длиннее 4000 знаков")
+        negative = value.negative_prompt.strip()
+        if CYRILLIC.search(negative):
+            negative = self.write_image_tags(negative)
+        options = apply_preset({"checkpoint": value.checkpoint, "preset": value.preset,
+                                "negative_prompt": negative}, presets)
+        return {"prompt": prompt, "negative_prompt": options.get("negative_prompt", ""),
+                "width": options.get("width", 1024), "height": options.get("height", 1024),
+                "steps": options.get("steps", 25), "safety_warning": warning}
+
+    def prepare_comfy(self, prompt, description, options, adapter, project_id, mature_mode, *, legacy=True):
+        """Подготовить текст перед сохранением задачи и её параметров."""
+        negative = options.get("negative_prompt", "")
+        if not isinstance(negative, str):
+            raise TypeError("Отрицательный запрос должен быть текстом")
+        prompt, description = prompt.strip(), description.strip()
+        if CYRILLIC.search(prompt) or not prompt:
+            description = (description or prompt) if legacy else (prompt or description)
+            if not description:
+                raise ValueError("Введите описание изображения")
+            composed = self.compose(ComposeImageInput(project_id=project_id, description=description,
+                                    checkpoint=options.get("checkpoint"), negative_prompt=negative, mature_mode=mature_mode,
+                                    preset=options.get("preset")))
+            prompt = composed["prompt"]
+            options = {**options, "negative_prompt": composed["negative_prompt"]}
+        elif CYRILLIC.search(negative):
+            options = {**options, "negative_prompt": self.write_image_tags(negative)}
+        selected = adapter.validate(options)
+        preset = next((item for item in adapter.presets if item.name == selected["preset"]), None)
+        prompt = prompt_with_prefix(prompt, preset)
+        validate_art_content(prompt)
+        validate_mature_mode(description + "\n" + prompt, mature_mode)
+        self.require_clip_language(prompt, selected["negative_prompt"])
+        return prompt, description, selected
+
+    @staticmethod
+    def require_clip_language(prompt, negative):
+        if not prompt.strip() or CYRILLIC.search(prompt) or CYRILLIC.search(negative):
+            raise ValueError("Для ComfyUI составьте запрос заново или введите оба запроса на английском.")
+
+    def unload_ollama(self) -> list[str] | str:
+        """Выгрузить модели Ollama перед кадром; недоступная Ollama не мешает генерации."""
+        try:
+            return self.worker.gpu.unload_ollama()
+        except (httpx.HTTPError, ValueError) as error:
+            return f"не выгружено: {type(error).__name__}"
+
+    @property
+    def result_limit(self) -> int:
+        """Лимит готового PNG из comfyui.max_result_mb; референсы ограничены MAX_UPLOAD (2 МБ)."""
+        cfg = getattr(self.worker.router.cfg, "comfyui", None)
+        return getattr(cfg, "max_result_mb", MAX_RESULT // 1_000_000) * 1_000_000
+
+    def project(self, project_id):
+        if project_id is None:
+            return None
+        project = self.worker.projects.show(project_id)
+        if project["archived"]:
+            raise PermissionError("Архивный проект недоступен")
+        return project
+
+    def image_provider(self, job, project, reference):
+        adapter = require_provider(
+            self.providers, job["provider"], cloud_enabled=self.worker.router.cfg.cloud.enabled,
+            privacy=project["privacy"] if project else "confidential",
+            confirmed=job.get("confirmed", False), reference=reference,
+        )
+        if adapter.external and scan(job["prompt"], self.worker.router.cfg.projects.sensitive_terms):
+            raise PermissionError("Проверка приватности обнаружила чувствительный текст запроса")
+        return adapter
+
+    def requeue_results(self):
+        """Возобновить только выдачу с известным результатом или prompt_id."""
+        with self.worker.store.connection() as db:
+            rows = db.execute("""SELECT t.id FROM tasks t JOIN panel_jobs j ON j.task_id=t.id
+                WHERE t.status='interrupted' AND t.archived=0 AND t.kind IN ('image','scene')
+                AND NOT EXISTS (SELECT 1 FROM image_trash WHERE task_id=t.id)
+                AND NOT EXISTS (SELECT 1 FROM events WHERE task_id=t.id AND component='state'
+                                AND json_extract(payload,'$.status')='cancel_requested')
+                AND (EXISTS (SELECT 1 FROM events WHERE task_id=t.id AND component='media_result'
+                             AND json_extract(payload,'$.status') IN ('done','geometry_only'))
+                     OR (json_extract(j.options,'$.provider')='comfyui'
+                         AND EXISTS (SELECT 1 FROM events WHERE task_id=t.id AND component='comfy_submission')
+                         AND NOT EXISTS (SELECT 1 FROM events WHERE task_id=t.id AND component='comfy_cancel')))""").fetchall()
+        for row in rows:
+            self.worker.store.transition(row["id"], "queued", expected={"interrupted"})
+
+    def restore_legacy_frames(self):
+        """Восстановить карточки из собственных артефактов известных задач."""
+        with self.worker.store.connection() as db:
+            rows = db.execute("""SELECT t.*,j.options,p.windows_path FROM tasks t
+                JOIN projects p ON p.id=t.project_id LEFT JOIN panel_jobs j ON j.task_id=t.id
+                WHERE t.kind='image' AND t.status='done' AND t.archived=0 AND p.archived=0
+                AND NOT EXISTS (SELECT 1 FROM image_trash WHERE task_id=t.id)""").fetchall()
+        for row in rows:
+            if self.worker.stop_event.is_set():
+                return
+            task_id = row["id"]
+            entry = self.managed.entry(task_id, "image.png")
+            if entry and entry["ready"] and self.managed.exists(entry):
+                continue
+            result = self.result(task_id)
+            if not result or result["status"] != "done" or "image.png" not in result.get("files", ()):
+                continue
+            if not self.trash.internal_exists(task_id):
+                continue
+            job = json.loads(row["options"] or "{}")
+            target = (entry or {}).get("windows_path") or job.get("windows_path") or row["windows_path"]
+            with suppress(MediaSaveError):
+                self.publish(row, result, target)
+
+    def image_frame(self, task_id, job, generated, mime):
+        png = decode_bitmap(generated, mime, max_bytes=self.result_limit)
+        with Image.open(BytesIO(png), formats=["PNG"]) as image:
+            dimensions = list(image.size)
+        with self.workspace(task_id).open_file("image.png", "wb") as stream:
+            stream.write(png)
+            stream.flush()
+            os.fsync(stream.fileno())
+        mode = job.get("mature_mode")
+        return {"status": "done", "files": ["image.png"], "provider": job["provider"],
+                "dimensions": dimensions, "format": "PNG", "parameters": job.get("options", {}),
+                **({"mature_mode": mode} if isinstance(mode, bool) else {}),
+                **({"description": job["description"]} if job.get("description") else {})}
+
+    def finish_result(self, task, job, result, stage, *, recover=False):
+        if result["status"] not in {"done", "geometry_only"}:
+            return "failed"
+        target = job.get("windows_path")
+        if recover and not target and task["project_id"]:
+            target = self.project(task["project_id"])["windows_path"]
+        if target:
+            stage("save_result")
+            self.publish(task, result, target)
+        elif not all(self.workspace(task["id"]).resolve(name).is_file() for name in result["files"] if name in ARTIFACT_TYPES):
+            raise MediaSaveError("Сохранённый файл задачи недоступен.")
+        return "done"
+
+    def run(self, task, job, cancel):
+        task_id = task["id"]
+
+        def stage(name, attempt=None):
+            if self.worker.stop_event.is_set() or cancel.is_set():
+                raise InterruptedError("Запрошена остановка")
+            self.event(task_id, "stage", {"stage": name, "attempt": attempt})
+
+        result = self.result(task_id)
+        if result and result["status"] in {"done", "geometry_only"}:
+            return self.finish_result(task, job, result, stage, recover=True)
+        submission = self.latest(task_id, "comfy_submission") if job.get("provider") == "comfyui" else None
+        if submission:
+            stage("generate")
+            adapter = self.providers.get("comfyui")
+            if not isinstance(adapter, ComfyUIProvider):
+                raise LookupError("ComfyUI недоступен для получения готового кадра")
+            generated, mime = adapter.resume_job(
+                submission["prompt_id"], cancel, self.worker.stop_event,
+                lambda component, payload: self.event(task_id, component, payload))
+            stage("prepare_result")
+            result = self.image_frame(task_id, job, generated, mime)
+            self.event(task_id, "media_result", result)
+            return self.finish_result(task, job, result, stage, recover=True)
+
+        artifacts = self.workspace(task_id)
+        reference = None
+        if job["has_reference"]:
+            with artifacts.open_file("reference.png", "rb") as stream:
+                reference = stream.read(MAX_UPLOAD)
+        project = self.project(task["project_id"])
+        if task["kind"] == "image":
+            adapter = self.image_provider({**job, "prompt": task["request"]}, project, reference)
+            if adapter.external and adapter.destination != job.get("destination"):
+                raise PermissionError("Адрес провайдера изменился. Нужно новое согласие.")
+            description = job.get("description", "")
+            review_text = "\n".join(dict.fromkeys(filter(None, (description, task["request"]))))
+            stage("review")
+            self.check_art(review_text, task["project_id"], adapter, reference is not None, legacy=not job.get("panel_generation"))
+            mode = job.get("mature_mode")
+            if job.get("mode_snapshot") and not isinstance(mode, bool):
+                raise ImageModeError("Не сохранилось значение режима 18+ у задания. Отправьте запрос заново.")
+            validate_mature_mode(review_text, mode)
+            if isinstance(adapter, ComfyUIProvider):
+                self.require_clip_language(task["request"], job.get("options", {}).get("negative_prompt", ""))
+            try:
+                def wait(reason):
+                    self.event(task_id, "stage", {"stage": "gpu_wait", "reason": reason})
+
+                warning = self.review_art(review_text, cancel, on_wait=wait)
+            except ArtReviewUnavailable as error:
+                self.event(task_id, "art_review", {"unavailable": str(error)})
+                raise
+            except PermissionError as error:
+                self.event(task_id, "art_review", {"blocked": str(error)})
+                raise
+            if warning:
+                self.event(task_id, "art_review", {"warning": warning})
+            local = not adapter.external
+            # Локальный генератор занимает видеопамять: ждём задачи с моделью Ollama и выгружаем её модели.
+            gpu = (self.worker.gpu.image_work(
+                on_wait=lambda reason: self.event(task_id, "stage", {"stage": "gpu_wait", "reason": reason}),
+                cancel=cancel) if local else nullcontext())
+            with gpu:
+                if local:
+                    self.event(task_id, "gpu_prepare", {"ollama_unloaded": self.unload_ollama()})
+                stage("generate")
+                action = self.worker.store.begin_action(task_id, {"stage": "image_generate", "provider": job["provider"]})
+                if adapter.external:
+                    self.event(task_id, "image_transfer", {
+                        "provider": job["provider"], "prompt_sha256": hashlib.sha256(task["request"].encode()).hexdigest(),
+                        "has_reference": reference is not None,
+                    })
+                try:
+                    # Повторная проверка при выполнении: подтверждение могло быть снято сменой режима проекта.
+                    self.check_art(review_text, task["project_id"], adapter, reference is not None, legacy=not job.get("panel_generation"))
+                    if hasattr(adapter, "generate_job"):
+                        generated, mime = adapter.generate_job(
+                            task["request"], reference, job.get("options", {}), cancel, self.worker.stop_event,
+                            lambda component, payload: self.event(task_id, component, payload))
+                    else:
+                        generated, mime = adapter.generate(task["request"], reference,
+                                                           os.getenv(adapter.key_env) if adapter.key_env else None)
+                finally:
+                    if local and hasattr(adapter, "free") and not self.worker.stop_event.is_set():
+                        self.event(task_id, "gpu_release", {"comfyui_freed": adapter.free()})
+                self.worker.store.finish_action(action, {"ok": True})
+            stage("prepare_result")
+            result = self.image_frame(task_id, job, generated, mime)
+        else:
+            try:
+                result = self.scene(task, job, reference, artifacts, stage, cancel)
+            except InterruptedError:
+                raise
+            except (AgentOSError, ToolError, ValueError, OSError, RuntimeError) as error:
+                latest = self.latest(task_id, "stage") or {}
+                failure = scene_failure(latest.get("stage"), latest.get("attempt"), type(error).__name__)
+                if isinstance(error, StructuredOutputError) and error.detail:
+                    failure["reason"] += f" {error.detail}."
+                self.event(task_id, "error", {"type": type(error).__name__})
+                result = {"status": "failed", "backend": job["backend"], "files": [],
+                          "feedback": failure["reason"], "failure": failure}
+        self.event(task_id, "media_result", result)
+        return self.finish_result(task, job, result, stage)
+
+    def scene(self, task, job, reference, artifacts, stage, cancel):
+        router = self.worker.router
+        if not local_ollama(router) or not scene_image_available():
+            raise RuntimeError("Требуются локальная Ollama и Docker-образ 3D")
+        cfg = router.cfg.model_copy(deep=True)
+        cfg.cloud.enabled = False
+        def on_wait(reason):
+            self.event(task["id"], "stage", {"stage": "gpu_wait", "reason": reason})
+
+        with self.worker.gpu.model_work(on_wait=on_wait, cancel=cancel), httpx.Client(trust_env=False) as client:
+            return self.render_scene(task, job, reference, artifacts, stage, cancel, Router(cfg, client))
+
+    def render_scene(self, task, job, reference, artifacts, stage, cancel, router):
+        requirements = SceneRequirements(description=task["request"], features=job["features"],
+                                         dimensions_mm=job["dimensions_mm"], hole_count=job.get("hole_count"),
+                                         hole_diameters_mm=job.get("hole_diameters_mm") or [],
+                                         hole_diameter_mm=job.get("hole_diameter_mm"),
+                                         hole_tolerance_mm=job.get("hole_tolerance_mm"),
+                                         min_wall_mm=job.get("min_wall_mm"))
+        if reference is not None:
+            stage("describe_photo", 1)
+            photo = describe_photo("reference.png", artifacts.root, router, layout=job["backend"] == "openscad")
+            self.event(task["id"], "scene_photo", {"status": "ok", "attempt": 1, "description": photo.description,
+                                                  "features": photo.features,
+                                                  "scale_confirmed": bool(photo.scale_evidence.strip() and photo.dimensions_mm)})
+            requirements.description += "\nОписание референса: " + photo.description
+            requirements.features.extend(photo.features)
+            if requirements.dimensions_mm is None and photo.scale_evidence.strip():
+                requirements.dimensions_mm = photo.dimensions_mm
+        run = artifacts.root.parent
+        result = build_scene(requirements, router, run / "scene-state", run / "scene-work",
+                             backend=job["backend"], cancel_event=cancel,
+                             interrupt_event=self.worker.stop_event, on_stage=stage,
+                             reference=reference if job["backend"] == "openscad" else None,
+                             on_check=lambda name, attempt, value: self.event(
+                                 task["id"], "scene_" + name, {"attempt": attempt, **value}),
+                             on_preview=lambda attempt, path, digest: self.event(task["id"], "vision_input", {
+                                 "attempt": attempt, "path": path, "sha256": digest}))
+        stage("prepare_result", result.attempts)
+        files = []
+        work = Workspace(result.workspace)
+        for name, relative in (("model.stl", result.mesh), ("preview.png", result.image)):
+            if relative is None:
+                continue
+            with work.open_file(relative, "rb") as stream:
+                data = stream.read(EXPORT_LIMIT + 1)
+            if len(data) > EXPORT_LIMIT:
+                raise ValueError("Экспорт превышает лимит")
+            if name == "preview.png":
+                data = decode_bitmap(data, "image/png")
+            with artifacts.open_file(name, "wb") as stream:
+                stream.write(data)
+            files.append(name)
+        geometry = result.geometry or {}
+        return {"status": result.status, "attempts": result.attempts, "files": files,
+                "backend": job["backend"], "visual_review": result.checks.get("vision", {}).get("status") == "ok",
+                # T19.11: что измерено в контейнере и какие проверки недоступны (с причиной).
+                "geometry": {key: geometry.get(key) for key in (
+                    "extents", "watertight", "normals", "shells", "genus", "volume_mm3", "holes", "cavities", "wall")}
+                if geometry else None,
+                "checks": result.checks, "unavailable": unavailable_checks(result.checks),
+                "hole_requirements": hole_feedback(geometry, requirements)
+                if (requirements.hole_count is not None or requirements.hole_diameter_mm is not None
+                    or requirements.hole_diameters_mm) else None,
+                "feedback": result.failure["reason"] if result.failure else result.feedback,
+                "failure": result.failure}
+
+    def event(self, task_id, component, payload):
+        with self.worker.store.connection() as db:
+            self.worker.store._event(db, task_id, component, payload)
+
+    def result(self, task_id):
+        return self.latest(task_id, "media_result")
+
+    def scene_result(self, task):
+        """Добавить диагностику архивной задачи при чтении, сохранив исходные события."""
+        task_id = task["id"]
+        result = self.result(task_id)
+        if task["status"] != "failed":
+            return result
+        if result and result.get("failure"):
+            data_dir = self.worker.data_dir / "runs" / task_id / "scene-state"
+            diagnose = recorded_openscad_failure if result.get("backend") == "openscad" else recorded_blender_failure
+            failure = diagnose(data_dir, result["failure"])
+            if failure is result["failure"]:
+                return result
+            return {**result, "failure": failure, "feedback": failure["reason"]}
+        if result and result["status"] == "agent_failed":
+            data_dir = self.worker.data_dir / "runs" / task_id / "scene-state"
+            failure = archived_model_failure(data_dir, result.get("attempts"), result.get("feedback", ""))
+            if result.get("backend") == "blender":
+                failure = recorded_blender_failure(data_dir, failure)
+        else:
+            stage = self.latest(task_id, "stage") or {}
+            name = stage.get("stage")
+            attempt = stage.get("attempt") or (result or {}).get("attempts") or (1 if name == "describe_photo" else None)
+            error = (self.latest(task_id, "error") or {}).get("type", "")
+            if result and result["status"] == "review_failed":
+                name, error = "review", "review_failed"
+            failure = scene_failure(name, attempt, error)
+        if result is None:
+            with self.worker.store.connection() as db:
+                job = db.execute("SELECT options FROM panel_jobs WHERE task_id=?", (task_id,)).fetchone()
+            backend = json.loads(job["options"]).get("backend") if job else None
+            result = {"status": "failed", "backend": backend, "files": []}
+        return {**result, "feedback": failure["reason"], "failure": failure}
+
+    def series(self, task_id) -> dict | None:
+        """Серия кадра и его параметры (seed) из сохранённого задания."""
+        with self.worker.store.connection() as db:
+            row = db.execute("SELECT options FROM panel_jobs WHERE task_id=?", (task_id,)).fetchone()
+        options = json.loads(row["options"]) if row else {}
+        if not options.get("series_id"):
+            return None
+        return {"id": options["series_id"], "index": options.get("series_index", 0),
+                "size": options.get("series_size", 1), "seed": options.get("options", {}).get("seed")}
+
+    def prompt_history(self, project_id: str | None, limit: int = 20) -> list[dict]:
+        """T19.10: последние разные запросы изображений проекта с параметрами для повтора (без seed).
+
+        Только задачи этого проекта (или задачи без проекта при project_id=None): история
+        одного проекта не видна из другого.
+        """
+        with self.worker.store.connection() as db:
+            rows = db.execute(
+                "SELECT tasks.request, tasks.created, panel_jobs.options FROM tasks "
+                "JOIN panel_jobs ON panel_jobs.task_id=tasks.id WHERE tasks.kind='image' AND tasks.archived=0 "
+                "AND tasks.project_id IS ? ORDER BY tasks.created DESC, tasks.rowid DESC LIMIT 500",
+                (project_id,)).fetchall()
+        history: dict[str, dict] = {}
+        for row in rows:
+            entry = history.get(row["request"])
+            if entry is not None:
+                entry["count"] += 1
+                continue
+            if len(history) >= limit:
+                continue
+            job = json.loads(row["options"] or "{}")
+            options = {key: value for key, value in (job.get("options") or {}).items()
+                       if key in HISTORY_FIELDS}
+            history[row["request"]] = {"prompt": row["request"], "provider": job.get("provider"),
+                                       "description": job.get("description", ""),
+                                       "options": options, "last_used": row["created"], "count": 1}
+        return list(history.values())
+
+    def export_parameters(self, task_id: str) -> dict:
+        """Параметры готового кадра для воспроизведения: запрос, отправленный текст, seed и граф."""
+        from .comfyui import prompt_with_prefix
+
+        task = self.artifact(task_id, "image.png")
+        result = self.result(task_id)
+        parameters = dict(result.get("parameters") or {})
+        presets = getattr(getattr(self.worker.router.cfg, "comfyui", None), "presets", [])
+        preset = next((item for item in presets if item.name == parameters.get("preset")), None)
+        with self.worker.store.connection() as db:
+            job = db.execute("SELECT options FROM panel_jobs WHERE task_id=?", (task_id,)).fetchone()
+        description = json.loads(job["options"]).get("description", "") if job else ""
+        return {"generator": "Agent-OS", "task_id": task_id, "created": task["created"],
+                **({"description": description} if description else {}),
+                "provider": result.get("provider"), "prompt": task["request"],
+                "prompt_sent": prompt_with_prefix(task["request"], preset) if preset else task["request"],
+                **{key: parameters.get(key) for key in EXPORT_FIELDS if key in parameters},
+                "dimensions": result.get("dimensions")}
+
+    def latest(self, task_id, component):
+        with self.worker.store.connection() as db:
+            row = db.execute("SELECT payload FROM events WHERE task_id=? AND component=? "
+                             "ORDER BY sequence DESC LIMIT 1", (task_id, component)).fetchone()
+        return json.loads(row["payload"]) if row else None
+
+    def can_retry_image(self, task_id):
+        saving = self.latest(task_id, "media_save") or {}
+        result = self.result(task_id) or {}
+        return bool(saving.get("error") and "image.png" in result.get("files", ())
+                    and (self.trash.internal_exists(task_id) or self.trash.exists(task_id)))
+
+    def scene_status(self, task_id):
+        with self.worker.store.connection() as db:
+            job = db.execute("SELECT options FROM panel_jobs WHERE task_id=?", (task_id,)).fetchone()
+        options = json.loads(job["options"]) if job else {}
+        return {"backend": options.get("backend"), "has_reference": options.get("has_reference"),
+                **{name: self.latest(task_id, "scene_" + name)
+                   for name in ("photo", "geometry", "visual", "script")}}
+
+    def image_result(self, task_id):
+        result = self.result(task_id)
+        if result and "image.png" in result.get("files", ()) and not self.trash.available(task_id):
+            return {**result, "files": []}
+        return result
+
+    def publish(self, task, result, windows_path):
+        try:
+            paths = {}
+            for name in result.get("files", ()):
+                if name not in ARTIFACT_TYPES or (task["kind"] == "image") != (name == "image.png"):
+                    continue
+                try:
+                    with self.workspace(task["id"]).open_file(name, "rb") as stream:
+                        data = stream.read(EXPORT_LIMIT + 1)
+                except (FileNotFoundError, ToolError) as error:
+                    if isinstance(error, ToolError) and not isinstance(error.__cause__, FileNotFoundError):
+                        raise
+                    paths[name] = self.managed.registered_path(task["id"], windows_path, name)
+                    continue
+                if len(data) > EXPORT_LIMIT:
+                    raise ValueError("Превышен лимит результата")
+                paths[name] = self.managed.publish(task["id"], windows_path, name, data)
+            if not paths:
+                raise ValueError("Нет файлов результата для записи")
+            self.event(task["id"], "media_save", {"paths": paths})
+            return paths
+        except (OSError, ToolError, ProjectPathError, ValueError) as error:
+            detail = "Не удалось записать результат в папку Windows. Проверьте диск и права, затем повторите сохранение."
+            self.event(task["id"], "media_save", {"error": detail})
+            raise MediaSaveError(detail) from error
+
+    def read_artifact(self, task_id, name, limit):
+        entry = self.managed.entry(task_id, name)
+        if entry and entry["ready"]:
+            return self.managed.read(entry, limit)
+        with self.workspace(task_id).open_file(name, "rb") as stream:
+            return stream.read(limit + 1)
+
+    def artifact(self, task_id, name):
+        if name not in ARTIFACT_TYPES:
+            raise KeyError(name)
+        task = self.worker.store.task(task_id)
+        result = self.image_result(task_id) if name == "image.png" else self.result(task_id)
+        if task["status"] not in {"done", "failed"} or not result or name not in result["files"]:
+            raise KeyError(name)
+        return task
+
+
+def media_routes(worker, authorize):
+    routes = APIRouter(dependencies=[Depends(authorize)])
+    media = worker.media
+
+    @routes.get("/scene/capabilities")
+    def scene_capabilities():
+        try:
+            roles = installed_roles(worker.router)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            roles = {}
+        return {"docker_image": SCENE_IMAGE, "image_available": scene_image_available(),
+                "coder": roles.get("coder", False), "critic": roles.get("heavy", False),
+                "vision": roles.get("vision", False)}
+
+    @routes.get("/images/safety")
+    def art_review_status():
+        try:
+            ready = installed_roles(worker.router).get("small", False)
+        except (httpx.HTTPError, ValueError, TypeError, KeyError):
+            ready = False
+        return {"warning": None if ready else OFFLINE_WARNING}
+
+    @routes.get("/images/presets")
+    def list_presets():
+        return [{"name": item.name, "title": item.title} for item in worker.router.cfg.comfyui.presets]
+
+    @routes.get("/images/providers")
+    def image_providers():
+        providers = []
+        for key, adapter in media.providers.items():
+            capabilities = adapter.capabilities() if hasattr(adapter, "capabilities") else None
+            available = (capabilities.get("online", False) and bool(capabilities.get("checkpoints"))
+                         if capabilities is not None and not adapter.external
+                         else provider_ready(adapter, worker.router.cfg.cloud.enabled))
+            providers.append({"id": key, "name": adapter.name, "destination": adapter.destination,
+                              "external": adapter.external, "accepts_reference": adapter.accepts_reference,
+                              "available": available,
+                              **({"capabilities": capabilities} if capabilities is not None else {})})
+        return {"providers": providers}
+
+    def project(identifier):
+        try:
+            return media.project(identifier)
+        except KeyError as error:
+            raise HTTPException(404, "Проект не найден") from error
+        except PermissionError as error:
+            raise HTTPException(403, str(error)) from error
+
+    def enqueue(kind, value, reference, *, windows_path=None):
+        options = value.model_dump(exclude={"prompt", "project_id", "reference", "mime"})
+        if windows_path:
+            options["windows_path"] = windows_path
+        return {"id": worker.enqueue(value.prompt, "", value.project_id, kind, options, reference)}
+
+    @routes.post("/scene/tasks", status_code=201)
+    async def enqueue_scene(request: Request):
+        from starlette.concurrency import run_in_threadpool
+
+        value, reference = await media_input(request, SceneInput)
+        selected_project = project(value.project_id)
+        if (value.dimensions_mm and not all(0 < size <= 100_000 for size in value.dimensions_mm)
+                or any(len(feature) > 200 for feature in value.features)):
+            raise HTTPException(422, "Проверьте габариты и список признаков")
+        capabilities = await run_in_threadpool(scene_capabilities)
+        if not capabilities["image_available"]:
+            raise HTTPException(503, f"Требуется локальный Docker-образ {SCENE_IMAGE}")
+        if (not capabilities["coder"] or (value.backend == "blender" and not capabilities["critic"])
+                or reference is not None and not capabilities["vision"]):
+            raise HTTPException(503, "Нужны роли Ollama coder, heavy для Blender и vision для фото")
+        return enqueue("scene", value, reference,
+                       windows_path=selected_project["windows_path"] if selected_project else None)
+
+    @routes.post("/images/compose")
+    def compose_image(value: ComposeImageInput):
+        project(value.project_id)
+        try:
+            return media.compose(value)
+        except ArtReviewUnavailable as error:
+            return JSONResponse({"code": "review_unavailable", "detail": str(error)}, status_code=503)
+        except ArtReviewDenied as error:
+            return JSONResponse({"code": "content_review", "detail": str(error)}, status_code=403)
+        except ImageModeError as error:
+            return JSONResponse({"code": "image_mode", "detail": str(error)}, status_code=422)
+        except PermissionError as error:
+            raise HTTPException(403, str(error)) from error
+        except LookupError as error:
+            raise HTTPException(503, str(error)) from error
+        except AgentOSError as error:
+            raise HTTPException(503, "Ollama недоступна. Введите запрос вручную.") from error
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+
+    @routes.post("/images/tasks", status_code=201)
+    async def enqueue_image(request: Request):
+        return await generate_image(request, legacy=True)
+
+    @routes.post("/images/generate", status_code=201)
+    async def generate_panel_image(request: Request):
+        return await generate_image(request, legacy=False)
+
+    async def generate_image(request: Request, *, legacy):
+        from starlette.concurrency import run_in_threadpool
+
+        value, reference = await media_input(request, ImageInput)
+        selected_project = project(value.project_id)
+        if not legacy:
+            value.mature_mode = None
+        adapter = None
+        try:
+            adapter = await run_in_threadpool(media.image_provider, value.model_dump(), selected_project, reference)
+            media.check_art(value.prompt, value.project_id, adapter, reference is not None, legacy=legacy)
+
+            validate_art_content(value.description + "\n" + value.prompt, has_reference=reference is not None)
+            validate_mature_mode(value.description + "\n" + value.prompt, value.mature_mode)
+            if isinstance(adapter, ComfyUIProvider):
+                value.prompt, value.description, value.options = await run_in_threadpool(
+                    media.prepare_comfy, value.prompt, value.description, value.options, adapter, value.project_id, value.mature_mode,
+                    legacy=legacy)
+                media.check_art(value.prompt, value.project_id, adapter, reference is not None, legacy=legacy)
+            elif not value.prompt.strip():
+                raise ValueError("Введите запрос изображения")
+            elif hasattr(adapter, "generate_job"):
+                value.options = await run_in_threadpool(adapter.validate, value.options)
+            elif value.options:
+                raise ValueError("Адаптер не поддерживает параметры workflow")
+        except AgentOSError as error:
+            raise HTTPException(503, "Ollama недоступна. Введите запрос на английском вручную.") from error
+        except LookupError as error:
+            return JSONResponse({"code": "image_provider" if adapter is None else "image_prepare",
+                                 "detail": str(error)}, status_code=503)
+        except ArtConsentRequired as error:
+            return JSONResponse({"code": "consent_required", "detail": str(error)}, status_code=403)
+        except ArtReviewUnavailable as error:
+            return JSONResponse({"code": "review_unavailable", "detail": str(error)}, status_code=503)
+        except ArtReviewDenied as error:
+            return JSONResponse({"code": "content_review", "detail": str(error)}, status_code=403)
+        except ImageModeError as error:
+            return JSONResponse({"code": "image_mode", "detail": str(error)}, status_code=422)
+        except PermissionError as error:
+            raise HTTPException(403, str(error)) from error
+        except (ValueError, TypeError) as error:
+            raise HTTPException(422, str(error)) from error
+        snapshot = {"panel_generation": not legacy, "destination": adapter.destination}
+        if legacy:
+            snapshot["mode_snapshot"] = value.mature_mode is not None
+        excluded = {"prompt", "project_id", "reference", "mime"}
+        if not legacy:
+            excluded.update({"adult_fictional", "mature_mode"})
+            if not adapter.external:
+                excluded.add("confirmed")
+        if selected_project and not legacy:
+            snapshot["windows_path"] = selected_project["windows_path"]
+        if value.series == 1:
+            options = value.model_dump(exclude=excluded)
+            return {"id": worker.enqueue(value.prompt, "", value.project_id, "image", {**options, **snapshot}, reference)}
+        if "seed" not in value.options:
+            raise HTTPException(422, "Серия поддерживается только для провайдера с seed (ComfyUI)")
+        series_id, base, ids = uuid.uuid4().hex, int(value.options["seed"]), []
+        for index in range(value.series):
+            frame = value.model_copy(deep=True)
+            frame.options = {**value.options, "seed": (base + index) % (2**53)}
+            frame_options = {"series_id": series_id, "series_index": index, "series_size": value.series}
+            options = frame.model_dump(exclude=excluded)
+            options.update(frame_options, **snapshot)
+            ids.append(worker.enqueue(frame.prompt, "", frame.project_id, "image", options, reference))
+        return {"id": ids[0], "ids": ids, "series_id": series_id}
+
+    @routes.get("/art-consent")
+    def art_consent(project_id: str | None = None):
+        from .art_consent import CONSENT_TEXT, ArtConsent
+
+        if project_id:
+            project(project_id)
+        state = ArtConsent(worker.store).get(project_id)
+        return {"project_id": project_id, "confirmed": state is not None,
+                "confirmed_at": state["confirmed_at"] if state else None, "text": CONSENT_TEXT}
+
+    @routes.post("/art-consent")
+    def confirm_art(value: ArtConsentInput):
+        from .art_consent import ArtConsent
+
+        if value.project_id:
+            project(value.project_id)
+        try:
+            state = ArtConsent(worker.store).confirm(value.project_id, value.text)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        return {"confirmed": True, "confirmed_at": state["confirmed_at"]}
+
+    @routes.delete("/art-consent")
+    def revoke_art(project_id: str | None = None):
+        from .art_consent import ArtConsent
+
+        project(project_id)
+        ArtConsent(worker.store).revoke(project_id)
+        return {"confirmed": False}
+
+    @routes.post("/images/series/{series_id}/cancel")
+    def cancel_series(series_id: str):
+        """Отменить все ещё не завершённые кадры серии."""
+        with worker.store.connection() as db:
+            rows = db.execute("SELECT tasks.id FROM tasks JOIN panel_jobs ON panel_jobs.task_id=tasks.id "
+                              "WHERE json_extract(panel_jobs.options,'$.series_id')=? AND tasks.status IN "
+                              "('queued','running','awaiting_approval')", (series_id,)).fetchall()
+        for row in rows:
+            worker.cancel(row["id"])
+        return {"cancelled": [row["id"] for row in rows]}
+
+    @routes.get("/images/prompts")
+    def prompt_history(project_id: str | None = None, limit: int = Query(20, ge=1, le=100)):
+        """T19.10: история запросов изображений проекта."""
+        project(project_id)
+        return {"project_id": project_id, "prompts": media.prompt_history(project_id, limit)}
+
+    @routes.get("/media/{task_id}/parameters.json")
+    def frame_parameters(task_id: str):
+        try:
+            parameters = media.export_parameters(task_id)
+        except KeyError as error:
+            raise HTTPException(404, "Кадр недоступен") from error
+        return Response(json.dumps(parameters, ensure_ascii=False, indent=2), media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="image-{parameters.get("seed", task_id[:8])}.json"',
+                                 "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+
+    @routes.get("/media/{task_id}/export.png")
+    def export_frame(task_id: str):
+        """Кадр с параметрами внутри PNG: parameters (формат A1111) и agentos (JSON). Пиксели не меняются."""
+        from .png_meta import a1111_text, with_text
+
+        try:
+            parameters = media.export_parameters(task_id)
+            content = media.read_artifact(task_id, "image.png", media.result_limit)
+        except (KeyError, OSError, ToolError, ProjectPathError) as error:
+            raise HTTPException(404, "Кадр недоступен") from error
+        if len(content) > media.result_limit:
+            raise HTTPException(413, "Файл результата превышает лимит")
+        try:
+            content = with_text(content, {"parameters": a1111_text(parameters),
+                                          "agentos": json.dumps(parameters, ensure_ascii=False)})
+        except ValueError as error:
+            raise HTTPException(422, f"PNG не удалось дополнить: {error}") from error
+        return Response(content, media_type="image/png", headers={
+            "Content-Disposition": f'attachment; filename="image-{parameters.get("seed", task_id[:8])}.png"',
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+
+    @routes.get("/media/{task_id}/{name}")
+    def download(task_id: str, name: str):
+        try:
+            media.artifact(task_id, name)
+            content = media.read_artifact(task_id, name, EXPORT_LIMIT)
+        except (KeyError, OSError, ToolError, ProjectPathError) as error:
+            raise HTTPException(404, "Файл результата недоступен") from error
+        if len(content) > EXPORT_LIMIT:
+            raise HTTPException(413, "Файл результата превышает лимит")
+        return Response(content, media_type=ARTIFACT_TYPES[name], headers={
+            "Content-Disposition": f'attachment; filename="{name}"',
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+        })
+
+    @routes.get("/images/gallery")
+    def active_gallery(project_id: str | None = None, limit: int = Query(24, ge=1, le=100)):
+        project(project_id)
+        with worker.store.connection() as db:
+            rows = db.execute("""SELECT t.id,t.request,t.status,t.created,t.project_id,t.kind
+                FROM tasks t WHERE t.kind='image' AND t.archived=0 AND t.project_id IS ?
+                AND NOT EXISTS (SELECT 1 FROM image_trash WHERE task_id=t.id)
+                AND (t.status IN ('queued','running','awaiting_approval','cancel_requested','pause_requested') OR EXISTS (SELECT 1 FROM json_each(
+                    (SELECT payload FROM events WHERE task_id=t.id AND component='media_result'
+                     ORDER BY sequence DESC LIMIT 1), '$.files') WHERE value='image.png'))
+                ORDER BY t.created DESC,t.rowid DESC""", (project_id,))
+            items = []
+            for row in rows:
+                active = row["status"] in {"queued", "running", "awaiting_approval", "cancel_requested", "pause_requested"}
+                available = row["status"] == "done" and media.trash.exists(row["id"])
+                if active or available or media.can_retry_image(row["id"]):
+                    items.append(dict(row))
+                    if len(items) == limit:
+                        break
+        return items
+
+    @routes.get("/images/trash")
+    def list_trash(project_id: str | None = None):
+        selected = project(project_id)
+        if selected:
+            try:
+                with media.managed.directory(selected["windows_path"], "img", trash=True, create=True):
+                    pass
+            except (OSError, ProjectPathError) as error:
+                raise HTTPException(409, "Папка корзины Windows недоступна") from error
+        return media.trash.list(project_id)
+
+    @routes.get("/images/trash/{task_id}/thumbnail")
+    def trash_thumbnail(task_id: str):
+        try:
+            content = media.trash.thumbnail(task_id, media.result_limit)
+            if len(content) > media.result_limit:
+                raise ValueError("Слишком большой файл")
+            with Image.open(BytesIO(content), formats=["PNG"]) as image:
+                image.thumbnail((240, 240))
+                bitmap = BytesIO()
+                image.save(bitmap, format="PNG")
+        except (KeyError, OSError, ValueError, ProjectPathError) as error:
+            raise HTTPException(404, "Изображение в корзине недоступно") from error
+        return Response(bitmap.getvalue(), media_type="image/png",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+    @routes.post("/images/trash/{task_id}/restore")
+    def restore_image(task_id: str):
+        try:
+            media.trash.restore(task_id)
+        except KeyError as error:
+            raise HTTPException(404, "Изображение в корзине не найдено") from error
+        except (ValueError, OSError, ProjectPathError) as error:
+            raise HTTPException(409, str(error)) from error
+        return {"ok": True}
+
+    @routes.delete("/media/{task_id}/image.png")
+    def delete_image(task_id: str):
+        try:
+            task = worker.store.task(task_id)
+            entry = media.managed.entry(task_id, "image.png") or {}
+            if (task["kind"] == "image" and task["project_id"] and task["status"] == "done"
+                    and media.trash.available(task_id) and not entry.get("ready")):
+                target = project(task["project_id"])
+                media.artifact(task_id, "image.png")
+                media.publish(task, media.result(task_id), entry.get("windows_path") or target["windows_path"])
+            media.trash.put(task_id)
+        except KeyError as error:
+            raise HTTPException(404, "Изображение не найдено") from error
+        except (OSError, ProjectPathError, MediaSaveError) as error:
+            raise HTTPException(409, "Не удалось переместить файл. Проверьте диск и повторите.") from error
+        return {"ok": True}
+
+    @routes.post("/media/{task_id}/publish")
+    def publish_result(task_id: str):
+        try:
+            task = worker.store.task(task_id)
+            result = media.result(task_id)
+            target = project(task["project_id"])
+            saving = media.latest(task_id, "media_save") or {}
+            if (not target or not result or result["status"] not in {"done", "geometry_only"}
+                    or not result.get("files") or task["status"] not in {"done", "failed", "interrupted"}):
+                raise ValueError("Нет готового результата для записи в Windows")
+            if task["kind"] == "image" and media.trash.contains(task_id):
+                raise ValueError("Кадр удалён или недоступен")
+            with worker.store.connection() as db:
+                job = db.execute("SELECT options FROM panel_jobs WHERE task_id=?", (task_id,)).fetchone()
+            snapshot = json.loads(job["options"]).get("windows_path") if job else None
+            paths = media.publish(task, result, snapshot or target["windows_path"])
+            if saving.get("error") or task["status"] == "interrupted":
+                with worker.store.connection() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    if db.execute("UPDATE tasks SET status='done' WHERE id=? AND status IN ('failed','interrupted')",
+                                  (task_id,)).rowcount:
+                        worker.store._event(db, task_id, "state", {"status": "done"})
+            return {"paths": paths}
+        except KeyError as error:
+            raise HTTPException(404, "Задача не найдена") from error
+        except (ValueError, MediaSaveError) as error:
+            raise HTTPException(409, str(error)) from error
+
+    @routes.post("/media/{task_id}/save")
+    def save_image(task_id: str, value: SaveImage):
+        if value.filename.rsplit(".", 1)[1] != value.artifact.rsplit(".", 1)[1]:
+            raise HTTPException(422, "Расширение имени должно совпадать с типом результата")
+        limit = media.result_limit if value.artifact == "image.png" else EXPORT_LIMIT
+        try:
+            task = media.artifact(task_id, value.artifact)
+            target = project(task["project_id"])
+            if not target or target["mode_sync"] != "mirror":
+                raise HTTPException(409, "Сохранение доступно в связанном проекте mirror")
+            workspace = Workspace(worker.projects.workspace_path(target))
+            with media.workspace(task_id).open_file(value.artifact, "rb") as source:
+                data = source.read(limit + 1)
+            if len(data) > limit:
+                raise HTTPException(413, "Файл результата превышает лимит")
+            with worker.store.connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                busy = db.execute("""SELECT 1 FROM tasks WHERE project_id=? AND status IN
+                                  ('running','awaiting_approval','cancel_requested','pause_requested')
+                                  LIMIT 1""", (task["project_id"],)).fetchone()
+                if busy:
+                    raise HTTPException(409, "Дождитесь завершения активной задачи проекта")
+                with workspace.open_file(value.filename, "xb") as destination:
+                    destination.write(data)
+        except KeyError as error:
+            raise HTTPException(404, "Изображение или проект не найдены") from error
+        except (ToolError, OSError, ValueError) as error:
+            raise HTTPException(409, "Не удалось создать файл. Проверьте имя и рабочую папку") from error
+        return {"filename": value.filename}
+
+    return routes

@@ -1,0 +1,51 @@
+# .NET SDK 8 для стеков C# и Unity. Интернет нужен только при сборке образа:
+# пакеты NuGet кладутся в офлайн-источник /opt/agentos/nuget, а при работе
+# контейнер запускается без сети и restore использует только этот источник.
+FROM mcr.microsoft.com/dotnet/sdk:8.0
+
+# DOTNET_CLI_HOME лежит в образе: первый запуск CLI (миграции NuGet с именованным
+# mutex) выполняется при сборке, а в песочнице корень и этот каталог только для
+# чтения. Всё, что CLI и NuGet пишут при работе, уходит в /tmp.
+ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_NOLOGO=1 \
+    DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
+    DOTNET_GENERATE_ASPNET_CERTIFICATE=false \
+    DOTNET_CLI_HOME=/opt/agentos/cli-home \
+    XDG_DATA_HOME=/opt/agentos/cli-home/.local/share \
+    NUGET_PACKAGES=/opt/agentos/nuget \
+    NUGET_HTTP_CACHE_PATH=/tmp/nuget-http-cache \
+    NUGET_SCRATCH=/tmp/nuget-scratch \
+    NUGET_PLUGINS_CACHE_PATH=/tmp/nuget-plugins \
+    NUGET_XMLDOC_MODE=skip \
+    MSBUILDDISABLENODEREUSE=1
+
+COPY dotnet/NuGet.Config /opt/agentos/NuGet.Config
+COPY dotnet/reference/ /opt/agentos/dotnet/reference/
+COPY dotnet/agentos-dotnet /usr/local/bin/agentos-dotnet
+COPY dotnet/agentos-unity-check /usr/local/bin/agentos-unity-check
+COPY dotnet/unity-stubs/ /opt/agentos/unity/stubs-src/
+COPY dotnet/unity-sample/ /opt/agentos/unity/sample/
+
+# Наполнить офлайн-источник пакетами эталонного проекта (xUnit, Test SDK,
+# анализаторы, профиль netstandard2.1) и убедиться, что он собирается.
+RUN set -eux; \
+    chmod 0755 /usr/local/bin/agentos-dotnet /usr/local/bin/agentos-unity-check; \
+    mkdir -p /opt/agentos/nuget /opt/agentos/cli-home/.nuget/NuGet; \
+    cp /opt/agentos/NuGet.Config /opt/agentos/cli-home/.nuget/NuGet/NuGet.Config; \
+    cd /opt/agentos/dotnet/reference; \
+    # Только здесь, при сборке образа, разрешён nuget.org; офлайн-NuGet.Config выше по дереву его скрыл бы.
+    dotnet restore Reference.sln --packages /opt/agentos/nuget --source https://api.nuget.org/v3/index.json; \
+    dotnet build Reference.sln --no-restore -warnaserror -nologo; \
+    dotnet test Reference.sln --no-build --nologo; \
+    find . \( -name bin -o -name obj \) -prune -exec rm -rf {} +; \
+    # Заглушки UnityEngine Agent-OS (не DLL Unity): собираются здесь в UnityEngine.dll.
+    dotnet build /opt/agentos/unity/stubs-src/UnityEngine.csproj -c Release -nologo \
+        -o /opt/agentos/unity/stubs --source https://api.nuget.org/v3/index.json; \
+    rm -rf /opt/agentos/unity/stubs-src/bin /opt/agentos/unity/stubs-src/obj; \
+    find /opt/agentos/unity/stubs -type f ! -name UnityEngine.dll -delete; \
+    agentos-unity-check /opt/agentos/unity/sample; \
+    test -d /opt/agentos/cli-home/.local/share/NuGet/Migrations; \
+    rm -rf /tmp/* /tmp/.[!.]* /root/.nuget /root/.local/share/NuGet; \
+    chmod -R a+rX /opt/agentos
+
+WORKDIR /work

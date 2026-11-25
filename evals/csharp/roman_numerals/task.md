@@ -1,0 +1,1 @@
+В библиотеке `Kata` создайте статический класс `Kata.RomanNumerals`: `ToRoman(int value)` для 1..3999 (иначе `ArgumentOutOfRangeException`) и `FromRoman(string text)` для корректной записи в верхнем регистре (некорректная или пустая строка — `FormatException`, `null` — `ArgumentNullException`). `FromRoman(ToRoman(n)) == n` для всех n. Добавьте тесты xUnit.

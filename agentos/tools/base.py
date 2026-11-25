@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -34,14 +35,36 @@ class Tool:
     risky: bool = False   # требует подтверждения на уровне автономности ask-risky
 
 
-def truncate(text: str, limit: int) -> str:
-    """Оставляет начало и конец (ошибки обычно в конце), середину заменяет пометкой."""
+ERROR_LINE = re.compile(r"error|fail|exception|traceback|assert|panic|fatal|\bCS\d{4}\b|^E\s{2,}|^FAILED\b|"
+                        r"ошибк|не пройден", re.IGNORECASE)
+
+
+def truncate(text: str, limit: int, *, smart: bool = True) -> str:
+    """Начало + конец + сводка: строки ошибок из вырезанной середины сохраняются (T19.3).
+
+    smart=False — прежняя схема (60% начала и 40% конца) для замеров «до».
+    """
     if len(text) <= limit:
         return text
-    head = int(limit * 0.6)
-    tail = limit - head
-    cut = len(text) - head - tail
-    return f"{text[:head]}\n… [обрезано {cut} символов] …\n{text[-tail:]}"
+    if not smart:
+        head = int(limit * 0.6)
+        tail = limit - head
+        cut = len(text) - head - tail
+        return f"{text[:head]}\n… [обрезано {cut} символов] …\n{text[-tail:]}"
+    head, tail = int(limit * 0.4), int(limit * 0.4)
+    middle = text[head:len(text) - tail]
+    budget = limit - head - tail
+    errors, used = [], 0
+    for line in dict.fromkeys(line.strip() for line in middle.splitlines() if ERROR_LINE.search(line)):
+        if used + len(line) + 1 > budget - 120:
+            break
+        errors.append(line[:400])
+        used += len(errors[-1]) + 1
+    lines_cut = middle.count("\n")
+    summary = f"\n… [вырезано {len(middle)} символов, {lines_cut} строк"
+    summary += (f"; строки ошибок из вырезанного ({len(errors)}):]\n" + "\n".join(errors) + "\n…\n"
+                if errors else "; строк ошибок там нет] …\n")
+    return text[:head] + summary + text[len(text) - tail:]
 
 
 def _clean_schema(node: Any) -> Any:
@@ -54,9 +77,16 @@ def _clean_schema(node: Any) -> Any:
 
 
 class ToolRegistry:
-    def __init__(self, max_output_chars: int = 8000):
+    def __init__(self, max_output_chars: int = 8000, smart_truncate: bool = True):
         self._tools: dict[str, Tool] = {}
         self.max_output_chars = max_output_chars
+        self.smart_truncate = smart_truncate
+        # T19.3: кэш чтений (путь → отпечаток), сбрасывается при записи, командах и сжатии истории.
+        self.read_cache: dict | None = {}
+
+    def invalidate_reads(self) -> None:
+        if self.read_cache is not None:
+            self.read_cache.clear()
 
     def register(self, tool: Tool) -> None:
         if tool.name in self._tools:
@@ -109,5 +139,8 @@ class ToolRegistry:
         except ToolError as e:
             return ToolResult(False, str(e))
         except Exception as e:  # noqa: BLE001 - инструмент не должен ронять весь цикл агента
-            return ToolResult(False, f"Внутренняя ошибка инструмента '{name}': {type(e).__name__}: {e}")
-        return ToolResult(True, truncate(out, self.max_output_chars))
+            return ToolResult(False, f"Внутренняя ошибка инструмента '{name}': {type(e).__name__}")
+        if name not in {"read_file", "list_dir", "search", "repo_map", "find_code"}:
+            # Запись, правка и команды могут менять файлы: прежние чтения больше не актуальны.
+            self.invalidate_reads()
+        return ToolResult(True, truncate(out, self.max_output_chars, smart=self.smart_truncate))

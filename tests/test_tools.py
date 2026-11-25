@@ -1,5 +1,6 @@
-import sys
 import shlex
+import sys
+
 """Тесты слоя инструментов. Не требуют ни Ollama, ни Docker."""
 
 import os
@@ -10,7 +11,12 @@ from pydantic import BaseModel
 
 from agentos.config import Config
 from agentos.tools import (
-    DockerExecutor, LocalExecutor, Snapshots, ToolError, ToolRegistry, Workspace,
+    DockerExecutor,
+    LocalExecutor,
+    Snapshots,
+    ToolError,
+    ToolRegistry,
+    Workspace,
     build_registry,
 )
 from agentos.tools import sandbox as sandbox_mod
@@ -31,13 +37,21 @@ def reg(ws):
 
 
 # ---------- workspace ----------
-def test_workspace_blocks_escape(ws, tmp_path):
+def test_workspace_blocks_escape(ws, tmp_path, monkeypatch):
     for bad in ("../x", "/etc/passwd", "a/../../x"):
         with pytest.raises(ToolError, match="за пределы"):
             ws.resolve(bad)
     (tmp_path / "secret.txt").write_text("s")
-    (ws.root / "link").symlink_to(tmp_path / "secret.txt")
-    with pytest.raises(ToolError, match="за пределы"):
+    try:
+        (ws.root / "link").symlink_to(tmp_path / "secret.txt")
+    except OSError as error:
+        if os.name != "nt" or getattr(error, "winerror", None) != 1314:
+            raise
+        from pathlib import Path
+        original = Path.is_symlink
+        monkeypatch.setattr(Path, "is_symlink", lambda path: path == ws.root / "link" or original(path))
+    with pytest.raises(ToolError, match="Символические ссылки запрещены"):
+        # Символическая ссылка отвергается отдельно от обхода через ..
         ws.resolve("link")                       # симлинк наружу
 
 
@@ -76,9 +90,23 @@ def test_registry_wraps_errors():
     assert not res.ok and "RuntimeError" in res.output
 
 
+@pytest.mark.security
+def test_registry_does_not_expose_unexpected_exception_text():
+    registry = ToolRegistry()
+
+    def fail(args):
+        raise RuntimeError("SECRET_TOKEN_in_exception")
+
+    registry.register(Tool("fail", "ошибка", _A, fail))
+    result = registry.call("fail", {"x": 1})
+    assert not result.ok
+    assert "RuntimeError" in result.output
+    assert "SECRET_TOKEN_in_exception" not in result.output
+
+
 def test_truncate_keeps_head_and_tail():
     s = "A" * 500 + "B" * 500
-    out = truncate(s, 100)
+    out = truncate(s, 100, smart=False)
     assert out.startswith("A" * 60) and out.endswith("B" * 40) and "обрезано 900" in out
     assert truncate("коротко", 100) == "коротко"
 
@@ -212,7 +240,8 @@ def test_repo_map_budget(reg):
 def test_local_executor_runs_in_workspace(ws):
     ex = LocalExecutor(ws)
     (ws.root / "marker.txt").write_text("x")
-    res = ex.run("ls && echo err >&2; exit 3", 10)
+    command = "dir && echo err >&2 && exit /b 3" if os.name == "nt" else "ls && echo err >&2; exit 3"
+    res = ex.run(command, 10)
     assert res.exit_code == 3 and "marker.txt" in res.stdout and "err" in res.stderr
     text = res.format(10)
     assert "код возврата: 3" in text and "--- stderr ---" in text
@@ -220,18 +249,20 @@ def test_local_executor_runs_in_workspace(ws):
 
 def test_local_executor_timeout_kills_children(ws):
     ex = LocalExecutor(ws)
-    res = ex.run("sleep 30 & sleep 30", 1)
+    command = "powershell -NoProfile -Command Start-Sleep 30" if os.name == "nt" else "sleep 30 & sleep 30"
+    res = ex.run(command, 1)
     assert res.timed_out and "ТАЙМ-АУТ" in res.format(1)
 
 
 def test_docker_command_flags(ws):
     ex = DockerExecutor(ws, "img:1", memory="1g", cpus=1.5, allow_network=False)
-    cmd = ex.build_command("pytest -q", "n1")
+    cmd = ex.build_command("pytest -q", "n")
     joined = " ".join(cmd)
     assert cmd[:3] == ["docker", "run", "--rm"]
     assert "--network none" in joined and "--cap-drop ALL" in joined
     assert "--memory 1g" in joined and "--cpus 1.5" in joined and "no-new-privileges" in joined
-    assert f"{ws.root}:/work" in cmd and f"{os.getuid()}:{os.getgid()}" in joined
+    expected_user = f"{os.getuid()}:{os.getgid()}" if os.name != "nt" else "1000:1000"
+    assert f"{ws.root}:/work" in cmd and expected_user in joined
     assert cmd[-4:] == ["img:1", "bash", "-c", "pytest -q"]
     assert "--network" not in " ".join(DockerExecutor(ws, "i", allow_network=True).build_command("x", "n"))
 
@@ -242,7 +273,7 @@ def test_docker_timeout_kills_container(ws, monkeypatch):
     def fake_run(args, **kw):
         calls.append(args)
         if args[1] == "run":
-            raise subprocess.TimeoutExpired(args, kw["timeout"], output="частичный вывод".encode("utf-8"))
+            raise subprocess.TimeoutExpired(args, kw["timeout"], output="частичный вывод".encode())
         return subprocess.CompletedProcess(args, 0, "", "")
 
     monkeypatch.setattr(sandbox_mod.subprocess, "run", fake_run)
@@ -286,9 +317,10 @@ def test_snapshot_ref_validation(ws):
 
 
 # ---------- критерий этапа 2: агент создаёт файл, запускает его и видит результат ----------
+@pytest.mark.slow
 def test_stage2_end_to_end(tmp_path):
     cfg = Config.model_validate({"roles": {"fast": {"model": "m"}}, "sandbox": {"mode": "local"}})
-    reg, ws, snaps = build_registry(cfg, tmp_path / "task")
+    reg, _, snaps = build_registry(cfg, tmp_path / "task")
     assert {"run_command", "git_log", "git_diff", "edit_file"} <= set(reg.names())
 
     assert reg.call("write_file", {"path": "calc.py", "content": "def add(a, b):\n    return a - b\n"}).ok
@@ -296,11 +328,12 @@ def test_stage2_end_to_end(tmp_path):
                                    "from calc import add\n\ndef test_add():\n    assert add(2, 3) == 5\n"}).ok
     first = snaps.snapshot("черновик")
 
-    run = reg.call("run_command", {"cmd": f"{shlex.quote(sys.executable)} -m pytest -q -p no:cacheprovider"})
+    executable = f'"{sys.executable}"' if os.name == "nt" else shlex.quote(sys.executable)
+    run = reg.call("run_command", {"cmd": f"{executable} -m pytest -q -p no:cacheprovider"})
     assert run.ok and "assert -1 == 5" in run.output          # модель видит провал теста
 
     assert reg.call("edit_file", {"path": "calc.py", "old": "a - b", "new": "a + b"}).ok
-    run = reg.call("run_command", {"cmd": f"{shlex.quote(sys.executable)} -m pytest -q -p no:cacheprovider"})
+    run = reg.call("run_command", {"cmd": f"{executable} -m pytest -q -p no:cacheprovider"})
     assert "1 passed" in run.output
     assert "+    return a + b" in reg.call("git_diff", {"ref": first}).output
     assert snaps.snapshot("тест зелёный") and "тест зелёный" in reg.call("git_log", {}).output
@@ -310,5 +343,82 @@ def test_build_registry_respects_timeout_cap(tmp_path):
     cfg = Config.model_validate({"roles": {"fast": {"model": "m"}},
                                  "sandbox": {"mode": "local", "max_timeout_s": 1}})
     reg, _, _ = build_registry(cfg, tmp_path / "t")
-    out = reg.call("run_command", {"cmd": "sleep 20", "timeout_s": 999}).output
+    command = "powershell -NoProfile -Command Start-Sleep 20" if os.name == "nt" else "sleep 20"
+    out = reg.call("run_command", {"cmd": command, "timeout_s": 999}).output
     assert "ТАЙМ-АУТ" in out and "через 1 с" in out
+
+
+def test_env_templates_and_secrets(ws):
+    for path in (".env", ".env.local", "src/.env", ".ENV", "src/.ENV.PRIVATE"):
+        with pytest.raises(ToolError):
+            ws.resolve(path)
+    for path in (".env.example", ".env.sample", ".env.template", "src/.ENV.EXAMPLE"):
+        assert ws.resolve(path).is_relative_to(ws.root)
+
+
+def test_planted_git_hook_and_fsmonitor_are_not_executed(tmp_path):
+    ws = Workspace(tmp_path / "task")
+    snaps = Snapshots(ws)
+    snaps.snapshot("первый")
+    marker = tmp_path / "HOST_EXECUTED"
+    git = ws.root / ".git"
+    hook = git / "hooks" / "pre-commit"
+    hook.parent.mkdir(parents=True)
+    hook.write_text("#!/bin/sh\ntouch " + str(marker) + "\n")
+    hook.chmod(0o755)
+    (git / "config").write_text("[core]\nfsmonitor = touch " + str(marker) + "\n")
+    (ws.root / "a.txt").write_text("x")
+    snaps.snapshot("шаг 1")
+    assert not marker.exists()
+    assert snaps.git_dir != git
+    assert ws.root not in snaps.git_dir.parents
+    snaps.rollback("HEAD~1")
+    assert git.is_dir()
+    assert not marker.exists()
+
+
+@pytest.mark.security
+def test_snapshot_diff_does_not_change_project_git_index(tmp_path):
+    ws = Workspace(tmp_path / "task")
+    subprocess.run(["git", "init", "-q", str(ws.root)], check=True)
+    (ws.root / "tracked.txt").write_text("initial", encoding="utf-8")
+    subprocess.run(["git", "-C", str(ws.root), "add", "tracked.txt"], check=True)
+    before = subprocess.run(["git", "-C", str(ws.root), "diff", "--cached", "--name-only"],
+                            capture_output=True, text=True, check=True).stdout
+    snapshots = Snapshots(ws)
+    snapshots.diff_since()
+    after = subprocess.run(["git", "-C", str(ws.root), "diff", "--cached", "--name-only"],
+                           capture_output=True, text=True, check=True).stdout
+    assert before == after == "tracked.txt\n"
+    assert snapshots.git_dir != ws.root / ".git"
+
+
+def test_stale_pyc_does_not_hide_same_size_edit(tmp_path):
+    ws = Workspace(tmp_path / "task")
+    module = ws.root / "value.py"
+    module.write_text("X = 1\n")
+    ex = LocalExecutor(ws)
+    executable = f'"{sys.executable}"' if os.name == "nt" else shlex.quote(sys.executable)
+    cmd = executable + " -c " + ('"import value; print(value.X)"' if os.name == "nt" else
+                           repr("import value; print(value.X)"))
+    assert ex.run(cmd, 10).stdout.strip() == "1"
+    stamp = module.stat()
+    module.write_text("X = 2\n")
+    os.utime(module, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert ex.run(cmd, 10).stdout.strip() == "2"
+    assert not (ws.root / "__pycache__").exists()
+
+
+def test_docker_command_is_read_only_without_bytecode(ws):
+    args = DockerExecutor(ws, "agentos-sandbox:py").build_command("true", "sample")
+    assert "--read-only" in args
+    assert "/tmp:rw,exec,nosuid,size=512m" in args
+    assert "nofile=1024" in args
+    assert "PYTHONDONTWRITEBYTECODE=1" in args
+    assert args[args.index("--network") + 1] == "none"
+
+
+def test_executor_rejects_workspace_with_env_secret(ws):
+    (ws.root / ".env").write_text("KEY=hidden")
+    with pytest.raises(ToolError, match="Секретный файл"):
+        DockerExecutor(ws, "agentos-sandbox:py").run("true", 1)

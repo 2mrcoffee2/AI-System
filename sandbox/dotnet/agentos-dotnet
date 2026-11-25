@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# agentos-dotnet: сборка и тесты C# только внутри контейнера без сети.
+#
+#   agentos-dotnet test [папка]    restore из офлайн-источника, build -warnaserror, test
+#   agentos-dotnet build [папка]   restore и build -warnaserror
+#   agentos-dotnet selftest        то же для эталонного проекта образа
+#   agentos-dotnet test /work hidden_tests/Hidden.Tests.csproj
+#                                  явный проект или решение внутри папки (скрытые тесты evals)
+#
+# Проект копируется в /tmp: рабочая папка задачи может быть смонтирована только
+# для чтения, а bin/obj не должны попадать в папку человека.
+set -uo pipefail
+
+mode="${1:-test}"
+source_dir="${2:-/work}"
+if [ "$mode" = "selftest" ]; then
+  mode="test"
+  source_dir="/opt/agentos/dotnet/reference"
+fi
+case "$mode" in test|build) ;; *) echo "agentos-dotnet: неизвестный режим $mode" >&2; exit 2 ;; esac
+
+copy="/tmp/agentos-dotnet-src"
+rm -rf "$copy" && mkdir -p "$copy"
+tar -C "$source_dir" --exclude=bin --exclude=obj --exclude=.git --exclude=.vs \
+    --exclude=Library --exclude=Temp --exclude=Logs -cf - . | tar -C "$copy" -xf - || exit 2
+cd "$copy" || exit 2
+
+explicit="${3:-}"
+if [ -n "$explicit" ]; then
+  case "$explicit" in
+    /*|*..*|*\\*) echo "AGENTOS-DOTNET: error=bad-target Нужен относительный путь без .."; exit 2 ;;
+  esac
+  if [ ! -f "./$explicit" ]; then
+    echo "AGENTOS-DOTNET: error=no-project Не найден $explicit"
+    exit 2
+  fi
+  target="./$explicit"
+else
+  target="$(find . -maxdepth 2 -name '*.sln' | sort | head -n 1)"
+  if [ -z "$target" ]; then
+    target="$(find . -maxdepth 3 -name '*.csproj' | sort | head -n 1)"
+  fi
+fi
+if [ -z "$target" ]; then
+  echo "AGENTOS-DOTNET: error=no-project Не найден .sln или .csproj в корне проекта."
+  exit 2
+fi
+
+common=(-nologo -nodeReuse:false -maxcpucount:1 -p:UseSharedCompilation=false)
+echo "AGENTOS-DOTNET: target=$target mode=$mode"
+dotnet restore "$target" --configfile /opt/agentos/NuGet.Config "${common[@]}"
+status=$?
+if [ $status -ne 0 ]; then
+  echo "AGENTOS-DOTNET: restore=failed Пакет отсутствует в офлайн-источнике образа (сети нет)."
+  exit $status
+fi
+dotnet build "$target" --no-restore -warnaserror -clp:NoSummary "${common[@]}"
+status=$?
+if [ $status -ne 0 ]; then
+  echo "AGENTOS-DOTNET: build=failed"
+  exit $status
+fi
+echo "AGENTOS-DOTNET: build=ok"
+if [ "$mode" = "test" ]; then
+  dotnet test "$target" --no-build --nologo
+  status=$?
+  echo "AGENTOS-DOTNET: test=$([ $status -eq 0 ] && echo ok || echo failed)"
+  exit $status
+fi

@@ -44,6 +44,11 @@ roles:
     num_ctx: 8192
     description: Эмбеддинги для поиска по коду и памяти
 
+  vision:
+    model: qwen3-vl:4b
+    num_ctx: 8192
+    description: Локальная визуальная проверка 3D и описание фото
+
 # Облако ВЫКЛЮЧЕНО по умолчанию. Даже включённое, оно работает только в проектах
 # с режимом `open` и только после вашего подтверждения конкретного текста запроса.
 # Имя модели перепроверьте на https://ai.google.dev/gemini-api/docs/models
@@ -53,9 +58,24 @@ cloud:
   model: gemini-3.5-flash
   api_key_env: GEMINI_API_KEY
   timeout_s: 120
+  providers:
+    - name: gemini
+      base_url: https://generativelanguage.googleapis.com/v1beta/openai
+      model: gemini-3.5-flash
+      api_key_env: GEMINI_API_KEY
+    - name: groq
+      base_url: https://api.groq.com/openai/v1
+      model: openai/gpt-oss-120b
+      api_key_env: GROQ_API_KEY
+    - name: openrouter
+      base_url: https://openrouter.ai/api/v1
+      model: openai/gpt-oss-120b
+      api_key_env: OPENROUTER_API_KEY
 
 projects:
   default_mode: confidential   # confidential | open
+  allowed_roots: []           # добавляйте корни командой agentos project allow
+  max_sync_file_mb: 50      # большие файлы остаются только в Windows
   # Слова, которые никогда не должны уйти в облако (названия проектов, кодовые имена, клиенты).
   sensitive_terms: []
 
@@ -69,6 +89,54 @@ sandbox:
   max_timeout_s: 1800
   allow_network: false    # сеть в контейнере выключена
   max_output_chars: 8000  # длинный вывод инструментов обрезается (середина), чтобы не забивать контекст
+
+dependencies:
+  python: [fastapi, flask, httpx, pydantic, requests, typer, pytest]
+  npm: [typescript, express, zod, vitest]
+
+# Очередь панели (T19.2): задачи одной модели идут подряд, чтобы реже перезагружать GPU;
+# задача, ждущая дольше max_wait_s, берётся по порядку. Прогрев следующей роли — только
+# если она помещается в свободную видеопамять с запасом prewarm_margin_mib.
+scheduling:
+  group_by_model: true
+  max_wait_s: 600
+  prewarm: false
+  prewarm_margin_mib: 512
+
+# ComfyUI (S17): выключен по умолчанию, включается в config.local.yaml (docs/COMFYUI.md).
+# Пресеты по checkpoint только меняют параметры фиксированного графа, узлов не добавляют.
+telegram:
+  enabled: false
+  auto_reply_owner: false
+  polling: false
+  owner_id: null
+  allowed_ids: []
+
+status:
+  timeout_s: 8
+  ttl_s: 60
+
+images:
+  prompt_writer_role: fast
+
+comfyui:
+  enabled: false
+  endpoint: http://127.0.0.1:8188
+  timeout_s: 900          # кадр Pony 832×1216 на GTX 1660 Ti с --lowvram — около 180 с
+  max_result_mb: 16       # лимит готового PNG; референсы — до 2 МБ
+  # presets: библиотека по умолчанию — agentos/config.py, default_presets() (T19.10):
+  # pony-v6-xl (авто для ponyDiffusionV6XL, CLIPSetLastLayer -2), pony-portrait, pony-landscape,
+  # pony-draft, sdxl-basic, sdxl-draft. Свой список в config.local.yaml заменяет библиотеку целиком,
+  # поля: name, title, match, workflow, sizes, steps, sampler, cfg, prefix, negative, style, auto.
+
+# Unity (S18): по умолчанию скрипты компилируются по упрощённым заглушкам UnityEngine.
+# Каталог Unity монтируется только для чтения и только по явному разрешению;
+# задавайте его в config.local.yaml (см. docs/UNITY.md), не здесь.
+unity:
+  managed_path: null      # ...\Editor\Data\Managed\UnityEngine
+  allow_mount: false
+  allowed_roots: []       # например ['C:\Program Files\Unity\Hub\Editor']
+  version: "2022.3"
 
 workspace_root: workspace  # рабочие папки задач внутри проекта
 

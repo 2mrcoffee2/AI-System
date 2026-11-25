@@ -1,0 +1,12 @@
+{
+  "name": "agentos-panel-e2e",
+  "private": true,
+  "description": "Смоук панели Agent-OS 2.0 на подставном API. Только для разработки, в пакет не входит.",
+  "scripts": {
+    "smoke": "node panel_smoke.cjs",
+    "screenshots": "node panel_smoke.cjs --screenshots"
+  },
+  "devDependencies": {
+    "playwright-core": "1.48.2"
+  }
+}

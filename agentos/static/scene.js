@@ -1,0 +1,510 @@
+// Раздел «3D»: форма сцены, просмотр STL через локальный Three.js и проверки геометрии.
+import {
+  ACTIVE, FAILED, api, apiBlob, currentProject, el, fmtDateTime, icon, on, postJson, projectQuery,
+  recordDraft, refreshQueue, showError, state, statusLabel, toast, watchEvents,
+} from './panel.js';
+import {showQueued} from './activity.js';
+import {fixBlock, openSystem, refreshSystem} from './system.js';
+import {readReference, referenceZone} from './image.js';
+
+const STAGES = {model: 'Модель пишет сцену', render: 'Рендер', reframe: 'Объект неразличим на превью · контрольный рендер STL', geometry: 'Проверка геометрии', review: 'Проверка сцены', vision: 'Визуальная проверка',
+  describe_photo: 'Описание фото', prepare_result: 'Подготовка результата', blender_verify: 'Проверка сценария в Blender',
+  openscad_verify: 'Компиляция OpenSCAD', switch_model: 'Переключение модели', save_result: 'Запись в папку Windows'};
+const ui = {};
+let caps = null, task = null, controller = null, poll = null, viewer = null, three = null, modelFor = null;
+let geometryInfo = null, stlBlob = null, selected = null;
+let selectionVersion = 0;
+
+export function mount(form, work) {
+  ui.form = el('div');
+  form.append(ui.form);
+  ui.viewerCard = el('section', {class: 'card', 'aria-labelledby': 'viewer-title'});
+  ui.checksCard = el('section', {class: 'card', 'aria-labelledby': 'checks-title'});
+  ui.bubble = el('p', {class: 'task-bubble', hidden: true});
+  work.append(ui.bubble, el('div', {class: 'scene-layout'}, ui.viewerCard, ui.checksCard));
+  buildForm();
+  renderViewer();
+  on('section', name => { if (name === 'scene') { loadCaps(); latest(); } else stop(); });
+  on('project', () => { if (state.section === 'scene') renderFormState(); });
+  on('connected', () => { if (state.section === 'scene') loadCaps(); });
+  on('open-task', detail => { if (detail.kind === 'scene') selectTask(detail.id); });
+  document.addEventListener('agentos-system', () => { if (state.section === 'scene') renderFormState(); });
+}
+
+export function draftSelection() { return {taskId: selected}; }
+export function resetDraft() {
+  stop(); task = selected = null;
+  ui.reference.clear(); clearModel(); renderViewer();
+}
+export function restoreDraft(value) {
+  selected = value.taskId || null;
+  if (state.section === 'scene') latest();
+}
+
+/* ---------- Форма ---------- */
+
+function buildForm() {
+  ui.prompt = el('textarea', {id: 'scene-prompt', maxlength: '4000', placeholder: 'Кронштейн для полки, два отверстия под винт M4'});
+  ui.backend = el('select', {id: 'scene-backend'}, el('option', {value: 'openscad', text: 'OpenSCAD'}), el('option', {value: 'blender', text: 'Blender'}));
+  ui.dims = el('input', {id: 'scene-dims', placeholder: '60 40 20', inputmode: 'decimal', autocomplete: 'off'});
+  ui.features = el('textarea', {id: 'scene-features', class: 'short', placeholder: 'по одному на строку'});
+  ui.reference = referenceZone('scene', 'Перетащите фото-референс сюда (PNG/JPEG)');
+  ui.form.addEventListener('agentos-accept-photo', event => ui.reference.take(event.detail));
+  ui.form.addEventListener('agentos-clear-photo', () => ui.reference.clear());
+  ui.holeCount = el('input', {id: 'scene-hole-count', type: 'number', min: '0', max: '200'});
+  ui.holeDiameter = el('input', {id: 'scene-hole-diameter', type: 'number', min: '0.01', max: '100000', step: 'any'});
+  ui.holeTolerance = el('input', {id: 'scene-hole-tolerance', type: 'number', min: '0', max: '1000', step: 'any'});
+  ui.submit = el('button', {type: 'submit', class: 'btn btn-primary', text: 'Создать модель'});
+  ui.notReady = el('div', {class: 'form-card'});
+  ui.fields = el('div', {class: 'form-card'},
+    el('label', {class: 'field', for: 'scene-prompt'}, el('span', {text: 'Описание объекта'}), ui.prompt),
+    el('div', {class: 'grid-2'},
+      el('label', {class: 'field', for: 'scene-backend'}, el('span', {text: 'Движок'}), ui.backend),
+      el('label', {class: 'field', for: 'scene-dims'}, el('span', {text: 'Габариты, мм'}), ui.dims)),
+    ui.reference.node,
+    el('div', {class: 'grid-3'},
+      el('label', {class: 'field', for: 'scene-hole-count'}, el('span', {text: 'Число отверстий'}), ui.holeCount),
+      el('label', {class: 'field', for: 'scene-hole-diameter'}, el('span', {text: 'Диаметр отверстий, мм'}), ui.holeDiameter),
+      el('label', {class: 'field', for: 'scene-hole-tolerance'}, el('span', {text: 'Допуск диаметра, мм'}), ui.holeTolerance)),
+    el('details', {class: 'more'}, el('summary', {text: 'Дополнительно'}),
+      el('label', {class: 'field', for: 'scene-features'}, el('span', {text: 'Обязательные признаки'}), ui.features)),
+    el('div', {class: 'submit-row'}, ui.submit, el('span', {class: 'hint', text: '≈ 2–10 мин'})));
+  ui.form.append(el('form', {class: 'card form-card', 'aria-labelledby': 'scene-form-title', onsubmit: submit},
+    el('h2', {class: 'card-title', id: 'scene-form-title', text: 'Новая 3D-сцена'}), ui.notReady, ui.fields));
+}
+
+async function loadCaps() {
+  if (!state.connected) return;
+  try { caps = await api('/scene/capabilities'); }
+  catch (error) { caps = {error: error.message}; }
+  await refreshSystem();
+  renderFormState();
+}
+
+function renderFormState() {
+  const ready = caps && !caps.error && caps.image_available && caps.coder;
+  const blender = ui.backend.querySelector('[value="blender"]');
+  blender.disabled = !caps?.critic;
+  blender.textContent = blender.disabled ? 'Blender (требуется heavy)' : 'Blender';
+  if (blender.disabled && ui.backend.value === 'blender') ui.backend.value = 'openscad';
+  ui.fields.hidden = !ready;
+  ui.notReady.hidden = Boolean(ready);
+  ui.reference.setEnabled(Boolean(caps?.vision), 'Фото недоступно: нужна vision-модель (см. «Система»)');
+  if (ready) return;
+  const reasons = !caps ? [el('p', {class: 'empty', text: 'Проверка Docker и моделей…'})]
+    : caps.error ? [el('p', {class: 'empty', text: '3D недоступно: ' + caps.error})]
+      : [el('p', {text: !caps.image_available ? 'Не собран Docker-образ agentos-sandbox:3d.'
+        : 'Для генерации нужна роль Ollama coder, для проверки Blender — heavy.'}),
+        ...fixBlock(caps.image_available ? ['ollama'] : ['image_3d', 'docker'])];
+  ui.notReady.replaceChildren(...reasons, el('div', {class: 'actions'},
+    el('button', {type: 'button', class: 'btn btn-outline', text: 'Проверить снова', onclick: loadCaps}),
+    el('button', {type: 'button', class: 'btn btn-outline', text: 'Открыть «Система»', onclick: () => openSystem('image_3d')})));
+}
+
+async function submit(event) {
+  event.preventDefault();
+  const prompt = ui.prompt.value.trim();
+  if (!prompt) { ui.prompt.focus(); toast('Опишите объект', 'error'); return; }
+  const text = ui.dims.value.trim().replace(/[x×,;]/gi, ' ');
+  const sizes = text ? text.split(/\s+/).map(Number) : null;
+  if (sizes && (sizes.length !== 3 || sizes.some(value => !Number.isFinite(value) || value <= 0))) {
+    toast('Габариты: три положительных числа в мм через пробел', 'error'); ui.dims.focus(); return;
+  }
+  ui.submit.disabled = true;
+  const project = state.projectId;
+  try {
+    const backend = ui.backend.value, features = ui.features.value.split('\n').map(line => line.trim()).filter(Boolean);
+    const number = input => input.value === '' ? null : Number(input.value);
+    const holes = {hole_count: number(ui.holeCount), hole_diameter_mm: number(ui.holeDiameter),
+      hole_tolerance_mm: number(ui.holeTolerance)};
+    const reference = await readReference(ui.reference);
+    if (project !== state.projectId) return;
+    const created = await postJson('/scene/tasks', {prompt, backend, dimensions_mm: sizes, features,
+      project_id: project, ...holes, ...reference});
+    if (project === state.projectId) ui.reference.clear();
+    toast('3D-задача поставлена в очередь');
+    showQueued(created.id);
+    refreshQueue();
+    if (project === state.projectId) selectTask(created.id);
+  } catch (error) { showError(error); }
+  finally { ui.submit.disabled = false; }
+}
+
+/* ---------- Выбор задачи ---------- */
+
+function stop() { selectionVersion++; controller?.abort(); controller = null; clearInterval(poll); }
+
+async function latest() {
+  stop(); task = null; clearModel(); renderViewer();
+  if (!state.connected) return;
+  const project = state.projectId, version = selectionVersion;
+  try {
+    const tasks = await api('/tasks?' + projectQuery(new URLSearchParams({kind: 'scene', limit: '10'})));
+    if (project !== state.projectId || version !== selectionVersion) return;
+    const pick = tasks.find(item => item.id === selected) || tasks.find(item => ACTIVE.includes(item.status)) || tasks[0];
+    if (pick) selectTask(pick.id);
+  } catch (error) { if (version === selectionVersion) showError(error); }
+}
+
+async function selectTask(id) {
+  stop(); task = null; clearModel(); renderViewer();
+  selected = id;
+  recordDraft('scene');
+  const active = new AbortController();
+  controller = active;
+  const refresh = async () => {
+    try {
+      const detail = await api('/tasks/' + encodeURIComponent(id), {signal: active.signal});
+      if (controller !== active || (detail.project_id || null) !== state.projectId) return;
+      const changed = !task || task.id !== detail.id || task.status !== detail.status;
+      task = detail;
+      renderViewer(changed);
+    } catch (error) { if (controller === active) showError(error); }
+  };
+  await refresh();
+  if (controller !== active) return;
+  poll = setInterval(() => { if (task && ACTIVE.includes(task.status) && !document.hidden) refresh(); }, 3000);
+  watchEvents(id, active.signal, () => refresh());
+}
+
+/* ---------- Просмотр ---------- */
+
+function placeholder(text, busy = false) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 120 100'); svg.setAttribute('width', '140'); svg.setAttribute('aria-hidden', 'true');
+  for (const d of ['M60 10 L105 32 L105 72 L60 94 L15 72 L15 32 Z', 'M15 32 L60 54 L105 32', 'M60 54 L60 94', 'M37 21 L82 43 M82 21 L37 43']) {
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', d); path.setAttribute('fill', 'none'); path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '1.2'); path.setAttribute('stroke-dasharray', d.startsWith('M37') ? '3 3' : '');
+    svg.append(path);
+  }
+  return el('div', {class: 'placeholder'}, svg, el('span', {text}),
+    busy ? el('div', {class: 'progress', 'aria-hidden': 'true'}, el('span')) : null);
+}
+
+function clearModel() {
+  if (viewer) { viewer.dispose(); viewer = null; }
+  geometryInfo = null; stlBlob = null; modelFor = null; ui.area = null;
+}
+
+function renderViewer(reloadModel = false) {
+  const result = task?.media_result;
+  const files = result?.files || [];
+  const hasStl = task && ['done', 'failed'].includes(task.status) && files.includes('model.stl');
+  const head = el('div', {class: 'card-head'},
+    el('h2', {class: 'card-title', id: 'viewer-title', text: 'Просмотр модели'}),
+    el('span', {class: 'card-sub mono', text: hasStl ? 'model.stl' + (geometryInfo ? ' · ' + geometryInfo.triangles.toLocaleString('ru-RU') + ' треугольников' : '') : ''}));
+  if (reloadModel) clearModel();
+  if (!ui.area) ui.area = el('div', {class: 'viewer', role: 'img', 'aria-label': 'Просмотр 3D-модели'});
+  const area = ui.area;
+  ui.bubble.hidden = !task;
+  ui.bubble.textContent = task?.request || '';
+  const caption = task ? el('p', {class: 'hint', 'aria-live': 'polite'},
+    statusLabel(task.ui_status || task.status) + ' · ' + fmtDateTime(task.created)) : null;
+  if (!task) area.replaceChildren(placeholder(state.connected ? 'Модель ещё не создана' : 'Нет подключения'));
+  else if (ACTIVE.includes(task.status)) {
+    const stage = task.current_action?.stage;
+    area.replaceChildren(placeholder(task.status === 'queued' ? 'В очереди'
+      : (STAGES[stage] || 'Выполняется') + (task.current_action?.attempt ? ' · попытка ' + task.current_action.attempt : ''), true));
+  } else if (modelFor !== task.id) {
+    modelFor = task.id;
+    if (hasStl) {
+      area.replaceChildren(placeholder('Загрузка модели…', true));
+      loadModel(task.id, area);
+    } else if (files.includes('preview.png')) showPreview(task.id, area);
+    else area.replaceChildren(placeholder(FAILED.includes(task.status) ? 'Модель не создана: ' + statusLabel(task.status) : 'Модель ещё не создана'));
+  }
+  const canSave = Boolean(currentProject()) && task?.project_id === state.projectId
+    && ['done', 'geometry_only'].includes(task?.media_result?.status);
+  const buttons = el('div', {class: 'actions'},
+    el('button', {type: 'button', class: 'btn btn-outline', text: 'Повернуть', 'aria-pressed': String(Boolean(viewer?.spinning)),
+      disabled: !viewer, onclick: event => { viewer.spinning = !viewer.spinning; event.currentTarget.setAttribute('aria-pressed', String(viewer.spinning)); viewer.render(); }}),
+    el('button', {type: 'button', class: 'btn btn-outline', text: 'Каркас / сплошная', disabled: !viewer,
+      onclick: () => { viewer.wireframe(); }}),
+    el('button', {type: 'button', class: 'btn btn-outline', disabled: !hasStl,
+      onclick: () => download('model.stl')}, icon('download'), 'Скачать STL'),
+    el('button', {type: 'button', class: 'btn btn-outline', text: 'Показать PNG', disabled: !files.includes('preview.png'),
+      onclick: openPreview}),
+    el('button', {type: 'button', class: 'btn btn-outline', text: 'Изменить описание', disabled: !task,
+      onclick: () => {
+        ui.prompt.value = task.request;
+        recordDraft('scene');
+        ui.prompt.focus();
+      }}),
+    el('button', {type: 'button', class: 'btn btn-outline', text: 'Скачать PNG', disabled: !files.includes('preview.png'),
+      onclick: () => download('preview.png')}),
+    el('button', {type: 'button', class: 'btn btn-primary', text: task?.media_save?.error ? 'Повторить сохранение' : 'Сохранить в Windows', disabled: !hasStl || !canSave,
+      onclick: saveToProject}));
+  ui.viewerCard.replaceChildren(head, area, ...[caption, buttons].filter(Boolean));
+  if (caption) caption.style.marginBottom = '10px';
+  if (task?.media_save?.error) ui.viewerCard.append(el('p', {class: 'hint', role: 'alert', text: task.media_save.error}));
+  for (const path of Object.values(task?.media_save?.paths || {})) ui.viewerCard.append(el('p', {class: 'hint mono', text: path}));
+  renderChecks();
+}
+
+async function showPreview(taskId, area) {
+  try {
+    const url = URL.createObjectURL(await apiBlob('/media/' + encodeURIComponent(taskId) + '/preview.png'));
+    if (task?.id !== taskId) return URL.revokeObjectURL(url);
+    const image = el('img', {alt: 'Предпросмотр сцены (PNG)', src: url});
+    image.addEventListener('load', () => URL.revokeObjectURL(url), {once: true});
+    area.replaceChildren(image);
+  } catch (error) { area.replaceChildren(placeholder('Предпросмотр недоступен: ' + error.message)); }
+}
+
+async function loadModel(taskId, area) {
+  try {
+    const blob = await apiBlob('/media/' + encodeURIComponent(taskId) + '/model.stl');
+    const positions = parseStl(await blob.arrayBuffer());
+    if (ui.area !== area) return;
+    geometryInfo = analyze(positions);
+    try {
+      three = three || await import('./vendor/three.module.min.js');
+      if (ui.area !== area) return;
+      viewer = createViewer(area, positions);
+    } catch (error) {
+      area.replaceChildren(placeholder('Просмотр недоступен (WebGL или Three.js): ' + error.message));
+    }
+    stlBlob = blob;
+    renderViewer(false);
+  } catch (error) {
+    if (ui.area !== area) return;
+    area.replaceChildren(placeholder('Не удалось открыть STL: ' + error.message));
+    geometryInfo = null;
+    renderChecks();
+  }
+}
+
+/** Разобрать бинарный или ASCII STL в массив координат треугольников. */
+export function parseStl(buffer) {
+  const view = new DataView(buffer);
+  if (buffer.byteLength >= 84) {
+    const count = view.getUint32(80, true);
+    if (84 + count * 50 === buffer.byteLength) {
+      const out = new Float32Array(count * 9);
+      for (let i = 0; i < count; i++) {
+        const base = 84 + i * 50 + 12;
+        for (let j = 0; j < 9; j++) out[i * 9 + j] = view.getFloat32(base + j * 4, true);
+      }
+      return out;
+    }
+  }
+  const text = new TextDecoder().decode(buffer);
+  const values = [];
+  const pattern = /vertex\s+([-+\d.eE]+)\s+([-+\d.eE]+)\s+([-+\d.eE]+)/g;
+  let match;
+  while ((match = pattern.exec(text))) values.push(Number(match[1]), Number(match[2]), Number(match[3]));
+  if (!values.length || values.length % 9) throw new Error('файл не похож на STL');
+  return new Float32Array(values);
+}
+
+/** Габариты, число треугольников и замкнутость по рёбрам (каждое ребро у двух граней). */
+export function analyze(positions) {
+  const triangles = positions.length / 9;
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < positions.length; i += 3) {
+    for (let axis = 0; axis < 3; axis++) {
+      min[axis] = Math.min(min[axis], positions[i + axis]);
+      max[axis] = Math.max(max[axis], positions[i + axis]);
+    }
+  }
+  let openEdges = null;
+  if (triangles <= 300000) {
+    const key = i => positions[i].toFixed(4) + ',' + positions[i + 1].toFixed(4) + ',' + positions[i + 2].toFixed(4);
+    const edges = new Map();
+    for (let t = 0; t < triangles; t++) {
+      const v = [key(t * 9), key(t * 9 + 3), key(t * 9 + 6)];
+      for (const [a, b] of [[v[0], v[1]], [v[1], v[2]], [v[2], v[0]]]) {
+        const edge = a < b ? a + '|' + b : b + '|' + a;
+        edges.set(edge, (edges.get(edge) || 0) + 1);
+      }
+    }
+    openEdges = 0;
+    for (const count of edges.values()) if (count !== 2) openEdges++;
+  }
+  return {triangles, size: max.map((value, axis) => value - min[axis]), openEdges};
+}
+
+function createViewer(area, positions) {
+  const T = three;
+  const renderer = new T.WebGLRenderer({antialias: true, alpha: true});
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const scene = new T.Scene();
+  const camera = new T.PerspectiveCamera(40, 1, 0.1, 100000);
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position', new T.BufferAttribute(positions, 3));
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+  geometry.center();
+  const radius = geometry.boundingSphere?.radius || 1;
+  const material = new T.MeshStandardMaterial({color: 0x9fe7dc, roughness: 0.55, metalness: 0.05, side: T.DoubleSide});
+  const model = new T.Mesh(geometry, material);
+  const group = new T.Group();
+  group.add(model);
+  group.rotation.x = -Math.PI / 2;
+  scene.add(group);
+  scene.add(new T.HemisphereLight(0xffffff, 0x223344, 1.1));
+  const light = new T.DirectionalLight(0xffffff, 1.4);
+  light.position.set(1, 2, 3);
+  scene.add(light);
+  let distance = radius * 3;
+  const place = () => { camera.position.set(distance * 0.55, distance * 0.65, distance * 0.55); camera.lookAt(0, 0, 0); };
+  place();
+  area.replaceChildren(renderer.domElement);
+  renderer.domElement.setAttribute('tabindex', '0');
+  renderer.domElement.setAttribute('aria-label', 'Модель: перетаскивайте для вращения, стрелки поворачивают, колесо меняет масштаб');
+  const size = () => {
+    const width = area.clientWidth || 600, height = area.clientHeight || 300;
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height; camera.updateProjectionMatrix();
+  };
+  const state3d = {spinning: false, frame: 0};
+  const render = () => renderer.render(scene, camera);
+  const loop = () => {
+    state3d.frame = 0;
+    if (!state3d.spinning) return;
+    group.rotation.z += 0.01; render();
+    state3d.frame = requestAnimationFrame(loop);
+  };
+  let drag = null;
+  const canvas = renderer.domElement;
+  canvas.addEventListener('pointerdown', event => { drag = {x: event.clientX, y: event.clientY}; canvas.setPointerCapture(event.pointerId); });
+  canvas.addEventListener('pointermove', event => {
+    if (!drag) return;
+    group.rotation.z += (event.clientX - drag.x) * 0.01;
+    group.rotation.x += (event.clientY - drag.y) * 0.01;
+    drag = {x: event.clientX, y: event.clientY};
+    render();
+  });
+  canvas.addEventListener('pointerup', () => { drag = null; });
+  canvas.addEventListener('wheel', event => {
+    event.preventDefault();
+    distance = Math.min(radius * 20, Math.max(radius * 1.2, distance * (event.deltaY > 0 ? 1.1 : 0.9)));
+    place(); render();
+  }, {passive: false});
+  canvas.addEventListener('keydown', event => {
+    const turns = {ArrowLeft: [0, -0.15], ArrowRight: [0, 0.15], ArrowUp: [-0.15, 0], ArrowDown: [0.15, 0]};
+    if (!turns[event.key]) return;
+    event.preventDefault();
+    group.rotation.x += turns[event.key][0]; group.rotation.z += turns[event.key][1]; render();
+  });
+  const observer = new ResizeObserver(() => { size(); render(); });
+  observer.observe(area);
+  size(); render();
+  return {
+    get spinning() { return state3d.spinning; },
+    set spinning(value) {
+      state3d.spinning = value && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (state3d.spinning && !state3d.frame) state3d.frame = requestAnimationFrame(loop);
+    },
+    render,
+    wireframe() { material.wireframe = !material.wireframe; render(); },
+    dispose() {
+      cancelAnimationFrame(state3d.frame); observer.disconnect();
+      geometry.dispose(); material.dispose(); renderer.dispose();
+    },
+  };
+}
+
+function renderChecks() {
+  const result = task?.media_result;
+  const visionReady = Boolean(caps?.vision);
+  const rows = [];
+  const progress = task?.scene_status;
+  const attempt = task?.current_action?.attempt || result?.attempts;
+  const row = (dot, name, value) => rows.push(el('li', {}, el('span', {class: 'dot ' + dot}), el('span', {class: 'name', text: name}), el('span', {class: 'value', text: value})));
+  const visionAvailability = !caps ? 'проверяется' : caps.error ? 'не удалось проверить'
+    : visionReady ? 'модель готова' : 'модель не установлена';
+  row(visionReady ? 'ok' : 'warn', 'Доступность vision', visionAvailability);
+  if (progress?.has_reference) {
+    const photo = progress.photo;
+    const photoFailed = task.status === 'failed' && result?.failure?.stage === 'describe_photo';
+    row(photoFailed ? 'error' : photo?.status === 'ok' ? 'ok' : 'idle', 'Анализ фото', photoFailed ? 'сбой' : photo
+      ? photo.description + (photo.scale_confirmed ? '' : ' · масштаб не подтверждён')
+      : (task.status === 'running' && task.current_action?.stage === 'describe_photo'
+        ? 'выполняется' : 'результат отсутствует'));
+  }
+  const geometryCheck = progress?.geometry;
+  if (geometryCheck && geometryCheck.attempt === attempt) {
+    row(geometryCheck.status === 'ok' ? 'ok' : 'error', 'Проверка геометрии',
+      (geometryCheck.detail || 'пройдена') + ' · попытка ' + attempt);
+  }
+  if (geometryInfo) {
+    const closed = geometryInfo.openEdges;
+    row(closed === null ? 'idle' : closed === 0 ? 'ok' : 'error', 'Замкнутость',
+      closed === null ? 'не проверялась (> 300 тыс.)' : closed === 0 ? 'замкнута' : closed + ' открытых рёбер');
+    row('ok', 'Габариты', geometryInfo.size.map(value => value.toFixed(1)).join(' × ') + ' мм');
+    row('ok', 'Треугольники', geometryInfo.triangles.toLocaleString('ru-RU'));
+  }
+  if (result) {
+    if (result.status === 'geometry_only') row('warn', 'Результат', 'Только геометрическая проверка');
+    const failure = result.failure;
+    if (failure) {
+      const stage = STAGES[failure.step || failure.stage] || 'Этап неизвестен';
+      row('error', 'Этап', stage + (failure.attempt ? ' · попытка ' + failure.attempt : ''));
+      row('error', 'Причина сбоя', failure.reason);
+      row('warn', 'Следующий шаг', failure.next_step);
+    } else if (result.attempts) row('ok', 'Попытки', String(result.attempts));
+    // T19.11: измерения в контейнере — нормали, отверстия, стенки; недоступные проверки с причиной.
+    const geometry = result.geometry;
+    if (geometry) {
+      row(geometry.normals === 'outward' ? 'ok' : geometry.normals === 'unknown' ? 'idle' : 'error', 'Нормали',
+        {outward: 'наружу', inward: 'внутрь — грани перевёрнуты', inconsistent: 'несогласованы', unknown: 'не определены'}[geometry.normals] || '—');
+      const holes = geometry.holes || [];
+      row('ok', 'Отверстия', holes.length ? holes.map(hole => 'Ø' + hole.diameter_mm + ' мм по ' + hole.axis
+        + (hole.kind === 'through' ? ', сквозное' : ', глухое')).join('; ') : 'нет');
+      if ((geometry.cavities || []).length) row('warn', 'Внутренние полости', String(geometry.cavities.length));
+      if (geometry.wall) row('ok', 'Толщина стенок', 'мин. ' + geometry.wall.min_mm + ' мм · медиана ' + geometry.wall.median_mm + ' мм');
+    }
+    if (Array.isArray(result.hole_requirements)) row(result.hole_requirements.length ? 'error' : 'ok',
+      'Требования к отверстиям', result.hole_requirements.join(' · ') || 'выполнены');
+    for (const line of result.unavailable || []) row('idle', 'Недоступно', line);
+  }
+  const visual = progress?.visual?.attempt === attempt ? progress?.visual : null;
+  const verdict = visual || result?.checks?.vision;
+  const visualPassed = verdict?.status === 'ok' && (!progress?.has_reference || Boolean(verdict.detail?.trim()));
+  row(visualPassed ? 'ok' : 'warn', 'Визуальная проверка (vision)', visualPassed
+    ? 'пройдена · попытка ' + attempt
+    : visual?.detail || (task?.current_action?.stage === 'vision' && !result ? 'выполняется' : 'не выполнена'));
+  ui.checksCard.replaceChildren(
+    el('div', {class: 'card-head'}, el('h2', {class: 'card-title', id: 'checks-title', text: 'Проверки геометрии'}),
+      task ? el('span', {class: 'card-sub', text: result?.backend || progress?.backend || ''}) : null),
+    rows.length ? el('ul', {class: 'checks'}, rows) : el('p', {class: 'empty', text: 'Проверки появятся после создания модели.'}));
+}
+
+async function download(name) {
+  try {
+    const blob = (name === 'model.stl' && stlBlob) || await apiBlob('/media/' + encodeURIComponent(task.id) + '/' + name);
+    const url = URL.createObjectURL(blob);
+    const anchor = el('a', {href: url, download: name});
+    document.body.append(anchor); anchor.click(); anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) { showError(error); }
+}
+
+async function openPreview() {
+  const id = task.id;
+  try {
+    const blob = await apiBlob('/media/' + encodeURIComponent(id) + '/preview.png');
+    if (task?.id !== id) return;
+    const url = URL.createObjectURL(blob);
+    const dialog = el('dialog', {class: 'dialog dialog-wide preview-dialog', 'aria-labelledby': 'png-title'});
+    const close = el('button', {class: 'icon-btn', type: 'button', 'aria-label': 'Закрыть превью',
+      onclick: () => dialog.close()}, icon('close'));
+    dialog.append(el('div', {class: 'dialog-head'}, el('h2', {id: 'png-title', class: 'card-title', text: 'Предпросмотр PNG'}), close),
+      el('img', {src: url, alt: 'Предпросмотр сцены (PNG)'}));
+    dialog.addEventListener('close', () => { URL.revokeObjectURL(url); dialog.remove(); }, {once: true});
+    document.body.append(dialog);
+    dialog.showModal();
+  } catch (error) { showError(error); }
+}
+
+async function saveToProject() {
+  const id = task.id;
+  try {
+    await postJson('/media/' + encodeURIComponent(id) + '/publish', {});
+    if (task?.id === id) await selectTask(id);
+    toast('STL и превью сохранены в папку Windows.');
+  } catch (error) { showError(error); }
+}

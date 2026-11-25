@@ -1,0 +1,1 @@
+Создайте проект из summary.py, cli.py, README.md и тестов. summary.py содержит totals(rows): суммирует целочисленный столбец amount по ключу category и возвращает словарь. cli.py читает CSV из stdin, вызывает totals и печатает JSON.

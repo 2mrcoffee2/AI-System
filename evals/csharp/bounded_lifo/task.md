@@ -1,0 +1,1 @@
+В библиотеке `Kata` создайте `public sealed class BoundedLifo<T>`: конструктор `(int capacity)` (capacity < 1 — `ArgumentOutOfRangeException`), свойства `Count` и `Capacity`, `Push(T item)` (при заполнении — `InvalidOperationException`), `T Pop()` (пустой — `InvalidOperationException`), `bool TryPeek(out T item)`. Порядок LIFO. Добавьте тесты xUnit.

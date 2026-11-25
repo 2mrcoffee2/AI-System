@@ -1,0 +1,131 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e '.[dev]'
+      - name: Версии Python и зависимостей
+        run: |
+          python -V
+          pip freeze
+      - name: Ruff
+        run: ruff check . --output-format=github
+      - name: Тесты без Ollama и Docker
+        run: pytest -q -m 'not live and not docker' -n auto
+      - name: Проверка состояния репозитория
+        run: python scripts/check_state.py
+
+  sandbox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e '.[dev]'
+      - name: Версии Python, пакетов и Docker
+        run: |
+          mkdir -p ci-logs
+          python -V | tee ci-logs/python-version.txt
+          pip freeze | tee ci-logs/pip-freeze.txt
+          docker version | tee ci-logs/docker-version.txt
+      - uses: docker/setup-buildx-action@v3
+      - name: Сборка образа Python
+        uses: docker/build-push-action@v6
+        with:
+          context: sandbox
+          file: sandbox/Dockerfile
+          tags: agentos-sandbox:py
+          load: true
+          push: false
+          cache-from: type=gha,scope=sandbox-py
+          cache-to: type=gha,mode=max,scope=sandbox-py
+      - name: Сборка образа Node.js
+        uses: docker/build-push-action@v6
+        with:
+          context: sandbox
+          file: sandbox/Dockerfile.node
+          tags: agentos-sandbox:node
+          load: true
+          push: false
+          cache-from: type=gha,scope=sandbox-node
+          cache-to: type=gha,mode=max,scope=sandbox-node
+      - name: Сборка образа build-tools
+        uses: docker/build-push-action@v6
+        with:
+          context: sandbox
+          file: sandbox/Dockerfile.build-tools
+          tags: agentos-sandbox:build-tools
+          load: true
+          push: false
+          cache-from: type=gha,scope=sandbox-build-tools
+          cache-to: type=gha,mode=max,scope=sandbox-build-tools
+      - name: Сборка образа .NET
+        uses: docker/build-push-action@v6
+        with:
+          context: sandbox
+          file: sandbox/Dockerfile.dotnet
+          tags: agentos-sandbox:dotnet
+          load: true
+          push: false
+          cache-from: type=gha,scope=sandbox-dotnet
+          cache-to: type=gha,mode=max,scope=sandbox-dotnet
+      - name: Сборка образа 3D
+        uses: docker/build-push-action@v6
+        with:
+          context: sandbox
+          file: sandbox/Dockerfile.3d
+          tags: agentos-sandbox:3d
+          load: true
+          push: false
+          cache-from: type=gha,scope=sandbox-3d
+          cache-to: type=gha,mode=max,scope=sandbox-3d
+      - name: Освободить место после сборки образов
+        run: |
+          set -o pipefail
+          df -h | tee ci-logs/disk-before.txt
+          docker buildx prune --all --force | tee ci-logs/buildx-prune.txt
+          docker system df | tee ci-logs/docker-disk.txt
+          df -h | tee ci-logs/disk-after.txt
+          df -i | tee ci-logs/inodes-after.txt
+      - name: Проверка всех образов
+        run: |
+          set -o pipefail
+          agentos sandbox check --all 2>&1 | tee ci-logs/sandbox-check.log
+      - name: Интеграционные тесты Docker
+        run: |
+          set -o pipefail
+          pytest -q -m docker integration_tests -p no:randomly 2>&1 | tee ci-logs/docker-pytest.log
+      - name: Загрузка логов при ошибке
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sandbox-ci-logs
+          path: ci-logs/
+          if-no-files-found: warn

@@ -1,0 +1,22 @@
+name: archive_reader
+version: 0.1.0
+description: Читать zip, tar и 7z архивы, список файлов и текстовое содержимое
+input_schema:
+  type: object
+  properties:
+    path:
+      type: string
+  required:
+  - path
+output_schema:
+  type: object
+rights:
+  network: false
+  files:
+  - $path
+limits:
+  timeout_s: 300
+  max_output_kb: 256
+status: experimental
+verified_sha256: 9b66a89461efa9599c810ea1286aba7df8c5b6534ad9b14f796f521230ae119d
+verified_version: 0.1.0

@@ -1,0 +1,1 @@
+В библиотеке `Kata` создайте статический класс `Kata.RunLength`: `string Encode(string text)` ("aaabcc" → "3a1b2c", пустая строка → пустая) и `string Decode(string encoded)` (обратное; некорректный ввод, например "a3" или "3", — `FormatException`). `null` — `ArgumentNullException`. Символы — не цифры. Добавьте тесты xUnit.

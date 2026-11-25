@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# agentos-unity-check [папка]: компиляция Unity-скриптов без Unity.
+#
+# Скрипты из Assets/ (кроме папок Editor/ и Tests/) собираются как библиотека
+# netstandard2.1 с C# 9 против ссылочных сборок: каталог Unity человека,
+# смонтированный только для чтения в /unity-managed, или упрощённые заглушки
+# Agent-OS. Unity не запускается: поведение игры не проверяется.
+set -uo pipefail
+
+source_dir="${1:-/work}"
+copy="/tmp/agentos-unity-src"
+build="/tmp/agentos-unity-build"
+rm -rf "$copy" "$build" && mkdir -p "$copy" "$build"
+
+if [ ! -d "$source_dir/Assets" ]; then
+  echo "AGENTOS-UNITY: error=no-assets В проекте нет папки Assets/."
+  exit 2
+fi
+tar -C "$source_dir" --exclude=Library --exclude=Temp --exclude=obj -cf - Assets | tar -C "$copy" -xf - || exit 2
+
+if compgen -G "/unity-managed/*.dll" > /dev/null; then
+  refs="/unity-managed"
+  echo "AGENTOS-UNITY: references=unity"
+  echo "AGENTOS-UNITY: Источник ссылок: каталог Unity человека (unity.managed_path, только чтение). Поведение в игре не проверялось."
+else
+  refs="/opt/agentos/unity/stubs"
+  echo "AGENTOS-UNITY: references=stubs"
+  echo "AGENTOS-UNITY: Источник ссылок: упрощённые заглушки UnityEngine Agent-OS. Поведение в игре не проверялось."
+fi
+
+total=$(find "$copy/Assets" -name '*.cs' -type f | wc -l)
+excluded=$(find "$copy/Assets" -name '*.cs' -type f \( -path '*/Editor/*' -o -path '*/Tests/*' \) | wc -l)
+scripts=$((total - excluded))
+echo "AGENTOS-UNITY: scripts=$scripts excluded=$excluded (папки Editor/ и Tests/ не компилируются)"
+if [ "$scripts" -eq 0 ]; then
+  echo "AGENTOS-UNITY: error=no-scripts В Assets/ нет скриптов .cs."
+  exit 2
+fi
+
+references=""
+for dll in "$refs"/*.dll; do
+  name="$(basename "$dll" .dll)"
+  references="$references    <Reference Include=\"$name\"><HintPath>$dll</HintPath><Private>false</Private></Reference>
+"
+done
+
+cat > "$build/UnityScripts.csproj" <<EOF
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9</LangVersion>
+    <Nullable>disable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>Assembly-CSharp</AssemblyName>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$copy/Assets/**/*.cs" Exclude="$copy/Assets/**/Editor/**;$copy/Assets/**/Tests/**" />
+  </ItemGroup>
+  <ItemGroup>
+$references  </ItemGroup>
+</Project>
+EOF
+
+cd "$build" || exit 2
+common=(-nologo -nodeReuse:false -maxcpucount:1 -p:UseSharedCompilation=false)
+if ! dotnet restore UnityScripts.csproj --configfile /opt/agentos/NuGet.Config "${common[@]}" > restore.log 2>&1; then
+  cat restore.log
+  echo "AGENTOS-UNITY: restore=failed"
+  exit 1
+fi
+dotnet build UnityScripts.csproj --no-restore -clp:NoSummary "${common[@]}"
+status=$?
+echo "AGENTOS-UNITY: compile=$([ $status -eq 0 ] && echo ok || echo failed)"
+exit $status

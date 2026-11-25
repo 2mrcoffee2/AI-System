@@ -1,0 +1,1 @@
+В библиотеке `Kata` создайте статический класс `Kata.WordCounter` с методом `public static IReadOnlyDictionary<string, int> Count(string text)`: слова — последовательности букв или цифр, без учёта регистра (ключи в нижнем регистре, инвариантная культура). `null` — `ArgumentNullException`. Добавьте тесты xUnit.

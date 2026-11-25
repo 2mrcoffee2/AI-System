@@ -1,0 +1,25 @@
+name: tree_search
+version: 0.1.0
+description: Искать регулярное выражение в большом дереве текстовых файлов
+input_schema:
+  type: object
+  properties:
+    path:
+      type: string
+    pattern:
+      type: string
+  required:
+  - path
+  - pattern
+output_schema:
+  type: object
+rights:
+  network: false
+  files:
+  - $path
+limits:
+  timeout_s: 300
+  max_output_kb: 256
+status: experimental
+verified_sha256: 9868635e83ca4055b93727498a9f7dd85816eb14234df24379d87ce80b2a0c5e
+verified_version: 0.1.0
