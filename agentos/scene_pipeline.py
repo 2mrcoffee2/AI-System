@@ -18,7 +18,9 @@ from .engine import TaskService
 from .model_manager import ModelManager
 from .router import AgentOSError
 from .scene_diagnostics import recorded_openscad_failure, scene_failure
+from .scene_source import SCAD_NAME, source_files
 from .scene_tools import InspectMeshArgs, RenderSceneArgs, SceneTools, openscad_command
+from .sync_fs import SyncFiles
 from .tools.base import ToolError
 from .tools.sandbox import DockerExecutor
 from .tools.workspace import Workspace
@@ -30,6 +32,7 @@ PHOTO_REVIEW_TOKEN_BUDGET = 3500
 UNASSESSABLE_PREVIEW = "Объект неразличим на превью"
 OPENSCAD_STACK = stacks.Stack("openscad", "OpenSCAD", tests="none", review="none")
 OPENSCAD_MESH = "_renders/model.stl"
+OPENSCAD_DIGEST = "_renders/model.scad.sha256"
 
 
 class SceneRequirements(BaseModel):
@@ -72,6 +75,7 @@ class SceneResult:
     geometry: dict | None = None
     checks: dict = field(default_factory=dict)
     failure: dict | None = None
+    source: bytes | None = None
 
 
 def vision_available(router) -> bool:
@@ -265,7 +269,8 @@ def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
         return DockerExecutor(work, "agentos-sandbox:3d", cfg.memory, cfg.cpus, False)
 
     scene = SceneTools(ws, executor(ws))
-    script = "model.scad" if backend == "openscad" else "model.py"
+    source_store = source_files(ws.root)
+    script = SCAD_NAME if backend == "openscad" else "model.py"
     feedback = ""
     manager = ModelManager(router)
     visual_ready = vision_available(router)
@@ -289,8 +294,10 @@ def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
             target = ws.resolve(OPENSCAD_MESH, writable=True)
             target.parent.mkdir(exist_ok=True)
             target.unlink(missing_ok=True)
-            verify = (f"rm -f {OPENSCAD_MESH} && " + openscad_command(script, OPENSCAD_MESH)
-                      + f" && test -s {OPENSCAD_MESH}")
+            ws.resolve(OPENSCAD_DIGEST, writable=True).unlink(missing_ok=True)
+            verify = (f"rm -f {OPENSCAD_MESH} {OPENSCAD_DIGEST} && sha256sum {script} > {OPENSCAD_DIGEST} && "
+                      + openscad_command(script, OPENSCAD_MESH)
+                      + f" && test -s {OPENSCAD_MESH} && sha256sum -c {OPENSCAD_DIGEST}")
             options.update(stack=OPENSCAD_STACK, criteria="OpenSCAD компилирует model.scad в непустой STL")
             if on_stage:
                 options["on_verify"] = lambda entering, attempt=attempt: on_stage("openscad_verify" if entering else "model", attempt)
@@ -330,10 +337,19 @@ def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
             return SceneResult("agent_failed", attempt, ws.root, None, None, status, failure=failure)
         stage = "render"
         geometry, checks = None, {}
+        source = None
         try:
             if on_stage:
                 on_stage("render", attempt)
-            mesh = (OPENSCAD_MESH if backend == "openscad" and ws.resolve(OPENSCAD_MESH).is_file()
+            if backend == "openscad":
+                source = source_store.read(SCAD_NAME)
+                if not source:
+                    raise ToolError("Исходник OpenSCAD отсутствует")
+                digest = SyncFiles(ws.root, 256, lambda _: False).read(OPENSCAD_DIGEST)
+                verified = digest == f"{hashlib.sha256(source).hexdigest()}  {SCAD_NAME}\n".encode("ascii")
+            else:
+                verified = False
+            mesh = (OPENSCAD_MESH if verified and ws.resolve(OPENSCAD_MESH).is_file()
                     else json.loads(scene.render(RenderSceneArgs(script=script, backend=backend, format="stl")))["path"])
             image = None
             try:
@@ -341,6 +357,8 @@ def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
             except ToolError:
                 if backend != "blender":
                     raise
+            if source is not None and source_store.read(SCAD_NAME) != source:
+                raise ToolError("Исходник OpenSCAD изменился во время рендера")
             stage = "geometry"
             if on_stage:
                 on_stage(stage, attempt)
@@ -392,9 +410,10 @@ def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
             mesh = image = None
         if not problems:
             if visual_ready:
-                return SceneResult("done", attempt, ws.root, mesh, image, "", geometry, checks)
+                return SceneResult("done", attempt, ws.root, mesh, image, "", geometry, checks, source=source)
             return SceneResult("geometry_only", attempt, ws.root, mesh, image,
-                               "Визуальная проверка не выполнена: установите qwen3-vl:4b", geometry, checks)
+                               "Визуальная проверка не выполнена: установите qwen3-vl:4b", geometry, checks,
+                               source=source)
         feedback = "; ".join(problems)
     return SceneResult("review_failed", max_attempts, ws.root, mesh, image, feedback, geometry, checks, failure)
 

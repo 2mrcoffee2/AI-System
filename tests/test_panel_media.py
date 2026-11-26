@@ -2,6 +2,7 @@
 
 import base64
 import time
+from hashlib import sha256
 from io import BytesIO
 
 import pytest
@@ -11,6 +12,9 @@ from PIL import Image
 from agentos.config import Config
 from agentos.panel import create_app
 from agentos.scene_pipeline import SceneResult
+from agentos.scene_tools import openscad_command
+from agentos.state import Store
+from agentos.tools import Snapshots, Workspace
 
 HEADERS = {"Authorization": "Bearer test-panel", "Host": "localhost"}
 
@@ -80,6 +84,7 @@ def finish(app, client, task):
     ("GET", "/images/gallery"), ("GET", "/images/trash"),
     ("GET", "/images/trash/task/thumbnail"), ("POST", "/images/trash/task/restore"),
     ("GET", "/media/task/image.png"), ("DELETE", "/media/task/image.png"),
+    ("GET", "/media/task/model.scad"),
     ("POST", "/media/task/save"), ("GET", "/status/roles"), ("GET", "/tasks/task/journal"),
 ])
 def test_media_routes_require_token_and_same_origin(panel, method, path):
@@ -182,6 +187,112 @@ def test_scene_preflight_and_export(panel, monkeypatch):
     assert stl.headers["content-type"] == "application/octet-stream"
     assert stl.content == b"solid test"
     assert client.get(f"/media/{task}/reference.png", headers=HEADERS).status_code == 404
+    assert result["source"] == {"status": "unavailable", "reason": "not_openscad"}
+    assert client.get(f"/media/{task}/model.scad", headers=HEADERS).status_code == 404
+
+
+def test_openscad_source_is_published_with_scene_and_scoped_to_project(panel, tmp_path, monkeypatch):
+    app, client = panel()
+    project(app, tmp_path)
+    worker = app.state.worker
+    target = tmp_path / "work"
+    with worker.store.connection() as db:
+        db.execute("INSERT INTO projects VALUES(?,?,?,?,?,?,?,0)",
+                   ("other", "other", r"D:\other", str(tmp_path / "other"), "mirror", "confidential", "now"))
+    monkeypatch.setattr(worker.media.managed, "root", lambda _: target)
+    monkeypatch.setattr("agentos.panel_media.installed_roles", lambda _: {"coder": True})
+    monkeypatch.setattr("agentos.panel_media.scene_image_available", lambda: True)
+    source = b"// byte fidelity\r\ncube(7);\r\n"
+
+    def build(requirements, router, data_dir, workspace, **options):
+        workspace.mkdir()
+        (workspace / "file.stl").write_bytes(b"solid test")
+        (workspace / "file.png").write_bytes(bitmap())
+        return SceneResult("done", 2, workspace, "file.stl", "file.png", "", source=source)
+
+    monkeypatch.setattr("agentos.panel_media.build_scene", build)
+    task = client.post("/scene/tasks", headers=HEADERS, json={
+        "prompt": "куб", "backend": "openscad", "project_id": "project",
+    }).json()["id"]
+    result = finish(app, client, task)["media_result"]
+    url = f"/media/{task}/model.scad"
+    digest = sha256(source).hexdigest()
+    assert result["files"] == ["model.stl", "preview.png", "model.scad"]
+    assert result["source"] == {"status": "available", "name": "model.scad",
+                                "download_url": url + "?project_id=project", "sha256": digest}
+    response = client.get(result["source"]["download_url"], headers=HEADERS)
+    assert response.status_code == 200
+    assert response.content == source
+    assert response.headers["content-type"] == "application/octet-stream"
+    assert response.headers["content-disposition"] == 'attachment; filename="model.scad"'
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["cache-control"] == "no-store"
+    assert client.get(url, headers=HEADERS).status_code == 404
+    assert client.get(url, headers=HEADERS, params={"project_id": "other"}).status_code == 404
+    assert not list((target / "3d").glob("*.part"))
+    assert client.get(f"/media/{task}/%2e%2e%2fmodel.scad", headers=HEADERS).status_code == 404
+    assert client.get(f"/media/{task}/model.py", headers=HEADERS).status_code == 404
+    assert client.get(f"/media/{task}/model.stl", headers=HEADERS).content == b"solid test"
+    preview = client.get(f"/media/{task}/preview.png", headers=HEADERS)
+    assert preview.status_code == 200
+    with Image.open(BytesIO(preview.content)) as image:
+        assert image.size == (12, 10) and image.getpixel((0, 0))[:3] == (0, 0, 128)
+    registered = worker.media.managed.entry(task, "model.scad")
+    copy = target / "3d" / registered["filename"]
+    assert copy.read_bytes() == source
+    canonical = worker.media.workspace(task).root / "model.scad"
+    canonical.unlink()
+    assert client.get(result["source"]["download_url"], headers=HEADERS).content == source
+    copy.write_bytes(b"changed")
+    canonical.symlink_to(copy)
+    assert client.get(result["source"]["download_url"], headers=HEADERS).status_code == 404
+    assert client.get(f"/tasks/{task}", headers=HEADERS).json()["media_result"]["source"]["status"] == "unavailable"
+
+
+@pytest.mark.parametrize("evidence", ["missing", "unverified", "verified", "modified", "symlink", "other_attempt"])
+def test_legacy_openscad_source_requires_matching_verified_snapshot(panel, evidence):
+    app, client = panel()
+    worker = app.state.worker
+    with worker.store.connection() as db:
+        task = worker.store.insert_task(db, "куб", "", None, "scene")
+        db.execute("UPDATE tasks SET status='done' WHERE id=?", (task,))
+    media = worker.media
+    media.event(task, "media_result", {"status": "done", "backend": "openscad",
+                                      "attempts": 1, "files": ["model.stl", "preview.png"]})
+    run = worker.data_dir / "runs" / task
+    source = b"cube(2);\r\n"
+    if evidence == "unverified":
+        (Workspace(run / "scene-work").root / "model.scad").write_bytes(source)
+    elif evidence != "missing":
+        child_store = Store(run / "scene-state" / "state.sqlite")
+        child = child_store.create("куб")
+        with child_store.connection() as db:
+            db.execute("UPDATE tasks SET status='done' WHERE id=?", (child,))
+        mesh = "_renders/model.stl"
+        command = f"rm -f {mesh} && {openscad_command('model.scad', mesh)} && test -s {mesh}"
+        action = child_store.begin_action(child, {"stage": "verify", "command": command})
+        child_store.finish_action(action, {"exit_code": 0, "timed_out": False})
+        check_attempt = 2 if evidence == "other_attempt" else 1
+        media.event(task, "scene_script", {"status": "ok", "attempt": check_attempt, "child_id": child})
+        work = Workspace(run / "scene-work")
+        path = work.root / "model.scad"
+        path.write_bytes(source)
+        Snapshots(work, run / "scene-state" / "runs" / child / "snapshots.git").snapshot("компиляция")
+        if evidence == "modified":
+            path.write_bytes(b"cube(3);")
+        elif evidence == "symlink":
+            target = run / "different.scad"
+            target.write_bytes(source)
+            path.unlink()
+            path.symlink_to(target)
+    result = client.get(f"/tasks/{task}", headers=HEADERS).json()["media_result"]
+    response = client.get(f"/media/{task}/model.scad", headers=HEADERS)
+    if evidence == "verified":
+        assert result["source"]["status"] == "available"
+        assert response.content == source
+    else:
+        assert result["source"] == {"status": "unavailable", "reason": "source_not_verified"}
+        assert response.status_code == 404
 
 
 def test_image_artifact_can_be_saved_downloaded_and_deleted(panel, tmp_path, monkeypatch):

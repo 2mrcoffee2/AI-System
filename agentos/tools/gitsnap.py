@@ -101,6 +101,18 @@ class Snapshots:
             report = self._git("show", head + ":REPORT.md", output_limit=256_000)
         return {"diff": diff, "report": report}
 
+    def matches_file(self, relative: str, data: bytes) -> bool:
+        """Сверить байты обычного файла с последним сохранённым снимком."""
+        entry = self._git("ls-tree", "HEAD", "--", relative).strip().split()
+        if len(entry) != 4 or entry[:2] not in (["100644", "blob"], ["100755", "blob"]) or entry[3] != relative:
+            return False
+        algorithm = self._git("rev-parse", "--show-object-format").strip()
+        if algorithm not in {"sha1", "sha256"}:
+            return False
+        digest = hashlib.new(algorithm, f"blob {len(data)}\0".encode("ascii"))
+        digest.update(data)
+        return digest.hexdigest() == entry[2]
+
     def snapshot(self, label: str) -> str | None:
         """Коммит всех допустимых изменений; чужой .git не читается."""
         self.ensure_repo()

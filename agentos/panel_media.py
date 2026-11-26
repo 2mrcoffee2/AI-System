@@ -10,7 +10,7 @@ import uuid
 from contextlib import nullcontext, suppress
 from io import BytesIO
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -54,6 +54,7 @@ from .scene_pipeline import (
     hole_feedback,
     unavailable_checks,
 )
+from .scene_source import SCAD_NAME, legacy_scad, source_files
 from .tools.base import ToolError
 from .tools.workspace import Workspace
 
@@ -61,6 +62,7 @@ SCENE_IMAGE = stack_registry.get("3d").image
 EXPORT_LIMIT = 32_000_000
 ARTIFACT_TYPES = {
     "preview.png": "image/png", "image.png": "image/png", "model.stl": "application/octet-stream",
+    SCAD_NAME: "application/octet-stream",
 }
 # T19.10: параметры, которые подставляются из истории (seed — нет: история даёт новый кадр).
 HISTORY_FIELDS = ("checkpoint", "workflow", "negative_prompt", "width", "height", "steps", "sampler", "cfg", "preset")
@@ -528,6 +530,11 @@ class PanelMedia:
             with artifacts.open_file(name, "wb") as stream:
                 stream.write(data)
             files.append(name)
+        source = {}
+        if job["backend"] == "openscad" and result.status in {"done", "geometry_only"} and result.source:
+            source_files(artifacts.root).write(SCAD_NAME, result.source)
+            files.append(SCAD_NAME)
+            source["source_sha256"] = hashlib.sha256(result.source).hexdigest()
         geometry = result.geometry or {}
         return {"status": result.status, "attempts": result.attempts, "files": files,
                 "backend": job["backend"], "visual_review": result.checks.get("vision", {}).get("status") == "ok",
@@ -540,7 +547,7 @@ class PanelMedia:
                 if (requirements.hole_count is not None or requirements.hole_diameter_mm is not None
                     or requirements.hole_diameters_mm) else None,
                 "feedback": result.failure["reason"] if result.failure else result.feedback,
-                "failure": result.failure}
+                "failure": result.failure, **source}
 
     def event(self, task_id, component, payload):
         with self.worker.store.connection() as db:
@@ -550,6 +557,52 @@ class PanelMedia:
         return self.latest(task_id, "media_result")
 
     def scene_result(self, task):
+        result = self._scene_result(task)
+        if result is None:
+            return None
+        files = [name for name in result.get("files", ()) if name != SCAD_NAME]
+        reason = "not_openscad" if result.get("backend") != "openscad" else "not_completed"
+        source = {"status": "unavailable", "reason": reason}
+        if self.completed_openscad(task, result):
+            data = self.read_scad(task, result)
+            source = {"status": "unavailable", "reason": "source_not_verified"}
+            if data:
+                url = f'/media/{task["id"]}/{SCAD_NAME}'
+                if task["project_id"] is not None:
+                    url += "?" + urlencode({"project_id": task["project_id"]})
+                files.append(SCAD_NAME)
+                source = {"status": "available", "name": SCAD_NAME, "download_url": url,
+                          "sha256": hashlib.sha256(data).hexdigest()}
+        return {**result, "files": files, "source": source}
+
+    @staticmethod
+    def completed_openscad(task, result) -> bool:
+        return (task["kind"] == "scene" and task["status"] in {"done", "failed"} and result is not None
+                and result.get("status") in {"done", "geometry_only"} and result.get("backend") == "openscad")
+
+    def read_scad(self, task, result):
+        if not self.completed_openscad(task, result):
+            return None
+        task_id = task["id"]
+        run = self.worker.data_dir / "runs" / task_id
+        digest = result.get("source_sha256")
+        if SCAD_NAME not in result.get("files", ()) and digest is None:
+            return legacy_scad(run, result, self.latest(task_id, "scene_script") or {})
+        if not digest or SCAD_NAME not in result.get("files", ()):
+            return None
+        with suppress(OSError, ToolError, ValueError):
+            data = source_files(run / "media").read(SCAD_NAME)
+            if data and hashlib.sha256(data).hexdigest() == digest:
+                return data
+        with suppress(OSError, ProjectPathError):
+            entry = self.managed.entry(task_id, SCAD_NAME)
+            if entry and entry["ready"] and entry["digest"] == digest:
+                data = self.managed.read(entry, EXPORT_LIMIT)
+                if data and hashlib.sha256(data).hexdigest() == digest:
+                    return data
+        return None
+
+    def _scene_result(self, task):
         """Добавить диагностику архивной задачи при чтении, сохранив исходные события."""
         task_id = task["id"]
         result = self.result(task_id)
@@ -670,6 +723,17 @@ class PanelMedia:
             paths = {}
             for name in result.get("files", ()):
                 if name not in ARTIFACT_TYPES or (task["kind"] == "image") != (name == "image.png"):
+                    continue
+                if name == SCAD_NAME:
+                    if result.get("backend") != "openscad" or not result.get("source_sha256"):
+                        raise ValueError("Исходник не соответствует результату OpenSCAD")
+                    data = source_files(self.worker.data_dir / "runs" / task["id"] / "media").read(name)
+                    if not data:
+                        paths[name] = self.managed.registered_path(task["id"], windows_path, name)
+                        continue
+                    if hashlib.sha256(data).hexdigest() != result["source_sha256"]:
+                        raise ValueError("Исходник не соответствует результату OpenSCAD")
+                    paths[name] = self.managed.publish(task["id"], windows_path, name, data)
                     continue
                 try:
                     with self.workspace(task["id"]).open_file(name, "rb") as stream:
@@ -954,10 +1018,16 @@ def media_routes(worker, authorize):
             "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
 
     @routes.get("/media/{task_id}/{name}")
-    def download(task_id: str, name: str):
+    def download(task_id: str, name: str, project_id: str | None = None):
         try:
-            media.artifact(task_id, name)
-            content = media.read_artifact(task_id, name, EXPORT_LIMIT)
+            if name == SCAD_NAME:
+                task = worker.store.task(task_id)
+                content = media.read_scad(task, media.result(task_id)) if task["project_id"] == project_id else None
+                if not content:
+                    raise KeyError(name)
+            else:
+                media.artifact(task_id, name)
+                content = media.read_artifact(task_id, name, EXPORT_LIMIT)
         except (KeyError, OSError, ToolError, ProjectPathError) as error:
             raise HTTPException(404, "Файл результата недоступен") from error
         if len(content) > EXPORT_LIMIT:

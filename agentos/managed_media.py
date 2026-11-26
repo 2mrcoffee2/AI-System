@@ -51,7 +51,7 @@ class ManagedMedia:
 
     @staticmethod
     def info(directory, filename):
-        if not re.fullmatch(r"(?:\.)?agentos-[0-9a-f]{32}-[0-9a-f]{12}-(?:image\.png|preview\.png|model\.stl)(?:\.part)?", filename):
+        if not re.fullmatch(r"(?:\.)?agentos-[0-9a-f]{32}-[0-9a-f]{12}-(?:image\.png|preview\.png|model\.(?:stl|scad))(?:\.part)?", filename):
             raise OSError("Недопустимое имя управляемого файла")
         try:
             value = os.stat(filename, dir_fd=directory, follow_symlinks=False)

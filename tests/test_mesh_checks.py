@@ -1,6 +1,7 @@
 """T19.11: проверки 3D по отчётам, записанным в контейнере на эталонных сетках (tests/data/meshes)."""
 
 import json
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -106,7 +107,8 @@ def test_build_scene_reports_checks_and_unavailable_vision(tmp_path, monkeypatch
         def __init__(self, router, data_dir):
             self.store = SimpleNamespace(task=lambda _task: {"status": "done"})
 
-        def run(self, *args, **kwargs):
+        def run(self, *args, workspace, **kwargs):
+            (workspace / "model.scad").write_bytes(b"cube(1);\n")
             return "t"
 
     monkeypatch.setattr(scene_pipeline.SceneTools, "render",
@@ -269,10 +271,12 @@ def test_control_preview_uses_only_exported_mesh_in_docker(tmp_path):
     assert SceneTools(ws, Recorder(ws, "agentos-sandbox:3d")).preview_mesh("part.stl") == "_renders/mesh-preview.png"
 
 
-def test_openscad_compilation_is_reused_as_scene_mesh(tmp_path, monkeypatch):
+@pytest.mark.parametrize("stale_digest", [False, True])
+def test_openscad_compilation_is_reused_only_for_matching_source(tmp_path, monkeypatch, stale_digest):
     monkeypatch.setattr(scene_pipeline.ModelManager, "switch", lambda *_: None)
     router = SimpleNamespace(cfg=SimpleNamespace(sandbox=SimpleNamespace(memory="1g", cpus=1), roles={}))
     calls = []
+    source = b"// bytes\r\ncube(1);\r\n"
 
     class Service:
         def __init__(self, *_):
@@ -283,21 +287,28 @@ def test_openscad_compilation_is_reused_as_scene_mesh(tmp_path, monkeypatch):
             assert stack.name == "openscad" and criteria
             assert not options["executor_factory"](Workspace(workspace)).allow_network
             (workspace / "_renders/model.stl").write_bytes(b"compiled mesh")
+            (workspace / "model.scad").write_bytes(source)
+            digest = sha256(b"old" if stale_digest else source).hexdigest()
+            (workspace / scene_pipeline.OPENSCAD_DIGEST).write_text(f"{digest}  model.scad\n", encoding="ascii")
             return "test-child"
 
-    def render(_scene, args):
+    def render(scene, args):
         calls.append(args.format)
-        return json.dumps({"path": "_renders/model.png"})
+        assert (scene.ws.root / args.script).read_bytes() == source
+        if args.format == "stl":
+            (scene.ws.root / "_renders/model.stl").write_bytes(b"recompiled mesh")
+        return json.dumps({"path": f"_renders/model.{args.format}"})
 
     def inspect(scene, args):
-        assert scene.ws.resolve(args.path).read_bytes() == b"compiled mesh"
+        assert scene.ws.resolve(args.path).read_bytes() == (b"recompiled mesh" if stale_digest else b"compiled mesh")
         return json.dumps(report("plate_two_holes"))
 
     monkeypatch.setattr(scene_pipeline.SceneTools, "render", render)
     monkeypatch.setattr(scene_pipeline.SceneTools, "inspect", inspect)
     result = build_scene(need(), router, tmp_path / "db", tmp_path / "work", service_factory=Service)
     assert result.status == "geometry_only" and result.mesh == "_renders/model.stl"
-    assert calls == ["png"]
+    assert calls == (["stl", "png"] if stale_digest else ["png"])
+    assert result.source == source
 
 
 def test_photo_review_requires_matching_arrangement_and_proportions(tmp_path):
@@ -358,13 +369,15 @@ def test_openscad_keeps_candidate_without_regeneration_on_vision_error(tmp_path,
 
         def run(self, _request, *, workspace, **_options):
             attempts.append(workspace)
+            (workspace / "model.scad").write_bytes(b"cube(1);\n")
             (workspace / "_renders/model.stl").touch()
             return "test-child"
 
     def fail_review(*_args):
         raise StructuredOutputError("Модель остановилась до ответа")
 
-    monkeypatch.setattr(scene_pipeline.SceneTools, "render", lambda *_: '{"path": "_renders/model.png"}')
+    monkeypatch.setattr(scene_pipeline.SceneTools, "render",
+                        lambda _, args: json.dumps({"path": f"_renders/model.{args.format}"}))
     monkeypatch.setattr(scene_pipeline.SceneTools, "inspect", lambda *_: json.dumps(report("plate_two_holes")))
     monkeypatch.setattr(scene_pipeline, "assess_preview", fail_review)
     result = build_scene(need(), router, tmp_path / "db", tmp_path / "work", service_factory=Service,
@@ -374,4 +387,5 @@ def test_openscad_keeps_candidate_without_regeneration_on_vision_error(tmp_path,
         "review_failed", "_renders/model.stl", "_renders/model.png")
     assert result.failure["stage"] == "vision"
     assert result.checks["vision"]["status"] == "unavailable"
+    assert result.source is None
     assert checks[-1] == ("visual", 1, result.checks["vision"])
