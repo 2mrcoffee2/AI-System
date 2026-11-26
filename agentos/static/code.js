@@ -595,6 +595,12 @@ function renderSync() {
 
 const TABS = [['report', 'Отчёт'], ['files', 'Файлы'], ['journal', 'Журнал'], ['chat', 'Диалог']];
 
+export function openStudioTab(name) {
+  tab = name;
+  recordDraft("code");
+  renderTabs();
+}
+
 function renderTabs() {
   const bar = el('div', {class: 'tabs', role: 'tablist', 'aria-label': 'Результаты задачи'});
   for (const [key, label] of TABS) {

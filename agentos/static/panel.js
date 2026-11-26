@@ -11,6 +11,7 @@ import * as system from './system.js';
 import {projectDrafts} from './project-drafts.js';
 import {mountComposer} from './composer.js';
 import {mountTaskFeed} from './task-feed.js';
+import {mountWorkspaces, hasWorkspace, refreshShell} from "./workspaces.js";
 
 export const state = {
   token: '', connected: false, offline: false, projects: [], projectId: null,
@@ -242,6 +243,7 @@ function setBanner(node) { banners().replaceChildren(...(node ? [node] : [])); }
 function goOffline() {
   if (state.offline) return;
   state.offline = true; state.connected = false;
+  refreshShell();
   setBanner(el('div', {class: 'banner error', role: 'alert'},
     el('div', {class: 'banner-text'},
       el('strong', {text: 'Нет связи с панелью. '}),
@@ -364,6 +366,7 @@ function renderInvite() {
 function renderTopbar() {
   const project = currentProject();
   document.getElementById('project-title').textContent = project ? project.name : state.projectId === null ? 'Без проекта' : 'Проект не выбран';
+  refreshShell();
   document.getElementById('project-path').textContent = project
     ? project.windows_path
     : 'временная папка задачи в WSL';
@@ -482,7 +485,7 @@ export async function refreshQueue() {
       + ((counts.queued || 0) + (counts.blocked || 0)) + ' в очереди';
   } catch (error) {
     text.textContent = error.status === 404 ? 'Сведения об очереди недоступны' : 'Очередь недоступна';
-  }
+  } finally { refreshShell(); }
 }
 
 function openHistory() {
@@ -643,6 +646,19 @@ async function changeProjectView() {
 }
 
 export function setSection(name) {
+  if (hasWorkspace(name)) {
+    if (state.view === "section") recordDraft(state.section);
+    closeSystemView();
+    state.view = "workspace";
+    document.getElementById("project-overview").hidden = true;
+    document.getElementById("overview-button").setAttribute("aria-pressed", "false");
+    for (const root of Object.values(roots)) { root.form.hidden = true; root.work.hidden = true; }
+    sessionStorage.setItem("agentos-v3-workspace", name);
+    document.getElementById("feed").scrollTo(0, 0);
+    closeRail();
+    emit("section", name);
+    return;
+  }
   if (!sections[name]) return;
   const changed = name !== state.section;
   if (changed && state.view === 'section') recordDraft(state.section);
@@ -651,6 +667,7 @@ export function setSection(name) {
   document.getElementById('project-overview').hidden = true;
   document.getElementById('overview-button').setAttribute('aria-pressed', 'false');
   sessionStorage.setItem('agentos-section', name);
+  sessionStorage.removeItem("agentos-v3-workspace");
   for (const [key, root] of Object.entries(roots)) {
     root.form.hidden = key !== name;
     root.work.hidden = key !== name;
@@ -737,6 +754,24 @@ function boot() {
   mountOverview(form, work);
   mountComposer(form, roots);
   mountTaskFeed(document.getElementById('task-feed'), () => code.draftSelection().taskId);
+  mountWorkspaces(work, {
+    select: name => { closeRail(); setSection(name); },
+    rail: () => document.body.classList.contains("rail-open") ? closeRail() : openRail(),
+    chat: () => code.openStudioTab("chat"),
+    agent: () => { document.querySelector('#section-switch [data-section="auto"]')?.click(); code.openStudioTab("report"); },
+    code: () => { document.querySelector('#section-switch [data-section="code"]')?.click(); code.openStudioTab("report"); },
+    imageForm: () => document.getElementById("image-prompt")?.focus(),
+    gallery: () => document.getElementById("gallery-title")?.scrollIntoView({block:"nearest"}),
+    trash: image.openProjectTrash, sceneForm: () => document.getElementById("scene-prompt")?.focus(),
+    sceneHistory: openHistory,
+    imageBatch: () => document.getElementById("image-prompt")?.form.dispatchEvent(new Event("agentos-composer-options")),
+    parametric: () => {
+      const engine = document.getElementById("scene-backend");
+      engine.value = "openscad";
+      engine.dispatchEvent(new Event("change", {bubbles:true}));
+      document.getElementById("scene-prompt").form.dispatchEvent(new Event("agentos-composer-options"));
+    },
+  });
 
   document.getElementById('system-summary').addEventListener('click', () => system.openSystem());
   document.getElementById('open-settings').addEventListener('click', () => system.openSettings());
@@ -755,7 +790,7 @@ function boot() {
   document.addEventListener('keydown', event => { if (event.key === 'Escape') closeRail(); });
 
   const section = sessionStorage.getItem('agentos-section');
-  setSection(sections[section] ? section : 'code');
+  setSection(sessionStorage.getItem("agentos-v3-workspace") || (sections[section] ? section : "code"));
   setInterval(() => { if (state.connected) refreshQueue(); }, 4000);
   setInterval(async () => {
     if (!state.connected) return;

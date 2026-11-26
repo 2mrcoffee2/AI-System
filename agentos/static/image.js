@@ -522,7 +522,7 @@ function renderGallery() {
   const trash = el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Корзина',
     'aria-expanded': String(!ui.trash.hidden), onclick: () => {
       if (!ui.trash.hidden) closeTrash();
-      else { ui.trash.hidden = false; loadTrash(); }
+      else openProjectTrash();
       trash.setAttribute('aria-expanded', String(!ui.trash.hidden));
     }});
   const head = el('div', {class: 'card-head gallery-head'}, title, el('div', {class: 'actions'}, count, trash));
@@ -686,6 +686,12 @@ async function openImage(item) {
     document.body.append(dialog);
     dialog.showModal();
   } catch (error) { showError(error); }
+}
+
+export function openProjectTrash() {
+  ui.trash.hidden = false;
+  void loadTrash();
+  ui.trash.scrollIntoView({block:"nearest"});
 }
 
 function closeTrash() {

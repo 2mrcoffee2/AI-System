@@ -8,10 +8,18 @@
 <link rel="stylesheet" href="/static/panel-fonts.css">
 <link rel="stylesheet" href="/static/panel.css">
 <link rel="stylesheet" href="/static/panel-ui.css">
+<link rel="stylesheet" href="/static/panel-v3.css">
 <script type="module" src="/static/panel.js"></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Перейти к рабочей области</a>
+<header class="v3-top" aria-label="Панель AgentOS">
+  <button type="button" id="v3-nav-toggle" class="icon-btn" aria-label="Свернуть или открыть навигацию" aria-controls="rail" aria-expanded="true">☰</button>
+  <span class="v3-wordmark"><i aria-hidden="true"></i>AgentOS</span>
+  <span id="v3-top-project"></span>
+  <div id="activity" class="activity"></div>
+  <button type="button" id="v3-context-toggle" class="icon-btn" aria-label="Контекстная панель" aria-controls="v3-context" aria-expanded="false">☷</button>
+</header>
 <div class="app">
   <aside class="rail" id="rail" aria-label="Проекты и система">
     <div class="brand">
@@ -31,6 +39,7 @@
       <button type="button" id="system-summary" class="system-summary"><span class="dot idle"></span><span><strong>Система</strong><small>Проверяем сервисы…</small></span></button>
       <button type="button" id="open-settings" class="btn btn-outline">Настройки</button>
     </section>
+    <nav class="v3-nav" id="v3-nav" aria-label="Рабочие пространства"></nav>
   </aside>
   <div class="backdrop" id="backdrop" hidden></div>
   <div class="main-wrap">
@@ -40,7 +49,6 @@
         <div class="project-title" id="project-title">Проект не выбран</div>
         <div class="mono small muted" id="project-path"></div>
       </div>
-      <div id="activity" class="activity"></div>
       <div class="pill pill-outline" id="privacy-pill">Закрытый · облако выключено</div>
     </header>
     <div id="banners" class="banners"></div>
@@ -56,7 +64,11 @@
       </div>
     </main>
   </div>
+  <aside id="v3-context" class="v3-context" aria-label="Контекст рабочего пространства" hidden></aside>
 </div>
+<footer class="v3-status" aria-label="Состояние системы">
+  <span id="v3-connection">Подключение…</span><span id="v3-services"></span><span id="v3-queue-status"></span>
+</footer>
 <dialog id="settings-dialog" class="dialog settings-dialog" aria-labelledby="settings-dialog-title">
   <div class="settings-head">
     <h2 id="settings-dialog-title">Настройки</h2>

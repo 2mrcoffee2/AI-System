@@ -183,7 +183,7 @@ export function mountComposer(root, sectionRoots) {
     render(name);
   });
   on('project', () => { for (const name of Object.keys(forms)) showOptions(name, false); });
-  narrow.addEventListener('change', () => render(state.section));
+  narrow.addEventListener('change', () => render(state.view === 'workspace' ? '' : state.section));
   document.addEventListener('pointerdown', event => {
     if (!root.contains(event.target)) showOptions(state.section, false);
   });

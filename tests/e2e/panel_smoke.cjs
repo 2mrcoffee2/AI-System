@@ -619,7 +619,7 @@ async function main() {
   w.sceneVision = true;
   await page.getByRole('button', {name: 'Код', exact: true}).click();
   await page.getByRole('button', {name: '3D', exact: true}).click();
-  await page.waitForFunction(() => !document.querySelector('#scene-reference').disabled);
+  await page.locator("#scene-reference:enabled").waitFor({state:"attached"});
   const dropPhoto = (name, type) => page.locator('#scene-prompt').evaluate((target, file) => {
     const dataTransfer = new DataTransfer();
     dataTransfer.items.add(new File([new Uint8Array(file.bytes)], file.name, {type: file.type}));
@@ -648,7 +648,7 @@ async function main() {
   await previewButton.click();
   const preview = page.locator('.preview-dialog');
   await preview.getByRole('img').waitFor();
-  await page.waitForFunction(() => document.querySelector('.preview-dialog img').naturalWidth > 0);
+  await page.locator(".preview-dialog img").evaluate(img => img.decode());
   await page.keyboard.press('Escape');
   await preview.waitFor({state: 'detached'});
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', {name: 'Скачать PNG'}).click()]);
@@ -805,6 +805,42 @@ async function main() {
   check(await page.evaluate(() => document.body.classList.contains('rail-open')), 'на узком экране «Проекты» открывает меню');
   await page.keyboard.press('Escape');
   check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'нет горизонтальной прокрутки на 390 px');
+  await page.setViewportSize({width:1440,height:900});
+  await page.locator("#v3-nav [data-workspace=video]").click();
+  await page.getByRole("heading", {name:"Video Studio",exact:true}).waitFor();
+  check(await page.locator(".v3-screen:not([hidden]) .v3-tab").count() === 8, "Video Studio показывает восемь вкладок");
+  await page.getByRole("button", {name:"Умная нарезка",exact:true}).click();
+  check(await page.getByText("Нужны FFmpeg, FFprobe и транскрипция ASR.",{exact:true}).isVisible(), "видео сообщает конкретную зависимость");
+  if (!await page.locator("#v3-context").isVisible()) await page.locator("#v3-context-toggle").click();
+  await page.reload();
+  await page.getByRole("heading", {name:"Video Studio",exact:true}).waitFor();
+  check(await page.locator("#v3-context").isVisible(), "раздел и контекстная панель восстановлены после F5");
+  await page.locator("#v3-context-toggle").click();
+  for (const [width,height] of [[1920,1080],[1440,900],[1280,720],[390,844]]) {
+    await page.setViewportSize({width,height});
+    check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "каркас без общей прокрутки при " + width);
+  }
+  await page.locator("#v3-nav-toggle").click();
+  await page.locator("#v3-nav [data-workspace=models]").click();
+  await page.getByRole("heading",{name:"Менеджер моделей",exact:true}).waitFor();
+  check(await page.locator("#v3-nav-toggle").getAttribute("aria-expanded") === "false", "переход на мобильном закрывает навигацию");
+  await page.setViewportSize({width:1440,height:900});
+  await choose(/game-assets/, "game-assets");
+  let allowOldFiles, oldFilesRequested;
+  const oldFilesGate = new Promise(resolve => { allowOldFiles = resolve; });
+  const oldFilesStarted = new Promise(resolve => { oldFilesRequested = resolve; });
+  await page.route("**/projects/game/files", async route => {
+    oldFilesRequested();
+    await oldFilesGate;
+    await json(route, {path:"",entries:["late-game-file.txt"]});
+  });
+  await page.locator("#v3-nav [data-workspace=materials]").click();
+  await oldFilesStarted;
+  await choose(/printer-parts/, "printer-parts");
+  await page.locator(".v3-content").getByText("README.md",{exact:true}).waitFor();
+  await Promise.all([page.waitForResponse(r => r.url().endsWith("/projects/game/files")), Promise.resolve().then(allowOldFiles)]);
+  check(await page.locator(".v3-content").getByText("late-game-file.txt",{exact:true}).count() === 0,
+    "поздний ответ библиотеки старого проекта проигнорирован");
   check(errors.length === 0, 'нет ошибок JS в консоли' + (errors.length ? ': ' + errors.join(' | ') : ''));
 
   if (screenshots) await allScreenshots(browser, w);
