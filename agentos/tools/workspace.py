@@ -19,9 +19,10 @@ def is_ignored_dir(name: str) -> bool:
 
 
 class Workspace:
-    def __init__(self, root: str | Path):
+    def __init__(self, root: str | Path, *, create: bool = True):
         self.root = Path(root).resolve()
-        self.root.mkdir(parents=True, exist_ok=True)
+        if create:
+            self.root.mkdir(parents=True, exist_ok=True)
 
     def resolve(self, rel: str, *, writable: bool = False) -> Path:
         """Отклонить абсолютные пути, переходы вверх, симлинки и секреты."""
