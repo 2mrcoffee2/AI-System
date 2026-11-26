@@ -21,6 +21,7 @@ export function mountComposer(root, sectionRoots) {
   const storedMode = sessionStorage.getItem('agentos-composer-mode');
   let auto = storedMode === 'auto' || (storedMode === null && !sessionStorage.getItem('agentos-section'));
   const narrow = matchMedia('(max-width: 620px)');
+  const sceneWide = matchMedia('(min-width: 900px)');
   function setAuto(value) {
     auto = value;
     sessionStorage.setItem('agentos-composer-mode', value ? 'auto' : 'manual');
@@ -181,13 +182,19 @@ export function mountComposer(root, sectionRoots) {
   on('section', name => {
     if (name && name !== 'code' && forms[name]) setAuto(false);
     render(name);
+    if (name === 'scene') showOptions('scene', sceneWide.matches);
   });
-  on('project', () => { for (const name of Object.keys(forms)) showOptions(name, false); });
+  on('project', () => { for (const name of Object.keys(forms)) showOptions(name, name === 'scene' && state.section === 'scene' && sceneWide.matches); });
+  sceneWide.addEventListener('change', () => {
+    if (state.section === 'scene') showOptions('scene', sceneWide.matches);
+  });
   narrow.addEventListener('change', () => render(state.view === 'workspace' ? '' : state.section));
   document.addEventListener('pointerdown', event => {
+    if (state.section === 'scene' && sceneWide.matches) return;
     if (!root.contains(event.target)) showOptions(state.section, false);
   });
   document.addEventListener('keydown', event => {
+    if (state.section === 'scene' && sceneWide.matches) return;
     const item = forms[state.section];
     if (event.key === 'Escape' && item && !item.options.hidden) {
       showOptions(state.section, false);

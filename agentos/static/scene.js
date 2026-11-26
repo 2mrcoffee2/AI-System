@@ -21,7 +21,8 @@ export function mount(form, work) {
   ui.viewerCard = el('section', {class: 'card', 'aria-labelledby': 'viewer-title'});
   ui.checksCard = el('section', {class: 'card', 'aria-labelledby': 'checks-title'});
   ui.bubble = el('p', {class: 'task-bubble', hidden: true});
-  work.append(ui.bubble, el('div', {class: 'scene-layout'}, ui.viewerCard, ui.checksCard));
+  work.append(ui.viewerCard, ui.bubble);
+  document.getElementById('scene-checks').append(ui.checksCard);
   buildForm();
   renderViewer();
   on('section', name => { if (name === 'scene') { loadCaps(); latest(); } else stop(); });
@@ -469,6 +470,13 @@ function renderChecks() {
     el('div', {class: 'card-head'}, el('h2', {class: 'card-title', id: 'checks-title', text: 'Проверки геометрии'}),
       task ? el('span', {class: 'card-sub', text: result?.backend || progress?.backend || ''}) : null),
     rows.length ? el('ul', {class: 'checks'}, rows) : el('p', {class: 'empty', text: 'Проверки появятся после создания модели.'}));
+  const files = result?.files || [];
+  document.dispatchEvent(new CustomEvent('agentos-scene-context', {detail: task ? {
+    id:task.id, status:statusLabel(task.status), backend:result?.backend || progress?.backend,
+    files:files.join(' · '), triangles:geometryInfo?.triangles,
+    dimensions:geometryInfo?.size.map(value => value.toFixed(1)).join(' × ') || null,
+    stage:STAGES[task.current_action?.stage],
+  } : null}));
 }
 
 async function download(name) {

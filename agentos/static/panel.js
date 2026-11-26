@@ -646,9 +646,9 @@ async function changeProjectView() {
 }
 
 export function setSection(name) {
+  if (name === 'settings' && state.view !== 'workspace') settingsReturnSection = state.section;
   if (hasWorkspace(name)) {
     if (state.view === "section") recordDraft(state.section);
-    closeSystemView();
     state.view = "workspace";
     document.getElementById("project-overview").hidden = true;
     document.getElementById("overview-button").setAttribute("aria-pressed", "false");
@@ -672,7 +672,6 @@ export function setSection(name) {
     root.form.hidden = key !== name;
     root.work.hidden = key !== name;
   }
-  closeSystemView();
   if (changed) document.getElementById('feed').scrollTo(0, scrollPositions[name] || 0);
   emit('section', name);
 }
@@ -681,30 +680,30 @@ export function showOverviewView() {
   if (state.view === 'section') recordDraft(state.section);
   state.view = 'overview';
   for (const root of Object.values(roots)) { root.form.hidden = true; root.work.hidden = true; }
-  closeSystemView();
   document.getElementById('project-overview').hidden = false;
   document.getElementById('overview-button').setAttribute('aria-pressed', 'true');
   emit('section', 'overview');
 }
 
-let settingsReturnView = 'section';
+let settingsReturnSection = 'code';
 export function showSystemView() {
-  const dialog = document.getElementById('settings-dialog');
-  closeRail();
-  if (!dialog.open) {
-    if (state.view === 'section') recordDraft(state.section);
-    settingsReturnView = state.view;
-    dialog.showModal();
-  }
-  state.view = 'system';
+  if (document.getElementById('settings-view').hidden) setSection('settings');
 }
-export function closeSystemView() { document.getElementById('settings-dialog').close(); }
+export function closeSystemView() { setSection(settingsReturnSection); }
 
 function openRail() {
   document.body.classList.add('rail-open');
   document.getElementById('backdrop').hidden = false;
   document.getElementById('rail-open').setAttribute('aria-expanded', 'true');
   document.querySelector('#project-list button')?.focus();
+}
+
+function focusProjects() {
+  if (matchMedia('(max-width:899.98px)').matches) openRail();
+  else {
+    if (document.body.classList.contains('v3-nav-collapsed')) document.getElementById('v3-nav-toggle').click();
+    document.querySelector('#project-list [aria-current="true"], #project-list button')?.focus();
+  }
 }
 function closeRail() {
   if (!document.body.classList.contains('rail-open')) return;
@@ -762,8 +761,10 @@ function boot() {
     code: () => { document.querySelector('#section-switch [data-section="code"]')?.click(); code.openStudioTab("report"); },
     imageForm: () => document.getElementById("image-prompt")?.focus(),
     gallery: () => document.getElementById("gallery-title")?.scrollIntoView({block:"nearest"}),
-    trash: image.openProjectTrash, sceneForm: () => document.getElementById("scene-prompt")?.focus(),
+    trash: image.openProjectTrash,
     sceneHistory: openHistory,
+    studioHistory: openHistory,
+    newStudioTask: code.newStudioTask,
     imageBatch: () => document.getElementById("image-prompt")?.form.dispatchEvent(new Event("agentos-composer-options")),
     parametric: () => {
       const engine = document.getElementById("scene-backend");
@@ -771,23 +772,35 @@ function boot() {
       engine.dispatchEvent(new Event("change", {bubbles:true}));
       document.getElementById("scene-prompt").form.dispatchEvent(new Event("agentos-composer-options"));
     },
+    ordinaryScene: () => {
+      const engine = document.getElementById('scene-backend');
+      if (!engine.querySelector('[value="blender"]').disabled) {
+        engine.value = 'blender';
+        engine.dispatchEvent(new Event('change', {bubbles:true}));
+      }
+      document.getElementById('scene-prompt').focus();
+    },
   });
 
   document.getElementById('system-summary').addEventListener('click', () => system.openSystem());
   document.getElementById('open-settings').addEventListener('click', () => system.openSettings());
-  document.getElementById('close-settings').addEventListener('click', closeSystemView);
-  document.getElementById('settings-dialog').addEventListener('close', () => {
-    if (state.view === 'system') state.view = settingsReturnView;
-  });
+  document.getElementById('v3-top-settings').addEventListener('click', () => system.openSettings());
+  document.getElementById('v3-top-model').addEventListener('click', () => setSection('models'));
+  document.getElementById('v3-top-project').addEventListener('click', focusProjects);
   document.getElementById('rail-open').append(icon('menu'));
   document.getElementById('new-project').prepend(icon('plus'));
   document.getElementById('open-settings').prepend(icon('gear'));
   document.getElementById('new-project').addEventListener('click', openProjectDialog);
   document.getElementById('open-history').addEventListener('click', openHistory);
+  on('studio-history-all', openHistory);
   document.getElementById('rail-open').addEventListener('click', openRail);
   document.getElementById('rail-close').addEventListener('click', closeRail);
   document.getElementById('backdrop').addEventListener('click', closeRail);
-  document.addEventListener('keydown', event => { if (event.key === 'Escape') closeRail(); });
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+    if (document.body.classList.contains('rail-open')) closeRail();
+    else if (!document.getElementById('settings-view').hidden) closeSystemView();
+  });
 
   const section = sessionStorage.getItem('agentos-section');
   setSection(sessionStorage.getItem("agentos-v3-workspace") || (sections[section] ? section : "code"));

@@ -8,12 +8,13 @@ import {confirmAction} from './dialog.js';
 const RAIL = ['ollama', 'docker', 'comfyui', 'image_3d', 'vision'];
 const STATE_TEXT = {ok: 'работает', warn: 'требует внимания', error: 'не готов', unknown: 'недоступно'};
 let root = null, rail = null, focusId = null, loading = null, statusTimer = null;
-let settingsTab = 'general';
+let settingsTab = 'privacy';
 const navButtons = [];
 const settingsPages = [
-  ['general', 'Общие', 'gear'], ['models', 'Модели', 'cube'], ['code', 'Код и проверка', 'code'],
-  ['scene', '3D-модели', 'cube'], ['image', 'Изображения', 'picture'],
-  ['privacy', 'Приватность и облако', 'lock'], ['system', 'Система', 'sliders'],
+  ['privacy', 'Безопасность и разрешения', 'lock'], ['keys', 'Ключи и бюджеты', 'lock'],
+  ['store', 'Хранилище', 'clip'], ['general', 'Уведомления и интерфейс', 'gear'], ['about', 'О программе', 'gear'],
+  ['models', 'Модели', 'cube'], ['code', 'Код и проверка', 'code'],
+  ['scene', '3D-модели', 'cube'], ['image', 'Изображения', 'picture'], ['system', 'Система', 'sliders'],
   ['stats', 'Статистика', 'sliders'], ['project', 'Проект', 'gear'],
 ];
 const dot = item => ({unknown: 'idle', failed: 'error'}[item.state] || item.state);
@@ -28,14 +29,19 @@ export function mount(viewRoot, railRoot) {
   root = viewRoot; rail = railRoot;
   renderRail();
   const nav = document.getElementById('settings-nav');
-  const groups = {general: 'Основное', system: 'Служебное', project: 'Выбранный проект'};
   for (const [name, title, glyph] of settingsPages) {
-    if (groups[name]) nav.insertBefore(el('div', {class: 'settings-group', text: groups[name]}), rail);
-    const button = el('button', {type: 'button', class: 'settings-tab', dataset: {settings: name},
-      'aria-current': 'false', onclick: () => switchPage(name)}, icon(glyph), title);
+    const button = el('button', {type: 'button', class: 'settings-tab v3-tab', dataset: {settings: name},
+      'aria-pressed': 'false', title, onclick: () => switchPage(name)}, icon(glyph), title);
     navButtons.push(button); nav.insertBefore(button, rail);
   }
-  on('project', () => { if (state.view === 'system') renderView(); });
+  on('section', name => {
+    if (name !== 'settings') return;
+    const saved = sessionStorage.getItem('agentos-settings-page');
+    switchPage(settingsPages.some(([key]) => key === saved) ? saved : 'privacy');
+  });
+  for (const event of ['connected','project']) on(event, () => {
+    if (!document.getElementById('settings-view').hidden) renderView();
+  });
   setInterval(() => { if (state.connected) refreshSystem(); }, 60000);
 }
 
@@ -52,7 +58,7 @@ export function refreshSystem(force = false) {
         fix: error.status === 404 ? 'Обновите backend панели: нет GET /system/status' : error.message, command: null}))};
     } finally { loading = null; }
     renderRail();
-    if (state.view === 'system') renderView();
+    if (!document.getElementById('settings-view').hidden && settingsTab === 'system') renderView();
     document.dispatchEvent(new CustomEvent('agentos-system'));
     return state.system;
   })();
@@ -103,7 +109,7 @@ export function openSystem(id = null) {
 
 export function openSettings() {
   focusId = null;
-  openPage('general');
+  openPage('privacy');
 }
 
 function openPage(name) {
@@ -113,10 +119,11 @@ function openPage(name) {
 
 function switchPage(name) {
   settingsTab = name;
-  for (const item of navButtons) item.setAttribute('aria-current', String(item.dataset.settings === name));
+  sessionStorage.setItem('agentos-settings-page', name);
+  for (const item of navButtons) item.setAttribute('aria-pressed', String(item.dataset.settings === name));
   rail.hidden = name !== 'system';
   renderView();
-  root.scrollTop = 0;
+  root.closest('#feed').scrollTop = 0;
 }
 
 function generalCard() {
@@ -175,6 +182,15 @@ function renderView() {
     scene: () => [taskSettings('3D-модели', 'scene')],
     image: () => [taskSettings('Изображения', 'image')],
     privacy: () => [settingsCard('Приватность и облако'), el('p', {class: 'hint', text: 'Разрешённые папки и фильтры облачной отправки задаются в config.local.yaml.'})],
+    keys: () => [settingsCard('Ключи и конфигурация'), el('p', {class:'hint', text:'Лимиты расходов в панели недоступны. Ключи задаются в .env и отображаются только как статус.'})],
+    store: () => [el('section', {class:'card'},
+      el('h3', {class:'card-title', text:'Папка текущего проекта'}),
+      el('p', {class:'mono', text:state.projects.find(project => project.id === state.projectId)?.windows_path || 'Нет данных'}),
+      el('p', {class:'hint', text:'Корни проектов настраиваются в config.local.yaml. Управление кэшем и резервными копиями из панели недоступно.'}))],
+    about: () => [el('section', {class:'card'},
+      el('h3', {class:'card-title', text:'AgentOS'}),
+      el('p', {text:'Локальная панель проектов, задач и медиа.'}),
+      el('p', {class:'hint', text:'Версия сервера: нет данных. API панели не передаёт номер сборки.'}))],
     stats: () => [statsCard(), evalsCard()],
     project: () => [memoryCard(), el('p', {class: 'hint', text: 'Управление спринтами пока недоступно.'})],
   };

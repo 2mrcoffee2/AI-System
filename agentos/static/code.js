@@ -33,6 +33,7 @@ let task = null, taskId = null, controller = null, pollTimer = null, refreshTime
 let syncPlan = null, rejectedDigest = null, syncResult = null, syncProblem = null, syncVersion = 0;
 let tab = 'report', filesPath = '';
 let chatId = null, chatTimer = null, estimateCache = new Map(), lastStatus = null;
+let historyVersion = 0, chats = [], historyTasks = [], chatSubmitting = false;
 
 export function mount(form, work) {
   buildForm(form);
@@ -42,13 +43,15 @@ export function mount(form, work) {
   ui.progressDetails = el('section', {class: 'card code-details', hidden: true});
   ui.tabs = el('section', {class: 'card'});
   ui.bubble = el('p', {class: 'task-bubble', hidden: true});
+  ui.history = document.getElementById('studio-history');
+  ui.chatDock = document.getElementById('studio-chat-dock');
   work.append(ui.bubble, el('div', {class: 'code-summary'}, ui.progress, ui.approval, ui.sync), ui.progressDetails, ui.tabs);
   renderProgress();
   renderTabs();
-  on('project', () => { refreshSync(); estimate(); });
+  on('project', () => { refreshSync(); estimate(); refreshHistory(); });
   on('section', name => { if (name === 'code') renderTabs(); });
   on('open-task', detail => {
-    if (detail.kind === 'chat') { chatId = detail.chatId; tab = 'chat'; renderTabs(); return; }
+    if (detail.kind === 'chat') { openChat(detail.chatId); return; }
     if (detail.kind === 'code') selectTask(detail.id).then(() => {
       if (task?.id !== detail.id) return;
       if (detail.report) {
@@ -66,13 +69,15 @@ export function mount(form, work) {
   });
 }
 
-export function draftSelection() { return {taskId, tab}; }
+export function draftSelection() { return {taskId, tab, chatId}; }
 export function draftField(field) { if (field === ui.stack) updateStackHint(); }
 export function resetDraft() {
   stopWatching();
   task = taskId = chatId = lastStatus = syncPlan = rejectedDigest = syncResult = syncProblem = null;
   syncVersion++;
   tab = 'report'; filesPath = '';
+  historyVersion++; chats = []; historyTasks = [];
+  renderHistory();
   reportFor = reportData = null;
   updateStackHint();
   renderAll(); renderTabs(); renderSync();
@@ -85,6 +90,7 @@ export function restoreDraft(value) {
     updateStackHint();
   }
   tab = TABS.some(([key]) => key === value.tab) ? value.tab : 'report';
+  chatId = typeof value.chatId === 'string' ? value.chatId : null;
   renderTabs();
   selectLatest(value.taskId);
 }
@@ -204,7 +210,7 @@ async function submit(event) {
     toast('Задача поставлена в очередь');
     showQueued(created.id);
     refreshQueue();
-    if (project === state.projectId) selectTask(created.id);
+    if (project === state.projectId) { selectTask(created.id); refreshHistory(); }
   } catch (error) { showError(error); }
   finally { ui.submit.disabled = false; }
 }
@@ -251,6 +257,7 @@ async function selectTask(id) {
   stopWatching();
   taskId = id; task = null; lastStatus = null;
   emit('task-selection');
+  renderHistory();
   recordDraft('code');
   const active = new AbortController();
   controller = active;
@@ -284,6 +291,7 @@ async function refreshTask(active) {
     renderAll();
     if (previous && previous !== detail.status && !ACTIVE.includes(detail.status)) {
       refreshQueue(); refreshSync(); estimateCache.delete(state.projectId || 'none');
+      refreshHistory();
       if (tab === 'report') loadReport();
     }
   } catch (error) { if (controller === active) showError(error); }
@@ -295,8 +303,69 @@ let tabsTask = undefined;
 function renderAll() {
   renderProgress(); renderApproval();
   // Вкладки перестраиваются только при смене задачи; отчёт кэшируется по статусу.
-  if (tabsTask !== (task?.id || null)) { tabsTask = task?.id || null; renderTabs(); }
+  if (tabsTask !== (task?.id || null)) { tabsTask = task?.id || null; if (tab !== 'chat') renderTabs(); }
   else if (tab === 'report') loadReport();
+  updateStudioContext();
+}
+
+function updateStudioContext() {
+  const step = task?.steps?.findLast(item => ['running', 'waiting'].includes(item.outcome));
+  const chat = chats.find(item => item.id === chatId);
+  emit('studio-context', tab === 'chat' ? {mode:'Чат', id:chatId, title:chat?.title}
+    : {mode:'Задача с инструментами', id:task?.id, status:task && statusLabel(task.status),
+      title:task?.request, stage:step?.title,
+      steps: task?.steps?.length ? task.steps.filter(item => item.outcome === 'done').length + ' из ' + task.steps.length : null});
+}
+
+async function refreshHistory() {
+  if (!state.connected) return;
+  const project = state.projectId, version = ++historyVersion;
+  const params = projectQuery(new URLSearchParams({kind:'code', limit:'12'}));
+  const [tasks, dialogs] = await Promise.allSettled([
+    api('/tasks?' + params), api('/chats?' + params),
+  ]);
+  if (version !== historyVersion || project !== state.projectId) return;
+  historyTasks = tasks.status === 'fulfilled' ? tasks.value : [];
+  chats = dialogs.status === 'fulfilled' ? dialogs.value : [];
+  renderHistory(tasks.status === 'rejected' || dialogs.status === 'rejected');
+  updateStudioContext();
+}
+
+function renderHistory(incomplete = false) {
+  const row = (title, meta, selected, run) => el('button', {type:'button', class:'studio-history-row',
+    title, 'aria-current':String(selected), onclick:run}, el('strong', {text:title}), el('small', {text:meta}));
+  ui.history.replaceChildren(
+    el('div', {class:'studio-history-label', text:'История задач'}),
+    ...historyTasks.map(item => row(item.request, statusLabel(item.status) + ' · ' + fmtDateTime(item.created),
+      item.id === taskId && tab !== 'chat', () => { emit('studio-history-selection'); openStudioTab('report'); selectTask(item.id); })),
+    el('div', {class:'studio-history-label', text:'Диалоги'}),
+    ...chats.map(item => row(item.title, fmtDateTime(item.updated), item.id === chatId && tab === 'chat',
+      () => openChat(item.id))),
+    ...(incomplete ? [el('p', {class:'hint', text:'Часть истории недоступна.'})] : []),
+    ...(!incomplete && !chats.length && !historyTasks.length ? [el('p', {class:'hint', text:'В этом проекте пока нет записей.'})] : []),
+    el('button', {type:'button', class:'btn btn-outline btn-small studio-history-all', text:'Вся история задач',
+      onclick:() => emit('studio-history-all')}));
+}
+
+function openChat(id) {
+  emit('studio-history-selection');
+  chatId = id;
+  openStudioTab('chat');
+}
+
+export function newStudioTask() {
+  if (tab === 'chat') {
+    openChat(null);
+    ui.chatDock.querySelector('textarea')?.focus();
+    return;
+  }
+  stopWatching();
+  taskId = task = lastStatus = null;
+  ui.request.value = '';
+  emit('task-selection');
+  openStudioTab('report');
+  renderAll();
+  ui.request.focus();
 }
 
 function pillFor(status, queue) {
@@ -349,7 +418,10 @@ function renderProgress() {
   if (step) nodes.push(el('div', {class: 'task-now'},
     el('span', {class: 'dot active'}), el('span', {text: [step.title, step.meta].filter(Boolean).join(' · ')})));
   if (task.ui_status === 'blocked' && task.current_action?.reason) nodes.push(el('p', {class: 'hint', text: task.current_action.reason}));
-  const detailsNodes = [el('details', {class: 'more'}, el('summary', {text: 'Журнал шагов'}), timeline())];
+  const detailsNodes = [el('details', {class: 'more',
+    open: ui.progressDetails.dataset.task !== task.id || Boolean(ui.progressDetails.querySelector('details[data-steps][open]')),
+    'data-steps': ''}, el('summary', {text: 'Этапы выполнения'}), timeline())];
+  ui.progressDetails.dataset.task = task.id;
   const explain = explainBlock();
   if (explain) nodes.push(explain);
   if (task.plan) detailsNodes.unshift(el('details', {class: 'more'}, el('summary', {text: 'План, сформированный моделью'}), el('pre', {text: task.plan})));
@@ -619,6 +691,10 @@ function renderTabs() {
   ui.panel = el('div', {id: 'tab-panel', role: 'tabpanel', 'aria-labelledby': 'tab-' + tab});
   ui.tabs.replaceChildren(bar, ui.panel);
   clearInterval(chatTimer);
+  document.getElementById('main').dataset.studioTab = tab;
+  ui.chatDock.hidden = tab !== 'chat';
+  renderHistory();
+  updateStudioContext();
   if (tab === 'report') loadReport();
   if (tab === 'files') loadFiles(filesPath);
   if (tab === 'journal') loadJournal();
@@ -687,49 +763,42 @@ async function loadJournal(after = 0, rows = []) {
 
 async function loadChat() {
   const project = state.projectId;
-  const params = projectQuery(new URLSearchParams({kind: 'code', order: 'recent'}));
-  let chats = [];
-  try { chats = await api('/chats?' + params); }
-  catch (error) { ui.panel.replaceChildren(el('p', {class: 'empty', text: error.status === 404 ? 'Диалоги недоступны в этой версии backend.' : error.message})); return; }
-  if (project !== state.projectId || tab !== 'chat') return;
-  if (chatId && !chats.some(chat => chat.id === chatId)) chatId = null;
-  const picker = el('select', {id: 'chat-select'}, el('option', {value: '', text: 'Новый диалог'}),
-    chats.map(chat => el('option', {value: chat.id, text: chat.title + ' · ' + fmtDateTime(chat.updated)})));
-  picker.value = chatId || '';
-  picker.addEventListener('change', () => { chatId = picker.value || null; loadChat(); });
+  const panel = ui.panel;
+  const active = () => panel === ui.panel && project === state.projectId && tab === 'chat';
   const messages = el('div', {class: 'chat', 'aria-live': 'polite'});
   const input = el('textarea', {id: 'chat-input', class: 'short', maxlength: '20000', placeholder: 'Вопрос локальной модели. Секреты сюда не вставляйте.'});
   const send = el('button', {type: 'submit', class: 'btn btn-primary', text: 'Отправить'});
   const formNode = el('form', {class: 'form-card', onsubmit: async event => {
     event.preventDefault();
     const content = input.value.trim();
-    if (!content) return;
-    send.disabled = true;
+    if (!content || chatSubmitting || !active()) return;
+    chatSubmitting = send.disabled = true;
     try {
       if (project !== state.projectId) return;
       const dialog = chatId || (await postJson('/chats', {project_id: project, kind: 'code', title: content.slice(0, 60)})).id;
-      if (project !== state.projectId || !formNode.isConnected) return;
+      if (!active()) return;
       chatId = dialog;
+      recordDraft('code');
       await postJson('/chats/' + encodeURIComponent(dialog) + '/messages', {content, role: state.roles.fast ? 'fast' : 'coder'});
       input.value = '';
-      if (project === state.projectId && tab === 'chat') loadChat();
+      if (active()) { draw(); refreshHistory(); }
     } catch (error) { showError(error); }
-    finally { send.disabled = false; }
+    finally { chatSubmitting = send.disabled = false; }
   }},
   el('label', {class: 'field', for: 'chat-input'}, el('span', {text: 'Сообщение (Ctrl+Enter)'}), input),
-  el('div', {class: 'actions'}, send, el('span', {class: 'hint', text: 'Ответ без инструментов. Чтобы менять файлы, поставьте задачу слева: она привяжется к диалогу.'})));
+  el('div', {class: 'actions'}, el('span', {class: 'hint', text: 'Ответ без инструментов · Ctrl+Enter'}), send));
   input.addEventListener('keydown', event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
       event.preventDefault();
-      if (!ui.submit.disabled) formNode.requestSubmit(ui.submit);
+      if (!send.disabled) formNode.requestSubmit(send);
     } });
-  ui.panel.replaceChildren(el('label', {class: 'field', for: 'chat-select'}, el('span', {text: 'Диалог проекта'}), picker), messages, formNode);
-  messages.style.marginTop = '12px';
+  panel.replaceChildren(messages);
+  ui.chatDock.replaceChildren(formNode);
   const draw = async () => {
     if (!chatId) { messages.replaceChildren(el('p', {class: 'empty', text: 'Сообщений пока нет.'})); return; }
     const id = chatId;
     try {
       const chat = await api('/chats/' + encodeURIComponent(id));
-      if (id !== chatId || tab !== 'chat') return;
+      if (id !== chatId || !active()) return;
       const atEnd = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 80;
       messages.replaceChildren(...(chat.messages.length ? chat.messages.map(message => el('article', {class: 'message ' + message.role},
         el('small', {text: (message.role === 'user' ? 'Вы' : 'Agent-OS') + ' · ' + fmtDateTime(message.created)}), message.content))
@@ -737,9 +806,8 @@ async function loadChat() {
       const pending = chat.tasks.find(job => job.kind === 'chat' && ACTIVE.includes(job.status));
       if (pending) messages.append(el('p', {class: 'hint', text: 'Модель отвечает · ' + statusLabel(pending.status)}));
       if (atEnd) messages.scrollTop = messages.scrollHeight;
-    } catch (error) { messages.replaceChildren(el('p', {class: 'empty', text: error.message})); }
+    } catch (error) { if (active()) messages.replaceChildren(el('p', {class: 'empty', text: error.message})); }
   };
-  await draw();
-  clearInterval(chatTimer);
-  chatTimer = setInterval(() => { if (!document.hidden && tab === 'chat' && state.section === 'code') draw(); }, 2500);
+  void draw();
+  chatTimer = setInterval(() => { if (!document.hidden && active() && state.section === 'code' && state.view === 'section') draw(); }, 2500);
 }

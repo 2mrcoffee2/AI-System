@@ -187,7 +187,16 @@ async function handle(route, w) {
   if (/^\/projects\/[^/]+\/memory$/.test(p)) return json(route, {enabled: false,
     notes: w.dialogCases && p === '/projects/game/memory' && !w.noteDeleted
       ? [{id: 'n1', content: 'Проверочная заметка', source: 'user', updated: now}] : []});
-  if (p === '/chats') return json(route, []);
+  if (p === '/chats' && method === 'GET') return json(route, w.studioChat && project === 'shop'
+    ? [{id:'studio-chat', title:'Диалог мастерской', updated:now}] : []);
+  if (p === '/chats/studio-chat') return json(route, {messages:[
+    {role:'user', content:'Проверить параметры экспорта', created:now},
+    ...((w.studioMessages || []).map(content => ({role:'user', content, created:now}))),
+  ], tasks:[]});
+  if (p === '/chats/studio-chat/messages' && method === 'POST') {
+    (w.studioMessages ||= []).push(request.postDataJSON().content);
+    return json(route, {id:'message'}, 201);
+  }
   if (p === '/evals') return json(route, []);
   if (p === '/tasks/t1code/queue' && method === 'DELETE') { w.codeStatus = 'cancelled'; return json(route, {ok: true}); }
   if (p === '/tasks/t1code/history' && method === 'DELETE') { w.taskArchived = true; return json(route, {ok: true}); }
@@ -305,9 +314,9 @@ async function openOptions(page) {
   if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click();
 }
 async function openSettings(page, name) {
-  const dialog = page.locator('#settings-dialog');
-  if (!(await dialog.isVisible())) await page.locator('#open-settings').click();
-  await dialog.getByRole('button', {name, exact: true}).click();
+  const settings = page.locator('#settings-view');
+  if (!(await settings.isVisible())) await page.locator('#open-settings').click();
+  await settings.getByRole('button', {name, exact: true}).click();
 }
 
 async function checkActionDialogs(page, w, choose, go) {
@@ -841,6 +850,49 @@ async function main() {
   await Promise.all([page.waitForResponse(r => r.url().endsWith("/projects/game/files")), Promise.resolve().then(allowOldFiles)]);
   check(await page.locator(".v3-content").getByText("late-game-file.txt",{exact:true}).count() === 0,
     "поздний ответ библиотеки старого проекта проигнорирован");
+  await page.locator('#v3-nav [data-workspace=scene]').click();
+  if (!await page.locator('#v3-context').isVisible()) await page.locator('#v3-context-toggle').click();
+  for (const width of [1440, 1920]) {
+    await page.setViewportSize({width, height:900});
+    const tabs = page.locator('#v3-tools .v3-tabs');
+    check(await tabs.evaluate(node => node.scrollWidth === node.clientWidth)
+      && await tabs.getByRole('button', {name:'Корзина', exact:true}).isVisible(), '3D-вкладки целиком помещаются при ' + width);
+  }
+  await page.locator('#v3-tools').getByRole('button', {name:'Корзина', exact:true}).click();
+  check(await page.getByText('Требуется управляемое удаление и восстановление STL и превью.',{exact:true}).isVisible(),
+    'корзина 3D объясняет недоступность');
+  w.studioChat = true;
+  await choose(/shop/, 'shop');
+  await page.locator('#v3-nav [data-workspace=code]').click();
+  const studioHistory = page.locator('#studio-history');
+  await studioHistory.getByRole('button', {name:/Добавь экспорт заказов/}).click();
+  await page.locator('#v3-context').getByText('t1code',{exact:true}).waitFor();
+  check(await studioHistory.getByRole('button', {name:/Добавь экспорт заказов/}).getAttribute('aria-current') === 'true',
+    'история студии выделяет задачу, правая панель показывает её ID');
+  await studioHistory.getByRole('button', {name:/Диалог мастерской/}).click();
+  await page.locator('#tab-panel .message').getByText('Проверить параметры экспорта').waitFor();
+  await page.locator('#chat-input').fill('Проверка диалога из нижней формы');
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/projects/shop/ui-state/code')
+      && response.request().method() === 'PUT' && response.request().postDataJSON().chatId === 'studio-chat'
+      && response.request().postDataJSON().tab === 'chat'),
+    page.locator('#chat-input').press('Control+Enter'),
+  ]);
+  await page.locator('#tab-panel .message').getByText('Проверка диалога из нижней формы').waitFor();
+  check(w.studioMessages.length === 1, 'Ctrl+Enter отправляет одно сообщение из формы диалога');
+  await page.reload();
+  await page.locator('#tab-panel .message').getByText('Проверка диалога из нижней формы').waitFor();
+  check(await studioHistory.getByRole('button', {name:/Диалог мастерской/}).getAttribute('aria-current') === 'true',
+    'выбранный диалог и сообщения восстанавливаются после F5');
+  await page.setViewportSize({width:390,height:844});
+  if (await page.locator('#v3-context').isVisible()) await page.locator('#v3-context-toggle').click();
+  await page.locator('#studio-history-toggle').click();
+  check(await studioHistory.isVisible() && await page.locator('#chat-input').isVisible(), 'история и поле диалога доступны на телефоне');
+  await page.locator('#studio-history-toggle').click();
+  await page.locator('#v3-top-settings').click();
+  await page.locator('#settings-view').getByRole('button', {name:'Безопасность и разрешения'}).waitFor();
+  check(await page.locator('#settings-view').isVisible() && !await page.locator('dialog[open]').count(),
+    'настройки открываются как рабочая область');
   check(errors.length === 0, 'нет ошибок JS в консоли' + (errors.length ? ': ' + errors.join(' | ') : ''));
 
   if (screenshots) await allScreenshots(browser, w);

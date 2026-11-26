@@ -16,8 +16,12 @@
 <header class="v3-top" aria-label="Панель AgentOS">
   <button type="button" id="v3-nav-toggle" class="icon-btn" aria-label="Свернуть или открыть навигацию" aria-controls="rail" aria-expanded="true">☰</button>
   <span class="v3-wordmark"><i aria-hidden="true"></i>AgentOS</span>
-  <span id="v3-top-project"></span>
+  <button type="button" id="v3-top-project" class="v3-pill" aria-label="Выбрать проект"></button>
+  <button type="button" id="v3-top-model" class="v3-pill" aria-label="Менеджер моделей"></button>
+  <span class="v3-top-spacer"></span>
+  <span class="v3-pill v3-hardware">GPU и VRAM · Нет данных</span>
   <div id="activity" class="activity"></div>
+  <button type="button" id="v3-top-settings" class="icon-btn" aria-label="Открыть настройки">⚙</button>
   <button type="button" id="v3-context-toggle" class="icon-btn" aria-label="Контекстная панель" aria-controls="v3-context" aria-expanded="false">☷</button>
 </header>
 <div class="app">
@@ -45,40 +49,45 @@
   <div class="main-wrap">
     <header class="topbar">
       <button type="button" class="btn only-narrow" id="rail-open" aria-label="Проекты" aria-controls="rail" aria-expanded="false"></button>
+      <h2 id="v3-active-title" hidden></h2>
       <div class="project-head">
         <div class="project-title" id="project-title">Проект не выбран</div>
         <div class="mono small muted" id="project-path"></div>
       </div>
       <div class="pill pill-outline" id="privacy-pill">Закрытый · облако выключено</div>
+      <div id="v3-studio-bar" hidden>
+        <button id="studio-history-toggle" type="button" class="btn btn-outline btn-small" aria-controls="studio-history" aria-expanded="false">История</button>
+        <button id="studio-new" type="button" class="btn btn-outline btn-small">Новая задача</button>
+      </div>
     </header>
     <div id="banners" class="banners"></div>
+    <div id="v3-tools" hidden></div>
     <main id="main" class="main" tabindex="-1">
+      <aside id="studio-history" aria-label="История студии" hidden></aside>
       <div id="feed" class="feed">
         <div class="feed-inner">
           <div id="task-feed" class="task-feed"></div>
           <div class="work-col" id="work-col"></div>
+          <section id="settings-view" aria-labelledby="settings-title" hidden>
+            <h2 id="settings-title">Настройки</h2>
+            <nav id="settings-nav" class="settings-nav" aria-label="Настройки"></nav>
+            <div id="settings-content" class="settings-content"></div>
+          </section>
         </div>
       </div>
       <div class="dock">
         <div class="form-col" id="form-col"></div>
+        <div id="scene-checks" hidden></div>
+        <div id="studio-chat-dock" hidden></div>
+        <div id="studio-modes" aria-label="Быстрые режимы" hidden></div>
       </div>
     </main>
   </div>
   <aside id="v3-context" class="v3-context" aria-label="Контекст рабочего пространства" hidden></aside>
 </div>
 <footer class="v3-status" aria-label="Состояние системы">
-  <span id="v3-connection">Подключение…</span><span id="v3-services"></span><span id="v3-queue-status"></span>
+  <span id="v3-connection">Подключение…</span><span class="v3-hardware">CPU · RAM · Диск — Нет данных</span><span id="v3-services"></span><span id="v3-queue-status"></span>
 </footer>
-<dialog id="settings-dialog" class="dialog settings-dialog" aria-labelledby="settings-dialog-title">
-  <div class="settings-head">
-    <h2 id="settings-dialog-title">Настройки</h2>
-    <button type="button" id="close-settings" class="btn btn-outline">Готово</button>
-  </div>
-  <div class="settings-layout">
-    <nav id="settings-nav" class="settings-nav" aria-label="Настройки"></nav>
-    <div id="settings-content" class="settings-content"></div>
-  </div>
-</dialog>
 <dialog id="project-dialog" class="dialog" aria-labelledby="project-dialog-title"></dialog>
 <dialog id="manage-project-dialog" class="dialog" aria-labelledby="manage-project-title"></dialog>
 <dialog id="history-dialog" class="dialog dialog-wide" aria-labelledby="history-dialog-title"></dialog>
