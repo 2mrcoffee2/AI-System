@@ -406,6 +406,12 @@ export function analyze(positions) {
   return {triangles, size: max.map((value, axis) => value - min[axis]), openEdges};
 }
 
+/** Начальный ракурс орбиты из согласованного макета: азимут и подъём камеры в радианах. */
+const ORBIT_START = {yaw: 0.72, pitch: 0.42, distance: 2.66};
+const PITCH_LIMIT = Math.PI / 2 - 0.05;
+/** Предел вращения моделей с рёбрами: на больших сетках рёбра не строятся. */
+const EDGE_TRIANGLE_LIMIT = 60000;
+
 function createViewer(area, positions) {
   const T = three;
   const renderer = new T.WebGLRenderer({antialias: true, alpha: true});
@@ -418,62 +424,94 @@ function createViewer(area, positions) {
   geometry.center();
   geometry.computeBoundingSphere();
   const radius = geometry.boundingSphere?.radius || 1;
-  const material = new T.MeshStandardMaterial({color:0x47a6a0, roughness:0.55, metalness:0.05,
+  const material = new T.MeshStandardMaterial({color:0x17535a, roughness:0.62, metalness:0.04,
     side:T.DoubleSide, wireframe:viewOptions.wire});
   const model = new T.Mesh(geometry, material);
+  // Локальный поворот переводит STL (ось Z вверх) в мир three.js (ось Y вверх).
+  // Перетаскивание его не меняет: двигается только камера.
   const group = new T.Group();
   group.add(model);
   group.rotation.x = -Math.PI / 2;
   scene.add(group);
-  const grid = new T.GridHelper(radius * 4, 14, 0x36535b, 0x253840);
-  grid.position.y = geometry.boundingBox.min.z - radius * 0.015;
+  let edges = null;
+  if (positions.length / 9 <= EDGE_TRIANGLE_LIMIT) {
+    edges = new T.LineSegments(new T.EdgesGeometry(geometry, 18),
+      new T.LineBasicMaterial({color:0x5fe3d0, transparent:true, opacity:0.5}));
+    edges.visible = !viewOptions.wire;
+    group.add(edges);
+  }
+  // Сетка лежит на плоскости мира под моделью и проецируется той же камерой, что и STL.
+  const box = geometry.boundingBox;
+  const span = Math.max(box.max.x - box.min.x, box.max.y - box.min.y) || radius * 2;
+  const grid = new T.GridHelper(span * 2.6, 12, 0x2e3d45, 0x2e3d45);
+  grid.material.transparent = true;
+  grid.material.opacity = 0.55;
+  grid.position.y = box.min.z - radius * 0.015;
   grid.visible = viewOptions.grid;
   scene.add(grid);
-  scene.add(new T.HemisphereLight(0xffffff, 0x223344, 1.1));
-  const light = new T.DirectionalLight(0xffffff, 1.4);
-  light.position.set(1, 2, 3);
+  scene.add(new T.HemisphereLight(0xdff2f0, 0x16222a, 1.25));
+  const light = new T.DirectionalLight(0xffffff, 1.15);
+  light.position.set(1.1, 2.2, 1.6);
   scene.add(light);
-  let distance = radius * 2.45;
-  const place = () => { camera.position.set(distance * 0.55, distance * 0.65, distance * 0.55); camera.lookAt(0, 0, 0); };
+  const target = new T.Vector3(0, 0, 0);
+  const orbit = {...ORBIT_START, distance: radius * ORBIT_START.distance};
+  /** Поставить камеру на орбиту вокруг цели: сетка и модель меняют ракурс вместе. */
+  const place = () => {
+    const horizontal = Math.cos(orbit.pitch) * orbit.distance;
+    camera.position.set(target.x + Math.sin(orbit.yaw) * horizontal,
+      target.y + Math.sin(orbit.pitch) * orbit.distance,
+      target.z + Math.cos(orbit.yaw) * horizontal);
+    camera.lookAt(target);
+  };
   place();
   area.replaceChildren(renderer.domElement);
-  renderer.domElement.setAttribute('tabindex', '0');
-  renderer.domElement.setAttribute('aria-label', 'Модель: перетаскивайте для вращения, стрелки поворачивают, колесо меняет масштаб');
+  const canvas = renderer.domElement;
+  canvas.setAttribute('tabindex', '0');
+  canvas.setAttribute('aria-label', 'Модель: перетаскивайте для вращения камеры, стрелки поворачивают, колесо меняет масштаб');
   const size = () => {
     const width = area.clientWidth || 600, height = area.clientHeight || 300;
     renderer.setSize(width, height, false);
     camera.aspect = width / height; camera.updateProjectionMatrix();
   };
   const state3d = {spinning: false, frame: 0};
-  const render = () => renderer.render(scene, camera);
+  const round = value => value.toFixed(3);
+  const render = () => {
+    // Состояние для проверок: ракурс камеры меняется, собственный поворот модели — нет.
+    canvas.dataset.camera = [orbit.yaw, orbit.pitch, orbit.distance].map(round).join(',');
+    canvas.dataset.model = [group.rotation.x, group.rotation.y, group.rotation.z].map(round).join(',');
+    renderer.render(scene, camera);
+  };
+  const turn = (dyaw, dpitch) => {
+    orbit.yaw += dyaw;
+    orbit.pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, orbit.pitch + dpitch));
+    place(); render();
+  };
   const loop = () => {
     state3d.frame = 0;
     if (!state3d.spinning) return;
-    group.rotation.z += 0.01; render();
+    turn(0.008, 0);
     state3d.frame = requestAnimationFrame(loop);
   };
   let drag = null;
-  const canvas = renderer.domElement;
   canvas.addEventListener('pointerdown', event => { drag = {x: event.clientX, y: event.clientY}; canvas.setPointerCapture(event.pointerId); });
   canvas.addEventListener('pointermove', event => {
     if (!drag) return;
-    group.rotation.z += (event.clientX - drag.x) * 0.01;
-    group.rotation.x += (event.clientY - drag.y) * 0.01;
+    // Движение вверх поднимает камеру над моделью, как в согласованном макете.
+    turn((event.clientX - drag.x) * 0.008, (drag.y - event.clientY) * 0.006);
     drag = {x: event.clientX, y: event.clientY};
-    render();
   });
   canvas.addEventListener('pointerup', () => { drag = null; });
   canvas.addEventListener('pointercancel', () => { drag = null; });
   canvas.addEventListener('wheel', event => {
     event.preventDefault();
-    distance = Math.min(radius * 20, Math.max(radius * 1.2, distance * (event.deltaY > 0 ? 1.1 : 0.9)));
+    orbit.distance = Math.min(radius * 20, Math.max(radius * 1.2, orbit.distance * (event.deltaY > 0 ? 1.1 : 0.9)));
     place(); render();
   }, {passive: false});
   canvas.addEventListener('keydown', event => {
-    const turns = {ArrowLeft: [0, -0.15], ArrowRight: [0, 0.15], ArrowUp: [-0.15, 0], ArrowDown: [0.15, 0]};
+    const turns = {ArrowLeft: [-0.15, 0], ArrowRight: [0.15, 0], ArrowUp: [0, 0.15], ArrowDown: [0, -0.15]};
     if (!turns[event.key]) return;
     event.preventDefault();
-    group.rotation.x += turns[event.key][0]; group.rotation.z += turns[event.key][1]; render();
+    turn(turns[event.key][0], turns[event.key][1]);
   });
   const observer = new ResizeObserver(() => { size(); render(); });
   observer.observe(area);
@@ -484,14 +522,20 @@ function createViewer(area, positions) {
       state3d.spinning = value && !matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (state3d.spinning && !state3d.frame) state3d.frame = requestAnimationFrame(loop);
     },
-    display(options) { material.wireframe = options.wire; grid.visible = options.grid; render(); },
+    display(options) {
+      material.wireframe = options.wire;
+      if (edges) edges.visible = !options.wire;
+      grid.visible = options.grid;
+      render();
+    },
     fit() {
-      distance = radius * 2.45 / Math.min(1, camera.aspect);
-      group.rotation.set(-Math.PI / 2, 0, 0);
+      Object.assign(orbit, ORBIT_START);
+      orbit.distance = radius * ORBIT_START.distance / Math.min(1, camera.aspect);
       place(); render();
     },
     dispose() {
       cancelAnimationFrame(state3d.frame); observer.disconnect();
+      if (edges) { edges.geometry.dispose(); edges.material.dispose(); }
       geometry.dispose(); material.dispose(); grid.geometry.dispose(); grid.material.dispose(); renderer.dispose();
     },
   };

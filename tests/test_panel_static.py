@@ -77,6 +77,45 @@ def test_vendor_three_is_local_with_license():
     assert "import('./vendor/three.module.min.js')" in scene
 
 
+def viewer_source() -> str:
+    """Исходник функции createViewer без остального модуля сцены."""
+    scene = (STATIC / "scene.js").read_text(encoding="utf-8")
+    start = scene.index("function createViewer(")
+    return scene[start:scene.index("\nfunction ", start + 1)]
+
+
+def test_viewer_orbits_camera_and_keeps_model_transform():
+    """Перетаскивание двигает камеру вокруг цели; сетка и STL лежат в одной сцене."""
+    viewer = viewer_source()
+    # Сетка и модель — дети одной сцены, снимаются одной камерой.
+    assert "scene.add(group)" in viewer and "scene.add(grid)" in viewer
+    assert viewer.count("new T.PerspectiveCamera") == 1
+    # Собственный поворот модели задаётся один раз и больше не меняется.
+    assert viewer.count("group.rotation.x = -Math.PI / 2") == 1
+    for handler in ("pointermove", "wheel", "keydown"):
+        block = viewer[viewer.index("'" + handler + "'"):]
+        block = block[:block.index("});")]
+        assert "group.rotation" not in block, handler
+    # Орбита, автовращение и клавиши меняют только ракурс камеры.
+    assert "orbit.yaw" in viewer and "orbit.pitch" in viewer and "camera.lookAt(target)" in viewer
+    assert "PITCH_LIMIT" in viewer
+
+
+def test_viewer_publishes_camera_and_model_state():
+    """Состояние для проверок: ракурс камеры и собственный поворот модели."""
+    viewer = viewer_source()
+    assert "canvas.dataset.camera" in viewer and "canvas.dataset.model" in viewer
+
+
+def test_panel_frame_matches_prototype_metrics():
+    """Ключевые размеры каркаса совпадают с согласованным макетом."""
+    css = (STATIC / "panel-v3.css").read_text(encoding="utf-8")
+    assert "--v3-top:38px" in css and "--v3-bottom:24px" in css
+    assert "width:214px" in css and "--v3-inspector:296px" in css and "--v3-history:238px" in css
+    assert "min-height:43px; padding:9px 14px" in css
+    assert 'body[data-workspace="code"] .feed { padding:16px 18px; }' in css
+
+
 @pytest.mark.security
 def test_static_route_serves_whitelisted_files_only(client):
     test_client, _ = client

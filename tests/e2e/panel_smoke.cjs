@@ -284,6 +284,68 @@ async function handle(route, w) {
   return json(route, {detail: 'нет в подставном API'}, 404);
 }
 
+/**
+ * Орбита просмотрщика: камера ходит вокруг цели, а собственный поворот модели
+ * не меняется, поэтому STL и сетка остаются на одной плоскости мира.
+ */
+async function checkOrbit(page, check) {
+  const canvas = page.locator('.viewer canvas');
+  const read = async () => ({
+    camera: (await canvas.getAttribute('data-camera') || '').split(',').map(Number),
+    model: await canvas.getAttribute('data-model'),
+  });
+  const start = await read();
+  check(start.camera.length === 3 && start.camera.every(Number.isFinite),
+    'просмотрщик публикует состояние камеры: ' + start.camera.join(','));
+  const box = await canvas.boundingBox();
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  const drag = async (dx, dy) => {
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    for (let i = 1; i <= 4; i++) await page.mouse.move(cx + dx * i / 4, cy + dy * i / 4);
+    await page.mouse.up();
+    await page.waitForTimeout(120);
+  };
+
+  await drag(160, 0);
+  const horizontal = await read();
+  check(Math.abs(horizontal.camera[0] - start.camera[0]) > 0.5,
+    `перетаскивание по горизонтали поворачивает камеру: ${start.camera[0]} → ${horizontal.camera[0]}`);
+  check(horizontal.model === start.model,
+    'перетаскивание не меняет собственный поворот модели, поэтому сетка не отстаёт: ' + horizontal.model);
+
+  await drag(0, -90);
+  const vertical = await read();
+  check(vertical.camera[1] > horizontal.camera[1] && vertical.camera[1] < Math.PI / 2,
+    `перетаскивание вверх поднимает камеру в пределах полюса: ${horizontal.camera[1]} → ${vertical.camera[1]}`);
+  check(vertical.model === start.model, 'перетаскивание по вертикали не меняет собственный поворот модели');
+
+  await page.mouse.move(cx, cy);
+  await page.mouse.wheel(0, -240);
+  await page.waitForTimeout(120);
+  const zoomed = await read();
+  check(zoomed.camera[2] < vertical.camera[2], `колесо приближает камеру: ${vertical.camera[2]} → ${zoomed.camera[2]}`);
+  check(zoomed.model === start.model, 'зум не меняет собственный поворот модели');
+
+  await page.getByRole('button', {name: 'Вписать в кадр', exact: true}).click();
+  await page.waitForTimeout(150);
+  const fitted = await read();
+  check(fitted.camera[0] === start.camera[0] && fitted.camera[1] === start.camera[1],
+    '«Вписать в кадр» возвращает исходный ракурс: ' + fitted.camera.join(','));
+
+  const spin = page.getByRole('button', {name: 'Автовращение', exact: true});
+  await spin.click();
+  await page.waitForTimeout(600);
+  const spun = await read();
+  await spin.click();
+  await page.waitForTimeout(100);
+  check(spun.camera[0] > fitted.camera[0] && spun.camera[1] === fitted.camera[1],
+    `автовращение ведёт ту же орбиту: ${fitted.camera[0]} → ${spun.camera[0]}`);
+  check(spun.model === start.model, 'автовращение не меняет собственный поворот модели');
+  await page.getByRole('button', {name: 'Вписать в кадр', exact: true}).click();
+  await page.waitForTimeout(100);
+}
+
 async function exerciseDialog(page, w, trigger, title, signature, preview) {
   const dialog = page.locator('#action-dialog');
   const count = () => w.calls.filter(call => call === signature).length;
@@ -638,6 +700,7 @@ async function main() {
     && !await page.getByRole('checkbox', {name:'Показывать сетку'}).isChecked(), 'сетка синхронизируется с инспектором');
   await page.getByRole('checkbox', {name:'Показывать сетку'}).check();
   check(await gridButton.getAttribute('aria-pressed') === 'true', 'инспектор включает сетку в просмотрщике');
+  await checkOrbit(page, check);
   w.sceneVision = true;
   await page.locator('#v3-nav [data-workspace=code]').click();
   await page.getByRole('button', {name: '3D', exact: true}).click();
@@ -659,7 +722,10 @@ async function main() {
     page.getByRole('button', {name: 'Прикрепить фото'}).click()]);
   await chooser.setFiles({name: 'second.png', mimeType: 'image/png', buffer: PNG});
   await attachment.getByText('second.png').waitFor();
-  check(await attachment.locator('img').isVisible(), 'фото отображается в карточке параметров');
+  // Миниатюра появляется после декодирования blob, поэтому её ждут, а не читают сразу.
+  const photo = attachment.locator('img');
+  await photo.waitFor({state: 'visible', timeout: 5000}).catch(() => {});
+  check(await photo.isVisible(), 'фото отображается в карточке параметров');
   const removePhoto = page.getByRole('button', {name: 'Убрать фото', exact:true});
   await removePhoto.click();
   check(!await removePhoto.isVisible(), 'удаление очищает вложение черновика');

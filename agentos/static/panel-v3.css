@@ -322,3 +322,35 @@ body[data-workspace="image"] .composer-options { position:static; width:auto; ma
   body[data-workspace="image"] .image-prompt-side { grid-area:1 / 2 / 3; overflow:auto; scrollbar-width:thin; align-self:start; max-height:100%; }
   body[data-workspace="image"] .feed { grid-area:2 / 1; padding:0; }
 }
+
+/* UI-V3-4: каркас, навигация и Параметрика по вычисленным стилям согласованного макета. */
+.topbar,
+body:is([data-workspace="code"],[data-workspace="scene"],[data-workspace="image"]) .topbar { min-height:43px; padding:9px 14px; }
+.rail { padding:0; gap:0; }
+.rail .brand { padding:8px 8px 8px; }
+.rail .rail-block { padding:8px; }
+.rail .system-block { padding:7px 10px; }
+.v3-nav { padding:0 0 6px; gap:0; }
+.v3-nav-label { padding:9px 10px 4px; font-size:10px; font-weight:600; letter-spacing:.07em; text-transform:uppercase; }
+.v3-nav button { width:auto; min-height:0; margin:1px 5px; padding:7px 10px; font-size:12.5px; }
+.v3-context .v3-inspector-section summary { padding:9px 12px; }
+.v3-inspector-body { padding:2px 12px 12px; gap:10px; }
+body[data-workspace="code"] .feed { padding:16px 18px; }
+body[data-workspace="code"] .dock { padding:9px 14px 10px; }
+.scene-view-tools { gap:4px; }
+.scene-view-tools .icon-btn { width:27px; height:21px; min-height:21px; }
+.scene-source .hint { min-height:80px; }
+@media (min-width:900px) {
+  body.v3-nav-collapsed .v3-nav button { margin-inline:5px; padding-inline:0; }
+}
+.studio-history-label { padding:9px 10px 4px; font-size:10px; font-weight:600; letter-spacing:.07em; }
+.studio-history-row { gap:3px; }
+.studio-history-row small { font-size:10.5px; }
+.rail .v3-nav-label { margin:0; padding:9px 10px 4px; font-size:10px; }
+@media (max-width:899.98px) {
+  /* На узком экране шапка и вкладки ведут себя как в макете: плотнее и с прокруткой. */
+  .topbar,
+  body:is([data-workspace="code"],[data-workspace="scene"],[data-workspace="image"]) .topbar { min-height:41px; padding:8px 10px; }
+  #v3-tools .v3-tabs { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
+  #v3-tools .v3-tabs::-webkit-scrollbar { display:none; }
+}
