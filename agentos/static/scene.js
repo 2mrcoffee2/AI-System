@@ -1,6 +1,6 @@
 // Раздел «3D»: форма сцены, просмотр STL через локальный Three.js и проверки геометрии.
 import {
-  ACTIVE, FAILED, api, apiBlob, currentProject, el, fmtDateTime, icon, on, postJson, projectQuery,
+  ACTIVE, FAILED, api, apiBlob, currentProject, el, emit, fmtDateTime, icon, on, postJson, projectQuery,
   recordDraft, refreshQueue, showError, state, statusLabel, toast, watchEvents,
 } from './panel.js';
 import {showQueued} from './activity.js';
@@ -14,14 +14,18 @@ const ui = {};
 let caps = null, task = null, controller = null, poll = null, viewer = null, three = null, modelFor = null;
 let geometryInfo = null, stlBlob = null, selected = null;
 let selectionVersion = 0;
+let submitting = false;
+const viewOptions = {wire:false, grid:true, spin:false, background:'studio'};
 
 export function mount(form, work) {
   ui.form = el('div');
   form.append(ui.form);
-  ui.viewerCard = el('section', {class: 'card', 'aria-labelledby': 'viewer-title'});
+  ui.viewerCard = el('section', {class: 'scene-viewport', 'aria-label': 'Просмотр модели'});
   ui.checksCard = el('section', {class: 'card', 'aria-labelledby': 'checks-title'});
-  ui.bubble = el('p', {class: 'task-bubble', hidden: true});
-  work.append(ui.viewerCard, ui.bubble);
+  ui.source = el('section', {class:'card scene-source'});
+  ui.view = el('details', {class:'v3-inspector-section', open:true});
+  ui.export = el('details', {class:'v3-inspector-section'});
+  work.append(ui.viewerCard, ui.source);
   document.getElementById('scene-checks').append(ui.checksCard);
   buildForm();
   renderViewer();
@@ -31,6 +35,10 @@ export function mount(form, work) {
   on('open-task', detail => { if (detail.kind === 'scene') selectTask(detail.id); });
   document.addEventListener('agentos-system', () => { if (state.section === 'scene') renderFormState(); });
 }
+
+export function inspector() { return [ui.view, ui.export]; }
+
+export function focusPrompt() { ui.prompt.focus(); }
 
 export function draftSelection() { return {taskId: selected}; }
 export function resetDraft() {
@@ -50,28 +58,37 @@ function buildForm() {
   ui.dims = el('input', {id: 'scene-dims', placeholder: '60 40 20', inputmode: 'decimal', autocomplete: 'off'});
   ui.features = el('textarea', {id: 'scene-features', class: 'short', placeholder: 'по одному на строку'});
   ui.reference = referenceZone('scene', 'Перетащите фото-референс сюда (PNG/JPEG)');
+  ui.reference.node.querySelector('.dropzone').setAttribute('aria-label', 'Прикрепить фото');
   ui.form.addEventListener('agentos-accept-photo', event => ui.reference.take(event.detail));
-  ui.form.addEventListener('agentos-clear-photo', () => ui.reference.clear());
   ui.holeCount = el('input', {id: 'scene-hole-count', type: 'number', min: '0', max: '200'});
   ui.holeDiameter = el('input', {id: 'scene-hole-diameter', type: 'number', min: '0.01', max: '100000', step: 'any'});
   ui.holeTolerance = el('input', {id: 'scene-hole-tolerance', type: 'number', min: '0', max: '1000', step: 'any'});
   ui.submit = el('button', {type: 'submit', class: 'btn btn-primary', text: 'Создать модель'});
+  ui.copyPrompt = el('button', {type:'button', class:'btn btn-outline btn-small', text:'Изменить описание', disabled:true,
+    onclick:() => { if (task) { ui.prompt.value = task.request; recordDraft('scene'); focusPrompt(); } }});
   ui.notReady = el('div', {class: 'form-card'});
-  ui.fields = el('div', {class: 'form-card'},
+  ui.fields = el('section', {class: 'card scene-form-card', id:'options-scene'},
+    el('h2', {class:'card-title', id:'scene-form-title', text:'Параметры модели'}),
     el('label', {class: 'field', for: 'scene-prompt'}, el('span', {text: 'Описание объекта'}), ui.prompt),
     el('div', {class: 'grid-2'},
-      el('label', {class: 'field', for: 'scene-backend'}, el('span', {text: 'Движок'}), ui.backend),
-      el('label', {class: 'field', for: 'scene-dims'}, el('span', {text: 'Габариты, мм'}), ui.dims)),
-    ui.reference.node,
-    el('div', {class: 'grid-3'},
+      el('label', {class: 'field', for: 'scene-dims'}, el('span', {text: 'Габариты, мм'}), ui.dims),
       el('label', {class: 'field', for: 'scene-hole-count'}, el('span', {text: 'Число отверстий'}), ui.holeCount),
       el('label', {class: 'field', for: 'scene-hole-diameter'}, el('span', {text: 'Диаметр отверстий, мм'}), ui.holeDiameter),
       el('label', {class: 'field', for: 'scene-hole-tolerance'}, el('span', {text: 'Допуск диаметра, мм'}), ui.holeTolerance)),
-    el('details', {class: 'more'}, el('summary', {text: 'Дополнительно'}),
-      el('label', {class: 'field', for: 'scene-features'}, el('span', {text: 'Обязательные признаки'}), ui.features)),
-    el('div', {class: 'submit-row'}, ui.submit, el('span', {class: 'hint', text: '≈ 2–10 мин'})));
-  ui.form.append(el('form', {class: 'card form-card', 'aria-labelledby': 'scene-form-title', onsubmit: submit},
-    el('h2', {class: 'card-title', id: 'scene-form-title', text: 'Новая 3D-сцена'}), ui.notReady, ui.fields));
+    el('details', {class: 'more'}, el('summary', {text: 'Референс и обязательные признаки'}),
+      ui.reference.node, el('label', {class: 'field', for: 'scene-features'}, el('span', {text: 'Обязательные признаки'}), ui.features)),
+    el('div', {class: 'submit-row'}, ui.submit, ui.copyPrompt));
+  ui.modelName = el('output', {class:'scene-model-name'});
+  ui.form.append(el('form', {class: 'scene-form', 'aria-labelledby': 'scene-form-title', onsubmit: submit},
+    ui.fields, el('section', {class:'card scene-form-card'}, el('h2', {class:'card-title', text:'Движок и модель'}),
+      el('label', {class:'field', for:'scene-backend'}, el('span', {text:'Геометрический движок'}), ui.backend),
+      el('div', {class:'field'}, el('span', {text:'Модель генерации кода · роль coder'}), ui.modelName), ui.notReady)));
+  ui.prompt.addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      if (!ui.submit.disabled) ui.prompt.form.requestSubmit(ui.submit);
+    }
+  });
 }
 
 async function loadCaps() {
@@ -80,6 +97,7 @@ async function loadCaps() {
   catch (error) { caps = {error: error.message}; }
   await refreshSystem();
   renderFormState();
+  renderChecks();
 }
 
 function renderFormState() {
@@ -88,7 +106,8 @@ function renderFormState() {
   blender.disabled = !caps?.critic;
   blender.textContent = blender.disabled ? 'Blender (требуется heavy)' : 'Blender';
   if (blender.disabled && ui.backend.value === 'blender') ui.backend.value = 'openscad';
-  ui.fields.hidden = !ready;
+  ui.modelName.textContent = state.preferences?.roles?.coder?.model || 'Нет данных';
+  ui.submit.disabled = !ready || submitting;
   ui.notReady.hidden = Boolean(ready);
   ui.reference.setEnabled(Boolean(caps?.vision), 'Фото недоступно: нужна vision-модель (см. «Система»)');
   if (ready) return;
@@ -104,6 +123,7 @@ function renderFormState() {
 
 async function submit(event) {
   event.preventDefault();
+  if (!state.connected || ui.submit.disabled) return;
   const prompt = ui.prompt.value.trim();
   if (!prompt) { ui.prompt.focus(); toast('Опишите объект', 'error'); return; }
   const text = ui.dims.value.trim().replace(/[x×,;]/gi, ' ');
@@ -111,7 +131,7 @@ async function submit(event) {
   if (sizes && (sizes.length !== 3 || sizes.some(value => !Number.isFinite(value) || value <= 0))) {
     toast('Габариты: три положительных числа в мм через пробел', 'error'); ui.dims.focus(); return;
   }
-  ui.submit.disabled = true;
+  submitting = ui.submit.disabled = true;
   const project = state.projectId;
   try {
     const backend = ui.backend.value, features = ui.features.value.split('\n').map(line => line.trim()).filter(Boolean);
@@ -128,7 +148,7 @@ async function submit(event) {
     refreshQueue();
     if (project === state.projectId) selectTask(created.id);
   } catch (error) { showError(error); }
-  finally { ui.submit.disabled = false; }
+  finally { submitting = false; renderFormState(); }
 }
 
 /* ---------- Выбор задачи ---------- */
@@ -191,18 +211,12 @@ function clearModel() {
 
 function renderViewer(reloadModel = false) {
   const result = task?.media_result;
+  ui.copyPrompt.disabled = !task;
   const files = result?.files || [];
   const hasStl = task && ['done', 'failed'].includes(task.status) && files.includes('model.stl');
-  const head = el('div', {class: 'card-head'},
-    el('h2', {class: 'card-title', id: 'viewer-title', text: 'Просмотр модели'}),
-    el('span', {class: 'card-sub mono', text: hasStl ? 'model.stl' + (geometryInfo ? ' · ' + geometryInfo.triangles.toLocaleString('ru-RU') + ' треугольников' : '') : ''}));
   if (reloadModel) clearModel();
   if (!ui.area) ui.area = el('div', {class: 'viewer', role: 'img', 'aria-label': 'Просмотр 3D-модели'});
   const area = ui.area;
-  ui.bubble.hidden = !task;
-  ui.bubble.textContent = task?.request || '';
-  const caption = task ? el('p', {class: 'hint', 'aria-live': 'polite'},
-    statusLabel(task.ui_status || task.status) + ' · ' + fmtDateTime(task.created)) : null;
   if (!task) area.replaceChildren(placeholder(state.connected ? 'Модель ещё не создана' : 'Нет подключения'));
   else if (ACTIVE.includes(task.status)) {
     const stage = task.current_action?.stage;
@@ -218,30 +232,94 @@ function renderViewer(reloadModel = false) {
   }
   const canSave = Boolean(currentProject()) && task?.project_id === state.projectId
     && ['done', 'geometry_only'].includes(task?.media_result?.status);
-  const buttons = el('div', {class: 'actions'},
-    el('button', {type: 'button', class: 'btn btn-outline', text: 'Повернуть', 'aria-pressed': String(Boolean(viewer?.spinning)),
-      disabled: !viewer, onclick: event => { viewer.spinning = !viewer.spinning; event.currentTarget.setAttribute('aria-pressed', String(viewer.spinning)); viewer.render(); }}),
-    el('button', {type: 'button', class: 'btn btn-outline', text: 'Каркас / сплошная', disabled: !viewer,
-      onclick: () => { viewer.wireframe(); }}),
+  const expandExport = () => {
+    ui.export.open = true;
+    emit('show-scene-inspector');
+    ui.export.querySelector('summary').focus();
+  };
+  const toolbar = el('div', {class:'scene-view-tools', 'aria-label':'Управление камерой'},
+    viewToggle('spin', 'Автовращение', 'rotate'),
+    viewToggle('wire', 'Каркасный режим', 'layers'),
+    el('button', {type:'button', class:'btn btn-outline icon-btn', 'aria-label':'Вписать в кадр', title:'Вписать в кадр',
+      disabled:!viewer, onclick:() => viewer?.fit()}, icon('target', 13)),
+    viewToggle('grid', 'Оси и сетка', 'grid'),
+    el('button', {type:'button', class:'btn btn-outline icon-btn scene-export-shortcut', 'aria-label':'Открыть экспорт',
+      title:'Открыть экспорт', onclick:expandExport}, icon('download', 13)));
+  ui.viewerCard.dataset.background = viewOptions.background;
+  ui.viewerCard.replaceChildren(area, toolbar,
+    el('span', {class:'scene-view-badge mono', role:'status', text:task
+      ? statusLabel(task.ui_status || task.status) + ' · ' + fmtDateTime(task.created) : 'Просмотр модели'}),
+    ...(hasStl ? [el('div', {class:'scene-view-info mono'},
+      el('span', {text:'model.stl' + (geometryInfo ? ' · ' + geometryInfo.triangles.toLocaleString('ru-RU') + ' треугольников' : '')}),
+      el('span', {text:'камера: орбита · перетаскивание — вращение, колесо — зум'}))] : []),
+    el('span', {class:'scene-view-axes mono', hidden:!viewer || !viewOptions.grid, 'aria-hidden':'true', text:'X · Y · Z'}));
+  const script = result?.backend === 'blender' ? 'Сценарий Blender' : 'Сгенерированный OpenSCAD';
+  ui.source.replaceChildren(el('div', {class:'card-head'},
+    el('h2', {class:'card-title'}, icon('code', 14), script),
+    el('div', {class:'actions'},
+      el('button', {type:'button', class:'btn btn-outline btn-small', disabled:true, text:'Открыть файл'}),
+      el('button', {type:'button', class:'btn btn-outline btn-small', disabled:true, text:'Пересобрать'}))),
+    el('p', {class:'hint mono', text:'API результатов отдаёт STL и PNG. Исходник и пересборка сценария сейчас недоступны.'}));
+  ui.view.replaceChildren(el('summary', {text:'Просмотр'}), viewSettings());
+  ui.export.replaceChildren(el('summary', {text:'Экспорт'}), el('div', {class:'v3-inspector-body'},
+    el('div', {class:'scene-format-list'}, ['STL','PNG','3MF','STEP','OBJ','GLB','FBX'].map(format =>
+      el('span', {class:'scene-format', dataset:{supported:String(format === 'STL' || format === 'PNG')}, text:format}))),
+    el('div', {class: 'actions'},
     el('button', {type: 'button', class: 'btn btn-outline', disabled: !hasStl,
       onclick: () => download('model.stl')}, icon('download'), 'Скачать STL'),
     el('button', {type: 'button', class: 'btn btn-outline', text: 'Показать PNG', disabled: !files.includes('preview.png'),
       onclick: openPreview}),
-    el('button', {type: 'button', class: 'btn btn-outline', text: 'Изменить описание', disabled: !task,
-      onclick: () => {
-        ui.prompt.value = task.request;
-        recordDraft('scene');
-        ui.prompt.focus();
-      }}),
     el('button', {type: 'button', class: 'btn btn-outline', text: 'Скачать PNG', disabled: !files.includes('preview.png'),
       onclick: () => download('preview.png')}),
     el('button', {type: 'button', class: 'btn btn-primary', text: task?.media_save?.error ? 'Повторить сохранение' : 'Сохранить в Windows', disabled: !hasStl || !canSave,
-      onclick: saveToProject}));
-  ui.viewerCard.replaceChildren(head, area, ...[caption, buttons].filter(Boolean));
-  if (caption) caption.style.marginBottom = '10px';
-  if (task?.media_save?.error) ui.viewerCard.append(el('p', {class: 'hint', role: 'alert', text: task.media_save.error}));
-  for (const path of Object.values(task?.media_save?.paths || {})) ui.viewerCard.append(el('p', {class: 'hint mono', text: path}));
+      onclick: saveToProject})),
+    el('p', {class:'hint', text:'3MF, STEP, OBJ, GLB и FBX пока не экспортируются.'}),
+    ...(task?.media_save?.error ? [el('p', {class:'hint', role:'alert', text:task.media_save.error})] : []),
+    ...Object.values(task?.media_save?.paths || {}).map(path => el('p', {class:'hint mono', text:path}))));
   renderChecks();
+}
+
+function viewToggle(key, label, glyph) {
+  return el('button', {type:'button', class:'btn btn-outline icon-btn', 'aria-label':label, title:label,
+    'aria-pressed':String(viewOptions[key]), dataset:{viewOption:key}, disabled:!viewer,
+    onclick:() => setViewOption(key, !viewOptions[key])}, icon(glyph, 13));
+}
+
+function setViewOption(key, value) {
+  viewOptions[key] = value;
+  if (viewer) {
+    viewer.spinning = viewOptions.spin;
+    viewer.display(viewOptions);
+  }
+  ui.viewerCard.dataset.background = viewOptions.background;
+  ui.viewerCard.querySelector('.scene-view-axes').hidden = !viewer || !viewOptions.grid;
+  for (const root of [ui.viewerCard, ui.view]) {
+    for (const button of root.querySelectorAll('[data-view-option]')) {
+      const option = button.dataset.viewOption;
+      button.setAttribute('aria-pressed', String(option === 'solid' ? !viewOptions.wire : viewOptions[option]));
+    }
+  }
+  for (const input of ui.view.querySelectorAll('input')) input.checked = viewOptions[input.name];
+}
+
+function viewSettings() {
+  const mode = (key, text, wire) => el('button', {type:'button', class:'btn btn-outline btn-small', text,
+    'aria-pressed':String(viewOptions.wire === wire), dataset:{viewOption:key}, disabled:!viewer,
+    onclick:() => setViewOption('wire', wire)});
+  const background = el('select', {id:'scene-background'}, [['studio','Студия'],['gradient','Градиент'],['black','Чёрный']]
+    .map(([value,text]) => el('option', {value,text})));
+  background.value = viewOptions.background;
+  background.onchange = () => setViewOption('background', background.value);
+  const toggle = (key, text) => el('label', {class:'scene-switch'},
+    el('span', {text}), el('input', {type:'checkbox', name:key, checked:viewOptions[key], disabled:!viewer,
+      onchange:event => setViewOption(key, event.target.checked)}));
+  return el('div', {class:'v3-inspector-body'},
+    el('div', {class:'field'}, el('span', {text:'Режим отображения'}),
+      el('div', {class:'scene-display-mode'}, mode('solid','Твёрдый',false), mode('wire','Каркас',true),
+        el('button', {type:'button', class:'btn btn-outline btn-small', disabled:true, text:'Материал', title:'STL не хранит материалы'}))),
+    el('label', {class:'field', for:background.id}, el('span', {text:'Фон'}), background),
+    toggle('grid','Показывать сетку'), toggle('spin','Автовращение'),
+    el('p', {class:'hint', text:'Формат STL не хранит материалы.'}));
 }
 
 async function showPreview(taskId, area) {
@@ -264,6 +342,7 @@ async function loadModel(taskId, area) {
       three = three || await import('./vendor/three.module.min.js');
       if (ui.area !== area) return;
       viewer = createViewer(area, positions);
+      viewer.spinning = viewOptions.spin;
     } catch (error) {
       area.replaceChildren(placeholder('Просмотр недоступен (WebGL или Three.js): ' + error.message));
     }
@@ -336,20 +415,25 @@ function createViewer(area, positions) {
   const geometry = new T.BufferGeometry();
   geometry.setAttribute('position', new T.BufferAttribute(positions, 3));
   geometry.computeVertexNormals();
-  geometry.computeBoundingSphere();
   geometry.center();
+  geometry.computeBoundingSphere();
   const radius = geometry.boundingSphere?.radius || 1;
-  const material = new T.MeshStandardMaterial({color: 0x9fe7dc, roughness: 0.55, metalness: 0.05, side: T.DoubleSide});
+  const material = new T.MeshStandardMaterial({color:0x47a6a0, roughness:0.55, metalness:0.05,
+    side:T.DoubleSide, wireframe:viewOptions.wire});
   const model = new T.Mesh(geometry, material);
   const group = new T.Group();
   group.add(model);
   group.rotation.x = -Math.PI / 2;
   scene.add(group);
+  const grid = new T.GridHelper(radius * 4, 14, 0x36535b, 0x253840);
+  grid.position.y = geometry.boundingBox.min.z - radius * 0.015;
+  grid.visible = viewOptions.grid;
+  scene.add(grid);
   scene.add(new T.HemisphereLight(0xffffff, 0x223344, 1.1));
   const light = new T.DirectionalLight(0xffffff, 1.4);
   light.position.set(1, 2, 3);
   scene.add(light);
-  let distance = radius * 3;
+  let distance = radius * 2.45;
   const place = () => { camera.position.set(distance * 0.55, distance * 0.65, distance * 0.55); camera.lookAt(0, 0, 0); };
   place();
   area.replaceChildren(renderer.domElement);
@@ -379,6 +463,7 @@ function createViewer(area, positions) {
     render();
   });
   canvas.addEventListener('pointerup', () => { drag = null; });
+  canvas.addEventListener('pointercancel', () => { drag = null; });
   canvas.addEventListener('wheel', event => {
     event.preventDefault();
     distance = Math.min(radius * 20, Math.max(radius * 1.2, distance * (event.deltaY > 0 ? 1.1 : 0.9)));
@@ -399,11 +484,15 @@ function createViewer(area, positions) {
       state3d.spinning = value && !matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (state3d.spinning && !state3d.frame) state3d.frame = requestAnimationFrame(loop);
     },
-    render,
-    wireframe() { material.wireframe = !material.wireframe; render(); },
+    display(options) { material.wireframe = options.wire; grid.visible = options.grid; render(); },
+    fit() {
+      distance = radius * 2.45 / Math.min(1, camera.aspect);
+      group.rotation.set(-Math.PI / 2, 0, 0);
+      place(); render();
+    },
     dispose() {
       cancelAnimationFrame(state3d.frame); observer.disconnect();
-      geometry.dispose(); material.dispose(); renderer.dispose();
+      geometry.dispose(); material.dispose(); grid.geometry.dispose(); grid.material.dispose(); renderer.dispose();
     },
   };
 }
@@ -467,7 +556,7 @@ function renderChecks() {
     ? 'пройдена · попытка ' + attempt
     : visual?.detail || (task?.current_action?.stage === 'vision' && !result ? 'выполняется' : 'не выполнена'));
   ui.checksCard.replaceChildren(
-    el('div', {class: 'card-head'}, el('h2', {class: 'card-title', id: 'checks-title', text: 'Проверки геометрии'}),
+    el('div', {class: 'card-head'}, el('h2', {class: 'card-title', id: 'checks-title', text: 'Проверки'}),
       task ? el('span', {class: 'card-sub', text: result?.backend || progress?.backend || ''}) : null),
     rows.length ? el('ul', {class: 'checks'}, rows) : el('p', {class: 'empty', text: 'Проверки появятся после создания модели.'}));
   const files = result?.files || [];

@@ -37,11 +37,21 @@ const tabsByScreen = {
     "Собранные данные":"Нужна регистрация источников по исследованию.", "Отчёт":"Нужно сохранение отчётов исследования.",
     "История":"Нужен реестр исследований проекта.",
   },
-  monitor:{'Сервисы и API':null,'Ресурсы':'Непрерывные показатели GPU, CPU, RAM и дисков не поступают из API.','Ошибки и логи':'Доступны статусы сервисов и журналы отдельных задач.'},
-  models:{'Локальные модели':null,'Каталог':'Установка и внешний каталог моделей пока не подключены.'},
-  materials:{'Файлы проекта':null,'PNG и 3D':null,'Видео':'Нужно видеохранилище проекта.'},
-  analytics:{'Обзор':null,'Рынок':'Нужны источники и хранилище рыночных данных.','Продажи':'Нет подключённых данных о продажах и доходах.'},
-  automation:{'Очередь':null,'Сценарии':'Нужны шаги автоматизации и расписание.','Ночной пакет':'Нужен исполнитель и восстановление пакетных этапов.'},
+  monitor:{'Ресурсы':null,'Сервисы и API':null,'Ошибки и логи':'Доступны статусы сервисов и журналы отдельных задач.'},
+  models:{'Все модели':null,'LLM':null,'Изображения':null,'Видео':'Видеомодели не зарегистрированы в API панели.',
+    'Аудио':'Аудиоматериалы и модели синтеза пока не подключены.','3D':'Каталог нейромоделей 3D пока не подключён.',
+    'Embedding':null,'Облачные':'Подключение облака задаётся в настройках и действует через существующие разрешения.'},
+  materials:{'Все материалы':null,'Изображения':null,'Видео':'Нужно видеохранилище проекта.',
+    'Аудио':'Нужен учёт аудиоартефактов.','3D-модели':null,'Исследования':'Нет реестра материалов исследований.',
+    'Отчёты':'Отчёты доступны из отдельных задач.','Цифровые товары':'Нет реестра товаров.',
+    'Архивы':'Нет общего индекса архивов.','Корзина':'Удалённые PNG доступны через Image Studio.'},
+  analytics:{'Обзор':null,'Исследование рынка':'Нужны источники и хранилище рыночных данных.','Конкуренты':'Нет набора данных о конкурентах.',
+    'Тренды':'Нет источника данных о трендах.','Видео':'Нужны метрики видео.','Товары':'Нет реестра товаров.',
+    'Продажи':'Нет подключённых данных о продажах и доходах.','Расходы':'API не выдаёт финансовые расходы.',
+    'Эксперименты':'Результаты evals доступны в Настройках → Статистика.','Рекомендации агента':'Нет реестра рекомендаций.'},
+  automation:{'Конструктор':'Нужны сохраняемые цепочки и их исполнитель.','Шаблоны':'Нет реестра шаблонов автоматизации.',
+    'Расписание и лимиты':'Нет API расписаний.','Очередь задач':null,'Управление GPU':'Нет телеметрии и управления GPU через API.',
+    'История запусков':null,'Утренние отчёты':'Нужен исполнитель и восстановление пакетных этапов.'},
 };
 const $ = id => document.getElementById(id);
 const action = (text, onclick) => el('button', {type:'button', class:'btn btn-outline btn-small', text, onclick});
@@ -51,8 +61,9 @@ const list = rows => rows.length
   : note('Данных пока нет.');
 const card = (title, ...content) => el('section', {class:'card'},
   el('h3', {class:'card-title', text:title}), ...content);
-let surface, tools, active = 'code', tab, version = 0;
-let contextSnapshot, studioContext = {}, sceneContext = null;
+const grid = (...children) => el('div', {class:'v3-grid'}, ...children);
+let surface, tools, sceneInspector, mediaPane, active = 'code', tab, version = 0, mediaVersion = 0;
+let contextSnapshot, studioContext = {}, sceneContext = null, imageContext = null;
 const storedContext = sessionStorage.getItem('agentos-v3-context');
 let contextOpen = storedContext === null ? matchMedia('(min-width:1101px)').matches : storedContext === '1';
 let navCollapsed = sessionStorage.getItem('agentos-v3-nav') === '1';
@@ -64,6 +75,7 @@ function toggleContext(open) {
   sessionStorage.setItem('agentos-v3-context', Number(open));
   $('v3-context').hidden = !open;
   $('v3-context-toggle').setAttribute('aria-expanded', String(open));
+  $('v3-modes-switch').setAttribute('aria-expanded', String(open));
 }
 
 export function refreshShell() {
@@ -79,7 +91,7 @@ export function refreshShell() {
     .map(x => x.name + ' · ' + x.detail).join('   ');
   $('v3-queue-status').textContent = counts && !state.offline
     ? 'Очередь ' + (counts.queued || 0) + ' · выполняется ' + (counts.running || 0) : 'Очередь · нет данных';
-  const context = active === 'scene' ? sceneContext : active === 'code' ? studioContext : null;
+  const context = {scene:sceneContext, code:studioContext, image:imageContext}[active];
   const snapshot = JSON.stringify([active, project?.name, model, state.offline, state.worker?.alive, state.worker?.active_task_id, serviceRows, context]);
   if (snapshot === contextSnapshot) return;
   contextSnapshot = snapshot;
@@ -93,12 +105,16 @@ export function refreshShell() {
     ['Проект', project?.name || 'Без проекта'], ['Задача', context?.id?.slice(0, 8)], ['Режим', context?.mode],
     ...(context?.title ? [['Название', context.title]] : []), ...(context?.status ? [['Статус', context.status]] : []),
     ...(context?.stage ? [['Этап', context.stage]] : []), ...(context?.steps ? [['Шаги завершены', context.steps]] : []),
-  ])) : null;
+  ])) : active === 'image' ? card('Партия', params([
+    ['Серия', context?.series?.slice(0, 8)], ['Кадр', context?.id?.slice(0, 8)],
+    ['Готово', context?.ready], ['В работе', context?.active], ['Модель', context?.checkpoint], ['Seed', context?.seed],
+  ]), note('Постобработка требует отдельного workflow.')) : null;
   $('v3-context').replaceChildren(el('div', {class:'v3-context-head'}, icon('sliders', 14), 'Параметры',
     el('button', {type:'button', class:'icon-btn', 'aria-label':'Закрыть контекст', onclick:() => {
       toggleContext(false); $('v3-context-toggle').focus();
     }}, icon('close', 14))), ...(selected ? [selected,
-      ...(active === 'code' ? [card('Модель и ресурсы', params([['Модель роли coder', model], ['GPU-время', null]]))] : [])
+      ...(active === 'code' ? [card('Модель и ресурсы', params([['Модель роли coder', model], ['GPU-время', null]]))]
+        : active === 'scene' ? sceneInspector() : [])
     ] : [card('Контекст',
     el('dl', {}, [['Раздел', spaces[active]?.[0] || 'Проект'], ['Проект', project?.name || 'Без проекта'],
       ['Worker', state.offline ? 'Нет связи' : state.worker?.alive ? 'Доступен' : 'Нет данных'],
@@ -113,34 +129,43 @@ async function renderData(key, title, project) {
   const taskRows = rows => list(rows.map(t => action(statusLabel(t.status) + ' · ' + t.request, () => openTask(t))));
   if (key === 'monitor') {
     const data = await api('/system/status');
-    return card('Сервисы', list(data.services.map(s => s.name + ' · ' + s.detail)),
+    const services = card('Сервисы', list(data.services.map(s => s.name + ' · ' + s.detail)),
       action('Диагностика сервисов', () => openSystem()));
+    return title === 'Ресурсы' ? grid(card('GPU и VRAM', note('Нет данных')), card('CPU, RAM и диски', note('Нет данных')), services) : services;
   }
   if (key === 'models') {
     const [providers, available] = await Promise.all([api('/images/providers'), api('/status/roles')]);
-    return el('div', {}, card('Ollama', list(Object.entries(state.preferences?.roles || {}).map(([role, value]) =>
-      role + ' · ' + value.model + ' · ' + (available[role] === true ? 'доступна' : available[role] === false ? 'нет модели' : 'нет данных')))),
-    card('Модели изображений', list(providers.providers.flatMap(p =>
-      p.capabilities?.checkpoints?.length ? p.capabilities.checkpoints : [p.name + ' · ' + (p.available ? 'нет списка моделей' : 'недоступен')]))));
+    const roles = Object.entries(state.preferences?.roles || {}).filter(([role]) =>
+      title === 'Все модели' || (title === 'Embedding' ? role === 'embed' : role !== 'embed'));
+    const local = roles.map(([role, value]) => card(value.model,
+      note(role + ' · ' + (available[role] === true ? 'доступна' : available[role] === false ? 'нет модели' : 'нет данных'))));
+    const images = card('Модели изображений', list(providers.providers.flatMap(p =>
+      p.capabilities?.checkpoints?.length ? p.capabilities.checkpoints : [p.name + ' · ' + (p.available ? 'нет списка моделей' : 'недоступен')])));
+    if (title === 'Изображения') return images;
+    return grid(...local, ...(title === 'Все модели' ? [images] : []));
   }
   if (key === 'analytics') {
     const data = await api('/system/stats?' + query);
-    return card('Статистика задач', note('Задач: ' + (data.tasks ?? 'нет данных')),
-      list(Object.entries(data.outcomes || {}).map(([name,count]) => statusLabel(name) + ' · ' + count)));
+    return grid(card('Завершённые задачи', note(String(data.tasks ?? 'Нет данных'))),
+      card('Доля успешных', note(data.success_rate == null ? 'Нет данных' : Math.round(data.success_rate * 100) + '%')),
+      card('Медиана длительности', note(data.duration_median_s == null ? 'Нет данных' : data.duration_median_s + ' с')),
+      card('Исходы', list(Object.entries(data.outcomes || {}).map(([name,count]) => statusLabel(name) + ' · ' + count))));
   }
   if (key === 'automation') {
     query.set('limit', '20');
-    return card('Задачи проекта', taskRows(await api('/tasks?' + query)));
+    const tasks = await api('/tasks?' + query);
+    return card(title, taskRows(tasks.filter(task => title === 'Очередь задач'
+      ? ['queued','running','awaiting_approval','cancel_requested'].includes(task.status)
+      : !['queued','running','awaiting_approval','cancel_requested'].includes(task.status))));
   }
-  if (key === 'materials' && title === 'Файлы проекта') {
+  if (key === 'materials' && title === 'Все материалы') {
     if (!project) return card(title, note('Выберите проект, чтобы увидеть его файлы.'));
     const data = await api('/projects/' + encodeURIComponent(project) + '/files');
-    return card(title, list(data.entries || []));
+    return card('Файлы проекта', list(data.entries || []));
   }
   if (key === 'materials') {
-    const [images, scenes] = await Promise.all([api('/images/gallery?' + query),
-      api('/tasks?' + new URLSearchParams([...query, ['kind','scene'],['status','done'],['limit','20']]))]);
-    return el('div', {}, card('Изображения', taskRows(images)), card('3D', taskRows(scenes)));
+    return title === 'Изображения' ? card(title, taskRows(await api('/images/gallery?' + query)))
+      : card(title, taskRows(await api('/tasks?' + new URLSearchParams([...query, ['kind','scene'],['status','done'],['limit','20']]))));
   }
   return card(title, note('Нет данных.'));
 }
@@ -152,15 +177,15 @@ function drawExtra() {
   if (!Object.hasOwn(choices, tab || '')) tab = Object.keys(choices)[0];
   const title = tab, why = choices[title];
   const body = el('div', {class:'v3-content', 'aria-live':'polite'});
-  surface.replaceChildren(el('div', {class:'v3-heading'}, icon(spaces[key][1]), el('h2', {text:spaces[key][0]})),
-    el('nav', {class:'v3-tabs', 'aria-label':'Вкладки'}, Object.keys(choices).map(label =>
-      el('button', {type:'button', class:'v3-tab', 'aria-pressed':String(label === title), text:label,
-        onclick: () => { tab = label; sessionStorage.setItem("agentos-v3-tab-" + key, label); drawExtra(); }}))), body);
+  const nav = el('nav', {class:'v3-tabs', 'aria-label':'Вкладки'}, Object.keys(choices).map(label =>
+    el('button', {type:'button', class:'v3-tab', 'aria-pressed':String(label === title), text:label,
+      onclick: () => { tab = label; sessionStorage.setItem('agentos-v3-tab-' + key, label); drawExtra(); }})));
+  tools.replaceChildren(...(key === 'materials' ? [] : [nav]));
+  surface.replaceChildren(key === 'materials' ? el('div', {class:'v3-library'}, nav, body) : body);
   if (why) {
     if (key === "video" && title === "Генерация видео") {
-      body.append(el("div", {class:"v3-video-layout"},
-        card("Предпросмотр", note("Превью появится после подключения видеоэкспорта.")),
-        card(title, note(why))));
+      body.append(grid(card(title, note(why)), card('Предпросмотр',
+        el('div', {class:'v3-videoframe'}, note('Превью появится после подключения видеоэкспорта.')))));
     } else body.append(card(title, note(why)));
     if (key !== 'video' || !state.connected) return;
     const query = projectQuery(new URLSearchParams({limit:'5'}));
@@ -182,36 +207,69 @@ function drawExtra() {
 
 function drawTools(key, hooks) {
   tools.replaceChildren();
+  mediaVersion++;
+  mediaPane.hidden = true;
+  delete $('main').dataset.scenePane;
+  delete $('main').dataset.imagePane;
   if (key !== 'image' && key !== 'scene') return;
-  const detail = el('div', {class:'v3-content', hidden:true});
-  const unavailable = reason => { detail.hidden = false; detail.replaceChildren(note(reason)); };
+  const showPane = content => {
+    $('main').dataset[key + 'Pane'] = 'secondary';
+    mediaPane.hidden = false;
+    mediaPane.replaceChildren(content);
+    $('main').scrollTop = 0;
+  };
+  const unavailable = (title, reason) => showPane(card(title, note(reason)));
+  async function sceneGallery() {
+    const project = state.projectId, requested = ++mediaVersion;
+    showPane(card('Галерея 3D', note('Загрузка…')));
+    const history = action('Все задачи 3D', hooks.sceneHistory);
+    try {
+      const query = projectQuery(new URLSearchParams({kind:'scene', status:'done', limit:'30'}));
+      const tasks = await api('/tasks?' + query);
+      if (requested !== mediaVersion || project !== state.projectId) return;
+      const tiles = tasks.map(task => card('Модель', action(task.request, () => openTask(task))));
+      showPane(card('Галерея 3D', history, tiles.length ? grid(...tiles) : note('Готовых моделей пока нет.')));
+    } catch (error) {
+      if (requested === mediaVersion && project === state.projectId) showPane(card('Галерея 3D', history, note(error.message)));
+    }
+  }
   const tabs = key === 'scene' ? [
     ['Параметрика', hooks.parametric],
-    ['Игровые ассеты', () => unavailable(sceneTools['Игровые ассеты'])],
+    ['Игровые ассеты', () => unavailable('Игровые ассеты', sceneTools['Игровые ассеты'])],
     ['Обычные модели', hooks.ordinaryScene],
-    ['Нейро-генерация 3D', () => unavailable(sceneTools['Нейро-генерация 3D'])],
-    ['Подготовка товара', () => unavailable(sceneTools['Подготовка товара'])],
-    ['Галерея', hooks.sceneHistory],
-    ['Корзина', () => unavailable(sceneTools['Корзина'])],
-  ] : [['Text-to-Image', hooks.imageForm], ['Галерея', hooks.gallery], ['Корзина изображений', hooks.trash],
-    ['Пакетные задачи', hooks.imageBatch], ...Object.entries(imageTools).map(([label, reason]) => [label, () => unavailable(reason)])];
-  const buttons = tabs.map(([label, run], index) =>
-    el('button', {type:'button', class:'v3-tab', text:label, 'aria-pressed':String(index === 0), onclick:() => {
-      detail.hidden = true;
+    ['Нейро-генерация 3D', () => unavailable('Нейро-генерация 3D', sceneTools['Нейро-генерация 3D'])],
+    ['Подготовка товара', () => unavailable('Подготовка товара', sceneTools['Подготовка товара'])],
+    ['Галерея', sceneGallery],
+    ['Корзина', () => unavailable('Корзина 3D', sceneTools['Корзина'])],
+  ] : [['Text-to-Image', hooks.imageForm],
+    ...Object.entries(imageTools).map(([label, reason]) => [label, () => unavailable(label, reason)]),
+    ['Пакетные задачи', hooks.imageBatch], ['Галерея', hooks.gallery], ['Корзина', hooks.trash, 'Корзина изображений']];
+  const initial = key === 'scene' && $('scene-backend').value === 'blender' ? 2 : 0;
+  const buttons = tabs.map(([label, run, ariaLabel], index) =>
+    el('button', {type:'button', class:'v3-tab', text:label, 'aria-label':ariaLabel, 'aria-pressed':String(index === initial), onclick:() => {
+      mediaVersion++;
+      mediaPane.hidden = true;
+      delete $('main').dataset[key + 'Pane'];
       buttons.forEach(button => button.setAttribute('aria-pressed', String(button.textContent === label)));
       run();
     }}));
-  if (key === 'scene') $('scene-backend').addEventListener('change', event => {
-    buttons.forEach((button, index) => button.setAttribute('aria-pressed', String(index === (event.target.value === 'blender' ? 2 : 0))));
-  }, {signal: sceneTabsSignal.signal});
-  tools.append(el('nav', {class:'v3-tabs', 'aria-label':'Вкладки'}, buttons), detail);
+  if (key === 'scene') {
+    sceneTabsSignal?.abort();
+    sceneTabsSignal = new AbortController();
+    $('scene-backend').addEventListener('change', event => {
+      buttons.forEach((button, index) => button.setAttribute('aria-pressed', String(index === (event.target.value === 'blender' ? 2 : 0))));
+    }, {signal:sceneTabsSignal.signal});
+  }
+  tools.append(el('nav', {class:'v3-tabs', 'aria-label':'Вкладки'}, buttons));
 }
 
 let sceneTabsSignal;
 export function mountWorkspaces(work, hooks) {
   surface = el('div', {class:'v3-screen', hidden:true});
   tools = $('v3-tools');
-  work.prepend(surface);
+  sceneInspector = hooks.sceneInspector;
+  mediaPane = el('div', {id:'scene-secondary', class:'v3-content', hidden:true});
+  work.prepend(surface, mediaPane);
   const history = $('studio-history'), historyToggle = $('studio-history-toggle');
   const showHistory = open => {
     historyToggle.setAttribute('aria-expanded', String(open));
@@ -224,7 +282,7 @@ export function mountWorkspaces(work, hooks) {
   $('studio-modes').replaceChildren(el('span', {text:'Быстрые режимы'}), ...modes.map(([label, run]) => action(label, run)));
   const links = Object.entries(spaces).map(([key,[name,glyph]]) => el('button', {type:'button',
     'data-workspace':key, 'aria-label':name, title:name, onclick:() => hooks.select(key)}, icon(glyph), el('span', {text:name})));
-  $('v3-nav').replaceChildren(...links);
+  $('v3-nav').replaceChildren(el('p', {class:'label v3-nav-label', text:'Рабочие пространства'}), ...links);
   const mobile = matchMedia('(max-width:899.98px)');
   const nav = $('v3-nav-toggle');
   function navState() {
@@ -240,27 +298,34 @@ export function mountWorkspaces(work, hooks) {
   mobile.addEventListener('change', navState);
   navState();
   $('v3-context-toggle').onclick = () => toggleContext(!contextOpen);
+  on('show-scene-inspector', () => toggleContext(true));
   toggleContext(contextOpen);
   on('section', key => {
     if (active !== key) tab = sessionStorage.getItem("agentos-v3-tab-" + key);
     active = key; version++;
     document.body.dataset.workspace = key;
     surface.hidden = !Object.hasOwn(tabsByScreen,key);
-    tools.hidden = key !== 'image' && key !== 'scene';
+    tools.hidden = key !== 'image' && key !== 'scene' && !Object.hasOwn(tabsByScreen,key);
     $('settings-view').hidden = key !== 'settings';
     $('v3-studio-bar').hidden = $('studio-modes').hidden = history.hidden = key !== 'code';
     $('scene-checks').hidden = key !== 'scene';
     showHistory(false);
-    $('v3-active-title').hidden = !['code','scene','image'].includes(key);
-    $('v3-active-title').textContent = spaces[key]?.[0] || '';
+    $('v3-active-title').hidden = !spaces[key];
+    $('v3-active-title').replaceChildren(...(spaces[key] ? [icon(spaces[key][1], 15), spaces[key][0]] : []));
+    $('v3-active-subtitle').textContent = key === 'scene' ? 'OpenSCAD · Blender' : '';
     sceneTabsSignal?.abort();
-    sceneTabsSignal = new AbortController();
     for (const button of links) button.setAttribute('aria-current', button.dataset.workspace === key ? 'page' : 'false');
-    if (hasWorkspace(key)) drawExtra(); else drawTools(key, hooks);
+    drawTools(key, hooks);
+    if (hasWorkspace(key)) drawExtra();
     refreshShell();
   });
-  for (const event of ['project','connected']) on(event, () => { if (hasWorkspace(active)) drawExtra(); refreshShell(); });
+  for (const event of ['project','connected']) on(event, () => {
+    if (hasWorkspace(active)) drawExtra();
+    else if (active === 'image' || active === 'scene') drawTools(active, hooks);
+    refreshShell();
+  });
   on('studio-context', detail => { studioContext = detail; refreshShell(); });
+  on('image-context', detail => { imageContext = detail; refreshShell(); });
   on('studio-history-selection', () => showHistory(false));
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && history.classList.contains('studio-history-open')) {

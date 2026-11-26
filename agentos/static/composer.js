@@ -21,7 +21,7 @@ export function mountComposer(root, sectionRoots) {
   const storedMode = sessionStorage.getItem('agentos-composer-mode');
   let auto = storedMode === 'auto' || (storedMode === null && !sessionStorage.getItem('agentos-section'));
   const narrow = matchMedia('(max-width: 620px)');
-  const sceneWide = matchMedia('(min-width: 900px)');
+  const wideImage = matchMedia('(min-width: 900px)');
   function setAuto(value) {
     auto = value;
     sessionStorage.setItem('agentos-composer-mode', value ? 'auto' : 'manual');
@@ -43,6 +43,10 @@ export function mountComposer(root, sectionRoots) {
     const form = nodes.form.querySelector('form');
     const prompt = form.querySelector('#' + prompts[name]);
     const submit = form.querySelector('[type=submit]');
+    if (name === 'scene') {
+      forms.scene = {form, prompt, submit, placeholder:prompt.placeholder};
+      continue;
+    }
     const ready = submit.closest('.submit-row').parentElement;
     const label = prompt.closest('label');
     const placeholder = prompt.placeholder;
@@ -64,18 +68,16 @@ export function mountComposer(root, sectionRoots) {
     const photo = el('button', {
       type: 'button', class: 'btn composer-aux', 'aria-label': 'Прикрепить фото',
       onclick: () => {
-        if (name !== 'scene') {
-          setAuto(false);
-          const text = prompt.value;
-          setSection('scene');
-          if (text && !forms.scene.prompt.value) {
-            forms.scene.prompt.value = text;
-            recordDraft('scene');
-          }
+        setAuto(false);
+        const text = prompt.value;
+        setSection('scene');
+        if (text && !forms.scene.prompt.value) {
+          forms.scene.prompt.value = text;
+          recordDraft('scene');
         }
         const input = forms.scene.form.querySelector('#scene-reference');
-        showOptions('scene', true);
-        if (input.disabled) forms.scene.options.querySelector('button')?.focus();
+        input.closest('details').open = true;
+        if (input.disabled) forms.scene.prompt.focus();
         else input.click();
       },
     }, icon('clip'), el('span', {text: 'Фото'}));
@@ -86,10 +88,14 @@ export function mountComposer(root, sectionRoots) {
       el('span', {class: 'composer-shortcut muted', text: 'Ctrl+Enter'}), submit);
     forms[name] = {form, prompt, submit, options: controls, parameters, slot, ready, placeholder, unavailable};
     form.className = 'composer-form';
-    form.replaceChildren(prompt, controls, toolbar);
+    const side = name === 'image' ? el('section', {class:'card image-prompt-side'},
+      el('h2', {class:'card-title', text:'Параметры'}), controls, toolbar) : null;
+    if (side) form.replaceChildren(el('section', {class:'card image-prompt-card'},
+      el('label', {class:'card-title', for:prompt.id, text:'Промпт'}), prompt), side);
+    else form.replaceChildren(prompt, controls, toolbar);
     if (unavailable) {
       const note = el('p', {class: 'composer-notice muted', role: 'status', hidden: true});
-      form.prepend(note);
+      (side || form).prepend(note);
       const refresh = () => {
         note.hidden = !ready.hidden;
         if (ready.hidden) note.textContent = unavailable.querySelector('p')?.textContent || 'Проверьте доступность в параметрах.';
@@ -132,15 +138,6 @@ export function mountComposer(root, sectionRoots) {
     }, true);
   }
 
-  const photoDraft = el('div', {class: 'composer-attachment', hidden: true});
-  forms.scene.prompt.after(photoDraft);
-  forms.scene.form.addEventListener('agentos-reference', event => {
-    const value = event.detail;
-    photoDraft.hidden = !value;
-    photoDraft.replaceChildren(...(value ? [el('img', {src: value.url, alt: ''}), el('span', {text: value.name}),
-      el('button', {type: 'button', class: 'btn btn-outline btn-small', 'aria-label': 'Убрать вложение', text: 'Убрать',
-        onclick: () => forms.scene.form.dispatchEvent(new CustomEvent('agentos-clear-photo', {bubbles: true}))})] : []));
-  });
   for (const target of [root, document.getElementById('work-col')]) {
     target.addEventListener('dragover', event => {
       if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
@@ -159,13 +156,14 @@ export function mountComposer(root, sectionRoots) {
           recordDraft('scene');
         }
       }
+      forms.scene.form.querySelector('#scene-reference').closest('details').open = true;
       forms.scene.form.dispatchEvent(new CustomEvent('agentos-accept-photo', {bubbles: true, detail: file}));
     });
   }
 
   function showOptions(name, open) {
     const item = forms[name];
-    if (!item) return;
+    if (!item?.options) return;
     item.options.hidden = !open;
     item.parameters.setAttribute('aria-expanded', String(open));
   }
@@ -174,7 +172,7 @@ export function mountComposer(root, sectionRoots) {
     for (const key of Object.keys(forms)) if (key !== name) showOptions(key, false);
     root.closest('.dock').hidden = !forms[name];
     if (!forms[name]) return;
-    forms[name].slot.append(switcher);
+    forms[name].slot?.append(switcher);
     forms[name].prompt.placeholder = auto ? (narrow.matches ? 'Опишите, что нужно сделать' : autoPlaceholder) : forms[name].placeholder;
     for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.section === (auto ? 'auto' : name)));
   }
@@ -182,21 +180,21 @@ export function mountComposer(root, sectionRoots) {
   on('section', name => {
     if (name && name !== 'code' && forms[name]) setAuto(false);
     render(name);
-    if (name === 'scene') showOptions('scene', sceneWide.matches);
+    if (name === 'image') showOptions('image', wideImage.matches);
   });
-  on('project', () => { for (const name of Object.keys(forms)) showOptions(name, name === 'scene' && state.section === 'scene' && sceneWide.matches); });
-  sceneWide.addEventListener('change', () => {
-    if (state.section === 'scene') showOptions('scene', sceneWide.matches);
+  on('project', () => {
+    for (const name of Object.keys(forms)) showOptions(name, name === 'image' && state.section === 'image' && wideImage.matches);
   });
+  wideImage.addEventListener('change', () => { if (state.section === 'image') showOptions('image', wideImage.matches); });
   narrow.addEventListener('change', () => render(state.view === 'workspace' ? '' : state.section));
   document.addEventListener('pointerdown', event => {
-    if (state.section === 'scene' && sceneWide.matches) return;
+    if (state.section === 'image' && wideImage.matches) return;
     if (!root.contains(event.target)) showOptions(state.section, false);
   });
   document.addEventListener('keydown', event => {
-    if (state.section === 'scene' && sceneWide.matches) return;
+    if (state.section === 'image' && wideImage.matches) return;
     const item = forms[state.section];
-    if (event.key === 'Escape' && item && !item.options.hidden) {
+    if (event.key === 'Escape' && item?.options && !item.options.hidden) {
       showOptions(state.section, false);
       item.parameters.focus();
     }

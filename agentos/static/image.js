@@ -1,6 +1,6 @@
 // Раздел «Изображения»: форма серии, галерея проекта и общие помощники форм.
 import {
-  ACTIVE, FAILED, api, apiBlob, applyDraftChoices, currentProject, el, fmtDateTime, fmtDuration, icon, on, postJson, projectQuery, recordDraft, refreshQueue,
+  ACTIVE, FAILED, api, apiBlob, applyDraftChoices, currentProject, el, emit, fmtDateTime, fmtDuration, icon, on, postJson, projectQuery, recordDraft, refreshQueue,
   showError, state, statusLabel, toast,
 } from './panel.js';
 import {showQueued} from './activity.js';
@@ -527,15 +527,17 @@ function renderGallery() {
     }});
   const head = el('div', {class: 'card-head gallery-head'}, title, el('div', {class: 'actions'}, count, trash));
   if (galleryError) {
+    emit('image-context', null);
     renderImageBubble();
     ui.gallery.replaceChildren(head, el('p', {class: 'hint', role: 'alert', text: galleryError}),
       el('button', {type: 'button', class: 'btn btn-outline', text: 'Повторить загрузку', onclick: loadGallery}));
     return;
   }
   if (!gallery.length) {
+    emit('image-context', {ready, active});
     renderImageBubble();
     ui.gallery.replaceChildren(head, el('p', {class: 'empty', text: state.connected
-      ? 'Галерея пуста. Опишите изображение внизу и нажмите «Отправить».' : 'Подключитесь к панели, чтобы увидеть галерею.'}));
+      ? 'Галерея пуста. Опишите изображение и нажмите «Отправить».' : 'Подключитесь к панели, чтобы увидеть галерею.'}));
     return;
   }
   if (!gallery.some(item => item.id === selected)) selected = (gallery.find(hasImage) || gallery[0]).id;
@@ -547,6 +549,7 @@ function renderGallery() {
   const series = current.series;
   const seriesActive = series && gallery.some(item => item.series?.id === series.id && ACTIVE.includes(item.status));
   const params = current.media_result?.parameters;
+  emit('image-context', {ready, active, id:current.id, seed:params?.seed, checkpoint:params?.checkpoint, series:series?.id});
   const buttons = el('div', {class: 'actions gallery-actions'},
     el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Повторить с тем же seed',
       disabled: !can || params?.seed == null, onclick: () => repeat(current, true)}),

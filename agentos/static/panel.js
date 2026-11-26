@@ -105,6 +105,10 @@ const ICONS = {
   plus: 'M12 5v14M5 12h14',
   send: 'M12 19V5M5 12l7-7 7 7',
   stop: 'M7 7h10v10H7z',
+  rotate: 'M19 10a7 7 0 1 0 0 5m0-10v5h-5',
+  layers: 'M12 3 3 8l9 5 9-5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5',
+  target: 'M12 3v4m0 10v4M3 12h4m10 0h4M7 7h10v10H7z',
+  grid: 'M4 4h16v16H4zM4 9h16M4 15h16M9 4v16M15 4v16',
   download: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',
   clip: 'M21.4 11.6l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5',
   sliders: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6',
@@ -309,6 +313,10 @@ export async function loadProjects() {
 
 function renderProjects() {
   const list = document.getElementById('project-list');
+  const picker = document.getElementById('rail-project-select');
+  picker.replaceChildren(...state.projects.map(project => el('option', {value:project.id, text:project.name})),
+    el('option', {value:'', text:'Без проекта'}));
+  picker.value = state.projectId || '';
   const cards = state.projects.map(project => {
     const active = project.active_tasks > 0;
     const meta = project.available === false ? 'Папка недоступна' : active
@@ -702,7 +710,7 @@ function focusProjects() {
   if (matchMedia('(max-width:899.98px)').matches) openRail();
   else {
     if (document.body.classList.contains('v3-nav-collapsed')) document.getElementById('v3-nav-toggle').click();
-    document.querySelector('#project-list [aria-current="true"], #project-list button')?.focus();
+    document.getElementById('rail-project-select').focus();
   }
 }
 function closeRail() {
@@ -763,6 +771,7 @@ function boot() {
     gallery: () => document.getElementById("gallery-title")?.scrollIntoView({block:"nearest"}),
     trash: image.openProjectTrash,
     sceneHistory: openHistory,
+    sceneInspector: scene.inspector,
     studioHistory: openHistory,
     newStudioTask: code.newStudioTask,
     imageBatch: () => document.getElementById("image-prompt")?.form.dispatchEvent(new Event("agentos-composer-options")),
@@ -770,7 +779,6 @@ function boot() {
       const engine = document.getElementById("scene-backend");
       engine.value = "openscad";
       engine.dispatchEvent(new Event("change", {bubbles:true}));
-      document.getElementById("scene-prompt").form.dispatchEvent(new Event("agentos-composer-options"));
     },
     ordinaryScene: () => {
       const engine = document.getElementById('scene-backend');
@@ -778,18 +786,20 @@ function boot() {
         engine.value = 'blender';
         engine.dispatchEvent(new Event('change', {bubbles:true}));
       }
-      document.getElementById('scene-prompt').focus();
+      scene.focusPrompt();
     },
   });
 
   document.getElementById('system-summary').addEventListener('click', () => system.openSystem());
-  document.getElementById('open-settings').addEventListener('click', () => system.openSettings());
   document.getElementById('v3-top-settings').addEventListener('click', () => system.openSettings());
   document.getElementById('v3-top-model').addEventListener('click', () => setSection('models'));
   document.getElementById('v3-top-project').addEventListener('click', focusProjects);
+  document.getElementById('rail-project-select').addEventListener('change', event => {
+    selectProject(event.target.value || null).catch(error => { renderProjects(); showError(error); });
+  });
+  document.getElementById('v3-modes-switch').addEventListener('click', () => document.getElementById('v3-context-toggle').click());
   document.getElementById('rail-open').append(icon('menu'));
   document.getElementById('new-project').prepend(icon('plus'));
-  document.getElementById('open-settings').prepend(icon('gear'));
   document.getElementById('new-project').addEventListener('click', openProjectDialog);
   document.getElementById('open-history').addEventListener('click', openHistory);
   on('studio-history-all', openHistory);

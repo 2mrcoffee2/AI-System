@@ -268,6 +268,7 @@ async function handle(route, w) {
         options: {checkpoint: 'sdxl_base.safetensors', width: 1024, height: 1024, steps: 30, sampler: 'euler', negative_prompt: 'люди'}}]});
   }
   if (p === '/scene/capabilities') return json(route, {docker_image: 'agentos-sandbox:3d', image_available: true, coder: true, critic: true, vision: Boolean(w.sceneVision)});
+  if (p === '/scene/tasks' && method === 'POST') return json(route, {id:'sc2'}, 201);
   if (p === '/images/providers' && w.dialogCases) return json(route, {providers: [
     {id: 'external-test', name: 'Внешний тестовый сервис', destination: 'images.example.test', external: true, available: true},
   ]});
@@ -315,7 +316,7 @@ async function openOptions(page) {
 }
 async function openSettings(page, name) {
   const settings = page.locator('#settings-view');
-  if (!(await settings.isVisible())) await page.locator('#open-settings').click();
+  if (!(await settings.isVisible())) await page.locator('#v3-top-settings').click();
   await settings.getByRole('button', {name, exact: true}).click();
 }
 
@@ -495,10 +496,13 @@ async function main() {
   check((await page.locator('#privacy-pill').innerText()).startsWith('Открытый'), 'пилюля режима открытого проекта');
   await page.getByText('В этом проекте пока нет задач').waitFor().then(() => check(true, 'проект без задач: пустое состояние'), () => check(false, 'проект без задач'));
   await page.locator('#section-switch button[data-section="code"]').focus();
-  await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
   check(await page.locator('#section-switch button[data-section="image"]').getAttribute('aria-pressed') === 'true', 'стрелки переключают раздел');
   await page.getByText('seed 418230').waitFor().then(() => check(true, 'галерея показывает seed'), () => check(false, 'галерея показывает seed'));
+  const imageLeft = await page.locator('#feed').boundingBox();
+  const imageRight = await page.locator('.image-prompt-side').boundingBox();
+  check(imageLeft.x + imageLeft.width <= imageRight.x, 'результаты изображений и параметры занимают отдельные колонки');
   check((await text()).includes('2 готово · 1 готовится'), 'счётчик галереи');
   w.galleryRouteMissing = true;
   await page.getByRole('alert').filter({hasText: 'Маршрут галереи недоступен'}).waitFor({timeout: 10000});
@@ -625,8 +629,17 @@ async function main() {
     async () => check(false, 'Three.js отрисовал canvas: ' + await page.locator('.viewer').innerText()));
   check((await text()).includes('модель не установлена'), 'vision не готова отмечена');
   check((await text()).includes('Только геометрическая проверка'), 'статус geometry_only виден в проверках 3D');
+  check(await page.locator('.scene-source').getByRole('button', {name:'Открыть файл',exact:true}).isDisabled(),
+    'карточка SCAD объясняет отсутствие выдачи исходника');
+  check(!await page.locator('.scene-form #section-switch').count(), 'форма 3D не содержит режимов чата');
+  const gridButton = page.getByRole('button', {name:'Оси и сетка',exact:true});
+  await gridButton.click();
+  check(await gridButton.getAttribute('aria-pressed') === 'false'
+    && !await page.getByRole('checkbox', {name:'Показывать сетку'}).isChecked(), 'сетка синхронизируется с инспектором');
+  await page.getByRole('checkbox', {name:'Показывать сетку'}).check();
+  check(await gridButton.getAttribute('aria-pressed') === 'true', 'инспектор включает сетку в просмотрщике');
   w.sceneVision = true;
-  await page.getByRole('button', {name: 'Код', exact: true}).click();
+  await page.locator('#v3-nav [data-workspace=code]').click();
   await page.getByRole('button', {name: '3D', exact: true}).click();
   await page.locator("#scene-reference:enabled").waitFor({state:"attached"});
   const dropPhoto = (name, type) => page.locator('#scene-prompt').evaluate((target, file) => {
@@ -636,24 +649,27 @@ async function main() {
   }, {name, type, bytes: [...PNG]});
   const uploadsBefore = w.calls.filter(call => call === 'POST /scene/tasks').length;
   await dropPhoto('first.png', 'image/png');
-  await page.locator('.composer-attachment').getByText('first.png').waitFor();
+  const attachment = page.locator('#options-scene .dropzone');
+  await attachment.getByText('first.png').waitFor();
   check(w.calls.filter(call => call === 'POST /scene/tasks').length === uploadsBefore, 'перетаскивание прикрепляет фото без отправки');
   await dropPhoto('text.txt', 'text/plain');
   await page.getByText('Нужен PNG или JPEG до 2 МБ').waitFor();
-  check(await page.locator('.composer-attachment').getByText('first.png').isVisible(), 'неподдерживаемый файл сохраняет прикреплённое фото');
+  check(await attachment.getByText('first.png').isVisible(), 'неподдерживаемый файл сохраняет прикреплённое фото');
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'),
     page.getByRole('button', {name: 'Прикрепить фото'}).click()]);
   await chooser.setFiles({name: 'second.png', mimeType: 'image/png', buffer: PNG});
-  await page.locator('.composer-attachment').getByText('second.png').waitFor();
-  check(await page.locator('#options-scene .dropzone').getByText('second.png').isVisible(), 'выбор фото и параметры показывают одно вложение');
-  await page.getByRole('button', {name: 'Убрать вложение'}).click();
-  check(!await page.locator('.composer-attachment').isVisible(), 'удаление очищает вложение черновика');
+  await attachment.getByText('second.png').waitFor();
+  check(await attachment.locator('img').isVisible(), 'фото отображается в карточке параметров');
+  const removePhoto = page.getByRole('button', {name: 'Убрать фото', exact:true});
+  await removePhoto.click();
+  check(!await removePhoto.isVisible(), 'удаление очищает вложение черновика');
   await dropPhoto('before-switch.png', 'image/png');
   await choose(/game-assets/, 'game-assets');
-  check(!await page.locator('.composer-attachment').isVisible(), 'смена проекта очищает вложение черновика');
+  check(!await removePhoto.isVisible(), 'смена проекта очищает вложение черновика');
   await choose(/printer-parts/, 'printer-parts');
   await page.locator('.viewer canvas').waitFor();
   const previewButton = page.getByRole('button', {name: 'Показать PNG'});
+  await page.getByRole('button', {name:'Открыть экспорт', exact:true}).click();
   await previewButton.click();
   const preview = page.locator('.preview-dialog');
   await preview.getByRole('img').waitFor();
@@ -676,6 +692,22 @@ async function main() {
   const [secondDownload] = await Promise.all([page.waitForEvent('download'), stlButton.click()]);
   check(fs.readFileSync(await secondDownload.path()).subarray(0, 9).toString() === 'model-sc2',
     'скачивание после переключения относится к выбранной 3D-задаче');
+  const sceneWrites = () => w.calls.filter(call => call === 'POST /scene/tasks').length;
+  const initialWrites = sceneWrites();
+  const sceneResponse = () => page.waitForResponse(response => response.url().endsWith('/scene/tasks')
+    && response.request().method() === 'POST');
+  const prompt = page.locator('#scene-prompt');
+  for (const [label, backend] of [['Обычные модели','blender'], ['Параметрика','openscad']]) {
+    await page.locator('#v3-tools').getByRole('button', {name:label,exact:true}).click();
+    await prompt.fill('Тестовый объект');
+    await page.locator('#scene-dims').fill('30 20 10');
+    const [sent] = await Promise.all([sceneResponse(), backend === 'blender' ? prompt.press('Control+Enter')
+      : page.getByRole('button', {name:'Создать модель',exact:true}).click()]);
+    const payload = sent.request().postDataJSON();
+    check(sent.status() === 201 && payload.backend === backend && payload.project_id === 'printer'
+      && payload.dimensions_mm.join(' ') === '30 20 10', 'форма отправляет проект, размеры и движок ' + backend);
+  }
+  check(sceneWrites() === initialWrites + 2, 'кнопка и Ctrl+Enter создают по одной сцене');
   if (screenshots) await shoot(page, 'scene', 'dark', 1440);
 
   // Центр активности показывает причину и открывает подтверждение другого проекта.
@@ -817,7 +849,7 @@ async function main() {
   await page.setViewportSize({width:1440,height:900});
   await page.locator("#v3-nav [data-workspace=video]").click();
   await page.getByRole("heading", {name:"Video Studio",exact:true}).waitFor();
-  check(await page.locator(".v3-screen:not([hidden]) .v3-tab").count() === 8, "Video Studio показывает восемь вкладок");
+  check(await page.locator("#v3-tools .v3-tab").count() === 8, "Video Studio показывает восемь вкладок");
   await page.getByRole("button", {name:"Умная нарезка",exact:true}).click();
   check(await page.getByText("Нужны FFmpeg, FFprobe и транскрипция ASR.",{exact:true}).isVisible(), "видео сообщает конкретную зависимость");
   if (!await page.locator("#v3-context").isVisible()) await page.locator("#v3-context-toggle").click();

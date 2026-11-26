@@ -35,13 +35,13 @@
       <button type="button" class="icon-btn only-narrow" id="rail-close" aria-label="Закрыть меню проектов">×</button>
     </div>
     <section class="rail-block" aria-labelledby="projects-label">
-      <h2 class="label" id="projects-label">Проекты</h2>
+      <h2 class="label" id="projects-label">Активный проект</h2>
+      <select id="rail-project-select" aria-labelledby="projects-label"></select>
       <div id="project-list" class="project-list"></div>
       <button type="button" id="new-project" class="btn dashed-btn">Новый проект</button>
     </section>
     <section class="rail-block system-block" aria-label="Система и настройки">
       <button type="button" id="system-summary" class="system-summary"><span class="dot idle"></span><span><strong>Система</strong><small>Проверяем сервисы…</small></span></button>
-      <button type="button" id="open-settings" class="btn btn-outline">Настройки</button>
     </section>
     <nav class="v3-nav" id="v3-nav" aria-label="Рабочие пространства"></nav>
   </aside>
@@ -55,6 +55,8 @@
         <div class="mono small muted" id="project-path"></div>
       </div>
       <div class="pill pill-outline" id="privacy-pill">Закрытый · облако выключено</div>
+      <span id="v3-active-subtitle" class="muted"></span>
+      <button id="v3-modes-switch" type="button" class="icon-btn" aria-label="Параметры рабочего пространства">☷</button>
       <div id="v3-studio-bar" hidden>
         <button id="studio-history-toggle" type="button" class="btn btn-outline btn-small" aria-controls="studio-history" aria-expanded="false">История</button>
         <button id="studio-new" type="button" class="btn btn-outline btn-small">Новая задача</button>

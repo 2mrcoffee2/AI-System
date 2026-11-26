@@ -152,6 +152,28 @@ function taskSettings(title, section) {
     }}));
 }
 
+function permissionCards() {
+  const prefs = state.preferences;
+  const info = (title, ...content) => el('section', {class:'card'},
+    el('h3', {class:'card-title', text:title}), ...content);
+  const facts = rows => el('dl', {class:'permission-facts'}, rows.flatMap(([label, value]) =>
+    [el('dt', {text:label}), el('dd', {text:value})]));
+  return el('div', {class:'v3-settings-grid'},
+    info('Доступ и сеть', facts([
+      ['Облачные LLM', prefs ? prefs.cloud_enabled ? 'Включено по конфигурации' : 'Выключено' : 'Нет данных'],
+      ['Песочница', prefs?.sandbox || 'Нет данных'],
+      ['Сетевые переключатели', 'Нет API управления'],
+    ]), el('p', {class:'hint', text:'Разрешённые папки и фильтры облачной отправки задаются в config.local.yaml.'})),
+    el('div', {class:'v3-settings-column'},
+      info('Действия, требующие подтверждения', facts([
+        ['Облачная отправка', 'Подтверждение точного запроса'],
+        ['Перенос файлов', 'Подтверждение изменений проекта'],
+      ])),
+      info('Разрешения по проектам', state.projects.length ? facts(state.projects.map(project => [
+        project.name, project.privacy === 'open' ? 'Открытый проект' : 'Закрытый проект',
+      ])) : el('p', {class:'hint', text:'Проектов нет.'}))));
+}
+
 function renderView() {
   const services = state.system?.services || [];
   const rows = services.map(item => el('tr', {id: 'svc-' + item.id},
@@ -181,7 +203,7 @@ function renderView() {
     code: () => [taskSettings('Код и проверка', 'code')],
     scene: () => [taskSettings('3D-модели', 'scene')],
     image: () => [taskSettings('Изображения', 'image')],
-    privacy: () => [settingsCard('Приватность и облако'), el('p', {class: 'hint', text: 'Разрешённые папки и фильтры облачной отправки задаются в config.local.yaml.'})],
+    privacy: () => [permissionCards()],
     keys: () => [settingsCard('Ключи и конфигурация'), el('p', {class:'hint', text:'Лимиты расходов в панели недоступны. Ключи задаются в .env и отображаются только как статус.'})],
     store: () => [el('section', {class:'card'},
       el('h3', {class:'card-title', text:'Папка текущего проекта'}),
