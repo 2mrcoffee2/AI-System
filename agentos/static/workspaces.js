@@ -1,6 +1,7 @@
 // Рабочие пространства v3. Серверные значения выводятся через textContent.
 import {api, el, icon, projectQuery, state, on, statusLabel, openTask} from './panel.js';
 import {openSettings, openSystem, refreshSystem} from './system.js';
+import {leaveVideo, renderVideoTab, resetVideoProject} from './video.js';
 
 const spaces = {
   code:['Главная студия','spark'], scene:['3D Studio','cube'], image:['Image Studio','picture'],
@@ -8,14 +9,15 @@ const spaces = {
   automation:['Автоматизация','menu'], materials:['Библиотека материалов','clip'],
   models:['Менеджер моделей','cube'], monitor:['Системный монитор','sliders'], settings:['Настройки','gear'],
 };
+// Рабочие вкладки Video Studio идут первыми; остальные показывают фактическую причину недоступности.
 const video = {
-  'Генерация видео':'Нужны проверенный экспорт Wan и видеоадаптер AgentOS.',
-  'Умная нарезка':'Нужны FFmpeg, FFprobe и транскрипция ASR.',
-  'Видеоредактор':'Нужны видеохранилище и сборка MP4 через FFmpeg.',
-  'Тематические ролики':'Нужна связка сценария, клипов, озвучки, субтитров и сборки.',
-  'Пакетное производство':'Нужны видеозадачи с лимитами, возобновлением и отчётом.',
+  'Генерация видео':null,
+  'Пакетное производство':null,
+  'Галерея':null,
+  'Умная нарезка':'Нужны FFmpeg, FFprobe и транскрипция ASR как отдельная серверная операция.',
+  'Видеоредактор':'Нужны видеохранилище и сборка MP4 по монтажному листу.',
+  'Тематические ролики':'Нужна связка сценария, набора клипов, озвучки, субтитров и сборки.',
   'Шаблоны':'Нужно хранилище параметров видеомонтажа.',
-  'Галерея':'Нужны регистрация и выдача видеоартефактов проекта.',
   'Корзина':'Нужно управляемое удаление и восстановление видеоартефактов.',
 };
 const imageTools = {
@@ -63,7 +65,7 @@ const card = (title, ...content) => el('section', {class:'card'},
   el('h3', {class:'card-title', text:title}), ...content);
 const grid = (...children) => el('div', {class:'v3-grid'}, ...children);
 let surface, tools, sceneInspector, mediaPane, active = 'code', tab, version = 0, mediaVersion = 0;
-let contextSnapshot, studioContext = {}, sceneContext = null, imageContext = null;
+let contextSnapshot, studioContext = {}, sceneContext = null, imageContext = null, videoContext = null;
 const storedContext = sessionStorage.getItem('agentos-v3-context');
 let contextOpen = storedContext === null ? matchMedia('(min-width:1101px)').matches : storedContext === '1';
 let navCollapsed = sessionStorage.getItem('agentos-v3-nav') === '1';
@@ -91,7 +93,7 @@ export function refreshShell() {
     .map(x => x.name + ' · ' + x.detail).join('   ');
   $('v3-queue-status').textContent = counts && !state.offline
     ? 'Очередь ' + (counts.queued || 0) + ' · выполняется ' + (counts.running || 0) : 'Очередь · нет данных';
-  const context = {scene:sceneContext, code:studioContext, image:imageContext}[active];
+  const context = {scene:sceneContext, code:studioContext, image:imageContext, video:videoContext}[active];
   const snapshot = JSON.stringify([active, project?.name, model, state.offline, state.worker?.alive, state.worker?.active_task_id, serviceRows, context]);
   if (snapshot === contextSnapshot) return;
   contextSnapshot = snapshot;
@@ -109,10 +111,35 @@ export function refreshShell() {
     ['Серия', context?.series?.slice(0, 8)], ['Кадр', context?.id?.slice(0, 8)],
     ['Готово', context?.ready], ['В работе', context?.active], ['Модель', context?.checkpoint], ['Seed', context?.seed],
   ]), note('Постобработка требует отдельного workflow.')) : null;
+  // Параметры ролика, его состояние и фактические проверки среды живут в предусмотренной панели.
+  const videoCards = active === 'video' ? [
+    card('Параметры ролика', params([
+      ['Профиль', videoContext?.profile?.id],
+      ['Кадр Wan', videoContext?.profile ? videoContext.profile.width + '×' + videoContext.profile.height : null],
+      ['Кадров', videoContext?.profile?.frames], ['Частота', videoContext?.profile?.fps],
+      ['Шагов', videoContext?.profile?.steps],
+      ['Экспорт', videoContext?.profile ? videoContext.profile.export_width + '×' + videoContext.profile.export_height : null],
+      ['Озвучка', 'английский · af_heart'],
+    ])),
+    card('Текущая задача', params([
+      ['Задача', videoContext?.task?.id?.slice(0, 8)], ['Статус', videoContext?.task?.status],
+      ['Этап', videoContext?.task?.stage],
+      ['Готовность', videoContext?.task?.progress == null ? null : Math.round(videoContext.task.progress * 100) + '%'],
+      ...(videoContext?.task?.batch ? [['Пакет', videoContext.task.batch.slice(0, 8)]] : []),
+    ]), videoContext?.task?.failure ? note(videoContext.task.failure) : null),
+    ...(videoContext?.batch ? [card('Пакет', params([
+      ['Идентификатор', videoContext.batch.id.slice(0, 8)], ['Заданий', videoContext.batch.total],
+      ['Готово', videoContext.batch.done], ['С ошибкой', videoContext.batch.failed],
+    ]))] : []),
+    card('Проверки среды', videoContext?.capsError ? note(videoContext.capsError)
+      : videoContext?.checks?.length
+        ? list(videoContext.checks.map(item => item.name + ' · ' + (item.message || item.status)))
+        : note(videoContext?.ready ? 'Все обязательные проверки пройдены.' : 'Проверки ещё не получены.')),
+  ] : null;
   $('v3-context').replaceChildren(el('div', {class:'v3-context-head'}, icon('sliders', 14), 'Параметры',
     el('button', {type:'button', class:'icon-btn', 'aria-label':'Закрыть контекст', onclick:() => {
       toggleContext(false); $('v3-context-toggle').focus();
-    }}, icon('close', 14))), ...(selected ? [selected,
+    }}, icon('close', 14))), ...(videoCards ? videoCards : selected ? [selected,
       ...(active === 'code' ? [card('Модель и ресурсы', params([['Модель роли coder', model], ['GPU-время', null]]))]
         : active === 'scene' ? sceneInspector() : [])
     ] : [card('Контекст',
@@ -182,20 +209,15 @@ function drawExtra() {
       onclick: () => { tab = label; sessionStorage.setItem('agentos-v3-tab-' + key, label); drawExtra(); }})));
   tools.replaceChildren(...(key === 'materials' ? [] : [nav]));
   surface.replaceChildren(key === 'materials' ? el('div', {class:'v3-library'}, nav, body) : body);
-  if (why) {
-    if (key === "video" && title === "Генерация видео") {
-      body.append(grid(card(title, note(why)), card('Предпросмотр',
-        el('div', {class:'v3-videoframe'}, note('Превью появится после подключения видеоэкспорта.')))));
-    } else body.append(card(title, note(why)));
-    if (key !== 'video' || !state.connected) return;
-    const query = projectQuery(new URLSearchParams({limit:'5'}));
-    api('/tasks?' + query).then(rows => {
-      if (epoch !== version || project !== state.projectId) return;
-      body.append(card('Последние задачи проекта', list(rows.map(t =>
-        action(statusLabel(t.status) + ' · ' + t.request, () => openTask(t))))));
-    }).catch(error => { if (epoch === version) body.append(note(error.message)); });
+  if (key === 'video') {
+    renderVideoTab(title, body, why, label => {
+      tab = label;
+      sessionStorage.setItem('agentos-v3-tab-video', label);
+      drawExtra();
+    });
     return;
   }
+  if (why) { body.append(card(title, note(why))); return; }
   if (!state.connected) { body.append(note('Нет связи с панелью.')); return; }
   body.append(note('Загрузка…'));
   renderData(key, title, project).then(node => {
@@ -300,8 +322,11 @@ export function mountWorkspaces(work, hooks) {
   $('v3-context-toggle').onclick = () => toggleContext(!contextOpen);
   on('show-scene-inspector', () => toggleContext(true));
   toggleContext(contextOpen);
+  on('video-context', detail => { videoContext = detail; refreshShell(); });
+  on('project', resetVideoProject);
   on('section', key => {
     if (active !== key) tab = sessionStorage.getItem("agentos-v3-tab-" + key);
+    if (key !== 'video') leaveVideo();
     active = key; version++;
     document.body.dataset.workspace = key;
     surface.hidden = !Object.hasOwn(tabsByScreen,key);
