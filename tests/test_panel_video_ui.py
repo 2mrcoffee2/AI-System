@@ -64,7 +64,7 @@ def test_events_request_includes_project():
     assert "export async function watchEvents(taskId, signal, onBatch, after = 0, extra = null)" in PANEL_JS
     assert "new URLSearchParams(extra || {})" in PANEL_JS
     assert "{project_id: project}" in VIDEO
-    assert "['state', 'video_progress'].includes(event.event)" in VIDEO
+    assert "['state', 'video_progress', 'recovery'].includes(event.component)" in VIDEO
 
 
 def test_stage_and_check_names_cover_contract():

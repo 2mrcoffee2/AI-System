@@ -28,6 +28,7 @@ let maxBatch = 3;
 const ui = {};
 let caps = null, capsError = '', capsLoading = false;
 let capsVersion = 0, galleryVersion = 0, taskVersion = 0, batchVersion = 0;
+let projectVersion = 0, previewVersion = 0;
 let gallery = [], galleryError = '', galleryLoading = false;
 let selected = null, task = null, taskError = '';
 let batch = null, batchTasks = [], batchError = '';
@@ -36,6 +37,7 @@ let jobRows = [];
 let tab = 'Генерация видео';
 const watchers = new Map();
 let preview = {id: null, url: null, name: ''};
+let previewRequest = null, previewError = '';
 let poll = null;
 
 /* ---------- Мелкие помощники ---------- */
@@ -138,7 +140,7 @@ function watch(id) {
   const project = state.projectId;
   watchEvents(id, controller.signal, events => {
     if (project !== state.projectId) return;
-    if (events.some(event => ['state', 'video_progress'].includes(event.event))) refreshTask(id);
+    if (events.some(event => ['state', 'video_progress', 'recovery'].includes(event.component))) refreshTask(id);
   }, 0, project ? {project_id: project} : null);
 }
 
@@ -179,6 +181,11 @@ function inView(id) { return id === selected || Boolean(batch?.ids.includes(id))
 
 /** Выбрать задачу: подписка на прежнюю снимается, выбор переживает F5 в пределах проекта. */
 function selectTask(id) {
+  if (id !== selected) {
+    resetPreview();
+    task = null;
+    taskError = '';
+  }
   if (selected && selected !== id && !batch?.ids.includes(selected)) {
     watchers.get(selected)?.abort();
     watchers.delete(selected);
@@ -187,15 +194,21 @@ function selectTask(id) {
   remember('task', id);
 }
 
+export function openVideoTask(id) {
+  selectTask(id);
+  if (tab !== 'Генерация видео') select('Генерация видео');
+  watch(id);
+  void refreshTask(id);
+}
+
 async function refreshTask(id) {
-  const project = state.projectId, version = (taskVersions.get(id) || 0) + 1;
+  const project = state.projectId, version = ++taskVersion;
   taskVersions.set(id, version);
-  taskVersion++;
   let moved = false;
   try {
     const data = await api('/tasks/' + encodeURIComponent(id) + '?' + projectQuery(new URLSearchParams()));
     if (stale(id, version) || project !== state.projectId) return;
-    taskError = '';
+    if (id === selected) taskError = '';
     moved = changed(data);
     if (batch?.ids.includes(id)) {
       batchTasks = batchTasks.map(item => (item.id === id ? data : item));
@@ -205,7 +218,8 @@ async function refreshTask(id) {
   } catch (error) {
     if (stale(id, version) || project !== state.projectId) return;
     moved = true;
-    if (error.status === 404) { task = null; selected = null; remember('task', null); }
+    if (id !== selected) return;
+    if (error.status === 404) selectTask(null);
     else taskError = error.message;
   }
   if (project !== state.projectId || !moved) return;
@@ -218,12 +232,19 @@ async function refreshTask(id) {
 async function refreshBatch() {
   if (!batch) return;
   const project = state.projectId, version = ++batchVersion;
+  const reads = batch.ids.map(id => {
+    const readVersion = ++taskVersion;
+    taskVersions.set(id, readVersion);
+    return [id, readVersion];
+  });
   let moved = false;
   try {
-    const items = await Promise.all(batch.ids.map(id =>
+    let items = await Promise.all(reads.map(([id]) =>
       api('/tasks/' + encodeURIComponent(id) + '?' + projectQuery(new URLSearchParams()))
         .catch(error => ({id, status: 'unknown', request: '', missing: error.message}))));
     if (version !== batchVersion || project !== state.projectId) return;
+    items = items.map((item, i) => stale(item.id, reads[i][1])
+      ? batchTasks.find(previous => previous.id === item.id) || item : item);
     moved = items.map(changed).some(Boolean) || items.length !== batchTasks.length;
     batchTasks = items;
     batchError = '';
@@ -243,7 +264,7 @@ async function refreshBatch() {
 }
 
 async function loadCapabilities() {
-  if (!state.connected) return;
+  if (!state.connected || !state.projectId) return;
   const project = state.projectId, version = ++capsVersion;
   capsLoading = true;
   render();
@@ -269,7 +290,7 @@ async function loadCapabilities() {
 }
 
 async function loadGallery() {
-  if (!state.connected) return;
+  if (!state.connected || !state.projectId) return;
   const project = state.projectId, version = ++galleryVersion;
   galleryLoading = true;
   if (tab === 'Галерея') renderGallery();
@@ -396,23 +417,23 @@ function collectJob(fields) {
 async function submit(event) {
   event.preventDefault();
   if (submitting || !videoReady()) return;
-  const project = state.projectId;
+  const project = state.projectId, version = projectVersion;
   const job = collectJob(ui);
   if (!job) return;
   submitting = true;
   updateSubmit();
   try {
     const created = await postJson('/video/tasks', {project_id: project, ...job});
-    if (project !== state.projectId) return;
+    if (project !== state.projectId || version !== projectVersion) return;
     selectTask(created.id);
     task = null;
     watch(created.id);
     toast('Ролик поставлен в очередь');
     await refreshTask(created.id);
-  } catch (error) { showError(error); }
+  } catch (error) { if (version === projectVersion) showError(error); }
   finally {
     submitting = false;
-    if (project === state.projectId) { updateSubmit(); renderStudio(); }
+    render();
   }
 }
 
@@ -433,6 +454,11 @@ function previewFrame(item) {
     frame.classList.add('v3-videoframe-filled');
     return frame;
   }
+  if (previewError) {
+    frame.append(note(previewError), el('button', {type:'button', class:'btn btn-outline btn-small',
+      text:'Повторить загрузку MP4', onclick:() => openVideo(item)}));
+    return frame;
+  }
   frame.append(el('span', {class: 'hint', text: 'Загружаем MP4…'}));
   void openVideo(item);
   return frame;
@@ -442,46 +468,61 @@ function previewFrame(item) {
 async function openVideo(item) {
   const project = state.projectId;
   const file = artifacts(item)?.video;
-  if (!file?.preview_url) return;
+  if (!file?.preview_url || item.id !== selected || previewRequest || preview.id === item.id) return;
+  const version = ++previewVersion;
+  previewRequest = version;
+  previewError = '';
   try {
     const blob = await apiBlob(file.preview_url);
-    if (project !== state.projectId) return;
+    if (project !== state.projectId || version !== previewVersion || item.id !== selected) return;
     if (preview.url) URL.revokeObjectURL(preview.url);
     preview = {id: item.id, url: URL.createObjectURL(blob), name: file.name || 'video.mp4'};
-    if (tab === 'Генерация видео') renderStudio();
-    if (tab === 'Галерея') renderGallery();
   } catch (error) {
-    if (project !== state.projectId) return;
-    preview = {id: null, url: null, name: ''};
-    showError(error);
+    if (project !== state.projectId || version !== previewVersion || item.id !== selected) return;
+    previewError = error.message;
+  } finally {
+    if (previewRequest === version) {
+      previewRequest = null;
+      render();
+    }
   }
 }
 
+function resetPreview() {
+  previewVersion++;
+  previewRequest = null;
+  previewError = '';
+  if (preview.url) URL.revokeObjectURL(preview.url);
+  preview = {id: null, url: null, name: ''};
+}
+
 async function download(item, which = 'video') {
+  const project = state.projectId, version = projectVersion;
   const file = artifacts(item)?.[which];
   if (!file?.download_url) return;
   try {
     const url = URL.createObjectURL(await apiBlob(file.download_url));
+    if (project !== state.projectId || version !== projectVersion) return URL.revokeObjectURL(url);
     const anchor = el('a', {href: url, download: short(item.id) + '-' + (file.name || 'video.mp4')});
     document.body.append(anchor);
     anchor.click();
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-  } catch (error) { showError(error); }
+  } catch (error) { if (version === projectVersion) showError(error); }
 }
 
 async function cancel(item) {
   if (cancelling) return;
-  if (!await confirmAction('Отмена ролика', 'Отменить задание ' + short(item.id)
-    + '? Готовые результаты других заданий пакета сохранятся.')) return;
-  const project = state.projectId;
+  const project = state.projectId, version = projectVersion;
   cancelling = true;
   try {
+    if (!await confirmAction('Отмена ролика', 'Отменить задание ' + short(item.id)
+      + '? Готовые результаты других заданий пакета сохранятся.') || version !== projectVersion) return;
     await postJson('/tasks/' + encodeURIComponent(item.id) + '/cancel?' + projectQuery(new URLSearchParams()), {});
-    if (project !== state.projectId) return;
+    if (project !== state.projectId || version !== projectVersion) return;
     toast('Отмена запрошена');
     await refreshTask(item.id);
-  } catch (error) { showError(error); }
+  } catch (error) { if (version === projectVersion) showError(error); }
   finally { cancelling = false; }
 }
 
@@ -493,7 +534,7 @@ function taskActions(item) {
       disabled: !ready, onclick: () => openVideo(item)}),
     el('button', {type: 'button', class: 'btn btn-outline btn-small', disabled: !ready,
       onclick: () => download(item)}, icon('download'), 'Скачать ролик'),
-    el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Скачать клип сцены',
+    el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Скачать исходный клип Wan',
       disabled: !clip, onclick: () => download(item, 'clip')}),
     el('button', {type: 'button', class: 'btn btn-danger btn-small', text: 'Отменить',
       disabled: !ACTIVE.includes(item.status), onclick: () => cancel(item)}));
@@ -510,15 +551,19 @@ function stateCard(item) {
   }
   const failure = failureText(item);
   const result = item.result || item.video?.result || null;
+  const interrupted = item.status === 'interrupted';
   const rows = [['Задача', short(item.id)], ['Статус', statusLabel(item.ui_status || item.status)],
     ['Этап', stageText(item)],
     ...(item.video?.batch_id ? [['Пакет', short(item.video.batch_id)]] : []),
+    ...(result?.generation ? [['Исходный клип Wan', result.generation.width + '×' + result.generation.height
+        + ' · ' + result.generation.frames + ' кадров']] : []),
     ...(result?.export ? [['Длительность', fmtDuration(result.export.duration_s)]] : []),
     ...(result?.export ? [['Экспорт', result.export.width + '×' + result.export.height + ' · ' + result.export.fps + ' fps']] : [])];
   return card('Состояние задачи',
     el('dl', {}, rows.flatMap(([label, value]) => [el('dt', {text: label}), el('dd', {text: value ?? 'Нет данных'})])),
     ACTIVE.includes(item.status) ? progressBar(item) : null,
     failure ? el('p', {class: 'hint', role: 'alert', text: failure}) : null,
+    interrupted ? note('Перед новым запуском проверьте очередь ComfyUI. «Собрать ролик» создаёт отдельную задачу.') : null,
     taskActions(item));
 }
 
@@ -569,7 +614,7 @@ function jobCard(row, index) {
 async function submitBatch(event) {
   event.preventDefault();
   if (batchSubmitting || !videoReady()) return;
-  const project = state.projectId;
+  const project = state.projectId, version = projectVersion;
   const jobs = [];
   for (const row of jobRows) {
     const job = collectJob(row.fields);
@@ -581,7 +626,11 @@ async function submitBatch(event) {
   updateSubmit();
   try {
     const created = await postJson('/video/batches', {project_id: project, jobs});
-    if (project !== state.projectId) return;
+    if (project !== state.projectId || version !== projectVersion) return;
+    for (const id of batch?.ids || []) {
+      if (id !== selected) { watchers.get(id)?.abort(); watchers.delete(id); }
+    }
+    batchVersion++;
     batch = {id: created.batch_id, ids: created.ids || []};
     batchTasks = batch.ids.map(id => ({id, status: 'queued', request: ''}));
     remember('batch', batch.id);
@@ -589,10 +638,10 @@ async function submitBatch(event) {
     for (const id of batch.ids) watch(id);
     toast('Пакет из ' + batch.ids.length + ' заданий поставлен в очередь');
     await refreshBatch();
-  } catch (error) { showError(error); }
+  } catch (error) { if (version === projectVersion) showError(error); }
   finally {
     batchSubmitting = false;
-    if (project === state.projectId) { updateSubmit(); renderBatch(); }
+    render();
   }
 }
 
@@ -627,11 +676,15 @@ function renderBatch() {
         onclick: () => { jobRows.push(makeJobRow(jobRows.length)); renderBatch(); }}),
       ui.batchSubmit),
     ui.batchReason);
+  const active = batchTasks.filter(item => ACTIVE.includes(item.status)).length;
+  const done = batchTasks.filter(hasVideo).length;
+  const failed = batchTasks.filter(item => FAILED.includes(item.status) || item.missing).length;
+  const cancelled = batchTasks.filter(item => item.status === 'cancelled').length;
   const results = batch
     ? card('Пакет ' + short(batch.id),
       el('p', {class: 'hint', text: 'Идентификатор пакета: ' + batch.id}),
-      el('p', {class: 'hint', text: 'Готово ' + batchTasks.filter(hasVideo).length + ' из ' + batch.ids.length
-        + ' · с ошибкой ' + batchTasks.filter(item => failureText(item) || item.missing).length}),
+      el('p', {class: 'hint', text: 'Пакет ' + (active ? 'в работе' : 'завершён')
+        + ' · Готово ' + done + ' из ' + batch.ids.length + ' · с ошибкой ' + failed + ' · отменено ' + cancelled}),
       batchError ? el('p', {class: 'hint', role: 'alert', text: batchError}) : null,
       el('div', {class: 'v3-batch-rows'}, batchTasks.map(batchTaskCard)))
     : card('Пакет', note('Пакет ещё не запускался в этом проекте.'));
@@ -705,7 +758,7 @@ export function renderVideoTab(title, body, reason, onSelectTab) {
     return;
   }
   if (title === 'Галерея') {
-    if (!gallery.length && !galleryError && !galleryLoading && state.connected) void loadGallery();
+    if (!galleryLoading && state.connected) void loadGallery();
     restore();
     renderGallery();
     return;
@@ -729,6 +782,7 @@ function restore() {
 
 /** Смена проекта: ничего из прежнего проекта не показываем и не ждём. */
 export function resetVideoProject() {
+  projectVersion++;
   capsVersion++; galleryVersion++; taskVersion++; batchVersion++;
   stopWatchers();
   caps = null; capsError = ''; capsLoading = false;
@@ -736,11 +790,13 @@ export function resetVideoProject() {
   task = null; taskError = ''; selected = null;
   batch = null; batchTasks = []; batchError = '';
   jobRows = [makeJobRow(0)];
+  if (ui.form) {
+    for (const field of [ui.prompt, ui.text, ui.negative, ui.seed]) field.value = '';
+  }
   signatures.clear();
   taskVersions.clear();
   restored = null;
-  if (preview.url) URL.revokeObjectURL(preview.url);
-  preview = {id: null, url: null, name: ''};
+  resetPreview();
   publishContext();
 }
 

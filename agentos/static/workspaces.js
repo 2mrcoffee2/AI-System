@@ -1,7 +1,7 @@
 // Рабочие пространства v3. Серверные значения выводятся через textContent.
 import {api, el, icon, projectQuery, state, on, statusLabel, openTask} from './panel.js';
 import {openSettings, openSystem, refreshSystem} from './system.js';
-import {leaveVideo, renderVideoTab, resetVideoProject} from './video.js';
+import {leaveVideo, openVideoTask, renderVideoTab, resetVideoProject} from './video.js';
 
 const spaces = {
   code:['Главная студия','spark'], scene:['3D Studio','cube'], image:['Image Studio','picture'],
@@ -323,6 +323,7 @@ export function mountWorkspaces(work, hooks) {
   on('show-scene-inspector', () => toggleContext(true));
   toggleContext(contextOpen);
   on('video-context', detail => { videoContext = detail; refreshShell(); });
+  on('open-task', detail => { if (detail.kind === 'video') openVideoTask(detail.id); });
   on('project', resetVideoProject);
   on('section', key => {
     if (active !== key) tab = sessionStorage.getItem("agentos-v3-tab-" + key);

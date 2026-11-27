@@ -406,8 +406,9 @@ class Handler(BaseHTTPRequestHandler):
                 view = world.view(task)
                 world.sequence += 1
                 return self.send_events([{"task_id": task["id"], "sequence": world.sequence,
-                                          "event": "video_progress", "stage": view["video"]["stage"],
-                                          "progress": view["video"]["progress"]}])
+                                          "component": "video_progress",
+                                          "payload": json.dumps({"stage": view["video"]["stage"],
+                                                                 "progress": view["video"]["progress"]})}])
             return self.send_json(world.view(task))
         return self.send_json({"detail": "Not Found"}, 404)
 
