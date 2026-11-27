@@ -1,0 +1,102 @@
+# VIDEO-WEB-1 · контракт Video Studio v1
+
+Все маршруты требуют штатного Bearer-токена и локального Host/Origin.
+Для видео обязателен ID зарегистрированного неархивного проекта.
+Маршрут задачи, событий, отмены и файла возвращает 404 при несовпадении
+проекта. Токен передаётся заголовком.
+
+## Возможности
+
+`GET /video/capabilities?project_id=<id>`
+
+```json
+{
+  "ready": false,
+  "max_batch": 3,
+  "profiles": [{
+    "id": "wan-vertical-short", "width": 448, "height": 800,
+    "frames": 33, "fps": 24, "steps": 20, "export_width": 1080, "export_height": 1920
+  }],
+  "checks": {
+    "comfyui": {"status": "unavailable", "message": "ComfyUI недоступен"},
+    "wan_weights": {"status": "unknown", "message": "Проверка требует подключения к ComfyUI"}
+  }
+}
+```
+
+Полный набор проверок: `comfyui`, `wan_weights`, `wan_nodes`, `ffmpeg`,
+`ffprobe`, `worker`, `kokoro`, `asr`, `storage`. Статусы: `ready`, `unavailable`,
+`unknown`. Проверка смотрит метаданные и локальные зависимости без запуска
+генерации или скачивания моделей. `ready` означает прохождение предварительных проверок.
+
+## Постановка
+
+Кнопка «Собрать ролик». Режим с одной сценой T2V и обязательной озвучкой
+на английском, голос `af_heart`. Настройки workflow и среды остаются на сервере.
+
+`POST /video/tasks`
+
+```json
+{"project_id":"project-id","profile":"wan-vertical-short","prompt":"Slow pan across a pottery studio","negative":"","seed":1274,"text":"A quiet morning at the pottery studio."}
+```
+
+`prompt` — 1–2000 символов, `text` — 1–4000, `negative` — до 2000 и по
+умолчанию пуст, `seed` — целое 0–9007199254740991, необязателен.
+Обязательные строки проверяются после удаления крайних пробелов.
+HTTP 201, `{"id":"task-id"}`. При недоступной среде HTTP 503 с `detail`,
+при неверных параметрах 422.
+
+`POST /video/batches` принимает `{"project_id":"project-id","jobs":[...]}`,
+где каждый элемент содержит те же поля запроса, кроме `project_id`.
+Весь запрос проверяется до записи, пакет содержит от одной до трёх задач.
+HTTP 201, `{"batch_id":"batch-id","ids":["task-id"]}` в порядке элементов.
+Каждый ролик проходит штатную очередь отдельно, состояние и отмена по ID.
+
+## Состояние и результаты
+
+- `GET /tasks?kind=video&project_id=<id>` — история по ранее действующему
+  контракту задач, поля `status`, `ui_status` и `project_id`.
+- `GET /tasks/{id}?project_id=<id>` — обычное состояние задачи и объект
+  `video`. `stage`: `null`, `preflight`, `gpu_wait`, `wan`, `tts`,
+  `asr`, `assembly`, `publish` или `done`. `progress`: число от 0 до 1
+  для измеримого этапа или `null`. `error`: `null` или
+  `{"code":"…","message":"…"}`. `batch_id` и `prompt_id` — строка или
+  `null`. `result`: `null` или объект, показанный ниже.
+- `GET /tasks/{id}/events?project_id=<id>&after=<cursor>` — штатные SSE
+  `update`. События `state` и `video_progress` служат сигналом перечитать
+  состояние. Видеособытие содержит `stage` и `progress`.
+- `POST /tasks/{id}/cancel?project_id=<id>` — штатная отмена,
+  HTTP 200 и `{"ok":true}`. Для нескольких задач фронтенд отменяет их по ID.
+- `GET /video/gallery?project_id=<id>&limit=30&offset=0` возвращает
+  `{"items":[{"id":"task-id","created":"…","result":{...}}]}`.
+  Только готовые опубликованные ролики текущего проекта.
+
+```json
+{
+  "generation": {"width": 448, "height": 800, "frames": 33, "fps": 24, "steps": 20, "seed": 1274},
+  "export": {"width": 1080, "height": 1920, "fps": 24, "duration_s": 2.5},
+  "artifacts": {
+    "clip": {"name": "wan-clip.mp4", "preview_url": "/video/tasks/ID/files/wan-clip.mp4?project_id=P", "download_url": "/video/tasks/ID/files/wan-clip.mp4?project_id=P&download=true"},
+    "video": {"name": "video.mp4", "preview_url": "/video/tasks/ID/files/video.mp4?project_id=P", "download_url": "/video/tasks/ID/files/video.mp4?project_id=P&download=true"},
+    "ffprobe": {"name":"ffprobe.json","download_url":"/video/tasks/ID/files/ffprobe.json?project_id=P&download=true"},
+    "manifest": {"name":"manifest.json","download_url":"/video/tasks/ID/files/manifest.json?project_id=P&download=true"}
+  },
+  "timings_s": {"wan": 80.1, "tts": 3.2, "asr": 4.1, "assembly": 2.7, "publish": 0.2}
+}
+```
+
+Суффикс исходного клипа может быть `.webm`; используйте полученные URL.
+Для воспроизведения используйте штатный запрос с токеном, Blob и URL.createObjectURL.
+Действующие URL принимают Range для видео, скачивание отдаёт вложение.
+Галерея и файлы доступны после F5; ID выбранной задачи хранит фронтенд
+в пределах проекта. Корзина, нарезка, шаблоны и редактор остаются недоступны.
+
+## Возобновление
+
+Очередь переживает перезапуск. Активное задание, прерванное перезапуском
+или остановкой процесса, остаётся `interrupted` с последним этапом
+и диагностикой. Проверки, ожидание GPU, Wan, озвучка, ASR, сборка и
+незавершённая публикация автоматически не перезапускаются. В частности,
+при неясном ответе Wan повторный POST запрещён; сохраняется известный
+`prompt_id`, а карточка сообщает о возможном незавершённом задании.
+Принятые результаты других задач пакета сохраняются.
