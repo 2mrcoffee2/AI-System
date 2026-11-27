@@ -43,7 +43,7 @@ def _process_start(pid: int) -> str:
 
 def gpu_group(kind: str, role: str | None) -> str:
     """Ключ модели на GPU: задачи одной группы не требуют перезагрузки видеопамяти."""
-    if kind == "image":
+    if kind in {"image", "video"}:
         return "comfyui"
     if kind == "scene":
         return "scene"

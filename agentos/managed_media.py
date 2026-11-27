@@ -9,6 +9,8 @@ from contextlib import ExitStack, contextmanager, suppress
 
 from .paths import ProjectPathError, ProjectPathMissing, to_windows_path, to_wsl_path
 
+VIDEO_FILES = frozenset({"wan-clip.mp4", "wan-clip.webm", "video.mp4", "ffprobe.json", "manifest.json"})
+
 
 class ManagedMedia:
     def __init__(self, projects):
@@ -51,7 +53,9 @@ class ManagedMedia:
 
     @staticmethod
     def info(directory, filename):
-        if not re.fullmatch(r"(?:\.)?agentos-[0-9a-f]{32}-[0-9a-f]{12}-(?:image\.png|preview\.png|model\.(?:stl|scad))(?:\.part)?", filename):
+        if not re.fullmatch(r"(?:\.)?agentos-[0-9a-f]{32}-[0-9a-f]{12}-(?:image\.png|preview\.png|"
+                            r"model\.(?:stl|scad)|wan-clip\.(?:mp4|webm)|video\.mp4|(?:ffprobe|manifest)\.json)"
+                            r"(?:\.part)?", filename):
             raise OSError("Недопустимое имя управляемого файла")
         try:
             value = os.stat(filename, dir_fd=directory, follow_symlinks=False)
@@ -93,7 +97,7 @@ class ManagedMedia:
         return to_windows_path(self.root(windows_path) / row["folder"] / row["filename"])
 
     def publish(self, task_id, windows_path, artifact, data):
-        folder = "img" if artifact == "image.png" else "3d"
+        folder = "video" if artifact in VIDEO_FILES else "img" if artifact == "image.png" else "3d"
         digest = hashlib.sha256(data).hexdigest()
         with self.store.connection() as db:
             db.execute("INSERT OR IGNORE INTO managed_media VALUES(?,?,?,?,?,?,0)",
@@ -130,6 +134,16 @@ class ManagedMedia:
         with self.directory(windows_path, folder) as directory, suppress(FileNotFoundError):
             os.unlink(temporary, dir_fd=directory)
         return to_windows_path(self.root(windows_path) / folder / filename)
+
+    def open_video(self, row):
+        with self.directory(row["windows_path"], "video") as directory:
+            if not self.info(directory, row["filename"]):
+                raise FileNotFoundError(row["filename"])
+            fd = os.open(row["filename"], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                os.close(fd)
+                raise OSError("Файл результата заменён нестандартным объектом")
+            return os.fdopen(fd, "rb")
 
     def exists(self, row, *, trash=False, filename=None):
         try:

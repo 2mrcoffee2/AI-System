@@ -59,6 +59,10 @@ class VideoClip(BaseModel):
     synthetic: bool = False
 
 
+class WanSubmissionUnknown(RuntimeError):
+    """ComfyUI мог принять граф, поэтому его нельзя отправить повторно."""
+
+
 class WanVideoProvider:
     """Текст-в-видео на локальном ComfyUI. Генерация одного клипа за вызов."""
 
@@ -72,23 +76,31 @@ class WanVideoProvider:
 
     # ---------- проверка окружения ----------
 
-    def capabilities(self) -> dict:
+    def capabilities(self, *, include_graph=False) -> dict:
         """Какие веса и семплеры реально видит ComfyUI."""
         try:
             with self.transport.client() as client:
                 stats = self.transport.json(client, "GET", "/system_stats")
-                unet = self.transport.json(client, "GET", "/object_info/UNETLoader")
-                clip = self.transport.json(client, "GET", "/object_info/CLIPLoader")
-                vae = self.transport.json(client, "GET", "/object_info/VAELoader")
-                sampler = self.transport.json(client, "GET", "/object_info/KSampler")
-                save = self.transport.json(client, "GET", "/object_info/SaveVideo")
+                if not isinstance(stats.get("system"), dict):
+                    raise TypeError("Нет данных системы ComfyUI")
+                names = {"UNETLoader", "CLIPLoader", "VAELoader", "KSampler", "SaveVideo"}
+                if include_graph:
+                    names.update(node["class_type"] for node in self.workflow("", "", VideoOptions(), "").values())
+                metadata = {}
+                for name in sorted(names):
+                    try:
+                        metadata.update(self.transport.json(client, "GET", "/object_info/" + name))
+                    except (httpx.HTTPError, RuntimeError, ValueError):
+                        continue
             return {
                 "online": True,
-                "diffusion_models": _names(unet, "UNETLoader", "unet_name"),
-                "text_encoders": _names(clip, "CLIPLoader", "clip_name"),
-                "vaes": _names(vae, "VAELoader", "vae_name"),
-                "samplers": _names(sampler, "KSampler", "sampler_name"),
-                "save_video": "SaveVideo" in save,
+                "diffusion_models": _names(metadata, "UNETLoader", "unet_name"),
+                "text_encoders": _names(metadata, "CLIPLoader", "clip_name"),
+                "vaes": _names(metadata, "VAELoader", "vae_name"),
+                "samplers": _names(metadata, "KSampler", "sampler_name"),
+                "save_video": "SaveVideo" in metadata,
+                "weights_known": {"UNETLoader", "CLIPLoader", "VAELoader"} <= metadata.keys(),
+                "missing_nodes": sorted(names - metadata.keys()),
                 "version": str(stats.get("system", {}).get("comfyui_version", ""))[:32],
                 "message": "",
             }
@@ -160,13 +172,14 @@ class WanVideoProvider:
         if not status.get("completed"):
             return None
         outputs = history.get("outputs", {}).get(save, {})
-        files = outputs.get("videos") or outputs.get("gifs") or []
+        # SaveVideo V3 возвращает UI-результат PreviewVideo в поле images.
+        files = outputs.get("videos") or outputs.get("gifs") or outputs.get("images") or []
         if not files:
             raise RuntimeError("ComfyUI завершил задание без видеофайла")
         item = files[0]
         filename = item.get("filename", "")
         suffix = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-        if (not re.fullmatch(re.escape(prefix) + r"_\d+\.(?:" + "|".join(VIDEO_SUFFIXES) + r")", filename)
+        if (not re.fullmatch(re.escape(prefix) + r"_\d+_?\.(?:" + "|".join(VIDEO_SUFFIXES) + r")", filename)
                 or item.get("subfolder", "") or item.get("type") != "output"
                 or suffix not in VIDEO_SUFFIXES):
             raise ValueError("ComfyUI вернул недопустимый путь видеофайла")
@@ -220,13 +233,23 @@ class WanVideoProvider:
         save = self.save_node(graph)
         client_id = secrets.token_hex(16)
         with self.transport.client() as client:
+            info = self.transport.json(client, "GET", "/object_info/SaveVideo")
+            format_spec = info.get("SaveVideo", {}).get("input", {}).get("required", {}).get("format", [])
+            if format_spec and format_spec[0] == "COMFY_DYNAMICCOMBO_V3":
+                inputs = graph[save]["inputs"]
+                inputs["format.codec"] = inputs.pop("codec")
             if cancel.is_set():
                 raise ImageCancelled()
             # Запрос не повторяется после неоднозначного HTTP-результата.
-            result = self.transport.json(
-                client, "POST", "/prompt", json={"prompt": graph, "client_id": client_id},
-            )
-            identifier = str(UUID(result["prompt_id"]))
+            try:
+                result = self.transport.json(
+                    client, "POST", "/prompt", json={"prompt": graph, "client_id": client_id},
+                )
+                identifier = str(UUID(result["prompt_id"]))
+            except (httpx.HTTPError, RuntimeError, ValueError, KeyError, TypeError, AttributeError) as error:
+                identifier = self.find_submission(client, client_id, graph)
+                if identifier is None:
+                    raise WanSubmissionUnknown("Отправка Wan не подтверждена. Повторный POST не выполнен.") from error
             emit("comfy_submission", {"prompt_id": identifier})
             data, filename = self.wait_for_clip(client, identifier, save, prefix, cancel, emit)
         clip = VideoClip(filename=filename, prompt_id=identifier, seed=selected.seed,
@@ -234,9 +257,26 @@ class WanVideoProvider:
                          fps=selected.fps, steps=selected.steps)
         return data, clip, graph
 
+    def find_submission(self, client, client_id, graph):
+        """Искать только граф текущего запроса по его идентификатору клиента."""
+        matches = set()
+        for route in ("/queue", "/history?max_items=20"):
+            try:
+                result = self.transport.json(client, "GET", route)
+                rows = (result.get("queue_running", []) + result.get("queue_pending", []) if route == "/queue"
+                        else [item.get("prompt") for item in result.values() if isinstance(item, dict)])
+                for row in rows:
+                    if (isinstance(row, list) and len(row) >= 4 and row[2] == graph
+                            and isinstance(row[3], dict) and row[3].get("client_id") == client_id):
+                        matches.add(str(UUID(row[1])))
+            except (httpx.HTTPError, RuntimeError, ValueError, TypeError, AttributeError):
+                continue
+        return next(iter(matches)) if len(matches) == 1 else None
+
 
 def _names(info: dict, node: str, field: str) -> list[str]:
-    values = info[node]["input"]["required"][field][0]
+    spec = info.get(node, {}).get("input", {}).get("required", {}).get(field, [])
+    values = spec[0] if spec else []
     if not isinstance(values, list):
-        raise TypeError(f"Неизвестный контракт узла {node}")
+        return []
     return [value for value in values if isinstance(value, str)]

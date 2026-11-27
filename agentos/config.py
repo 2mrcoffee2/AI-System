@@ -156,6 +156,15 @@ class ImagesCfg(BaseModel):
     prompt_writer_role: str = "fast"
 
 
+class VideoCfg(BaseModel):
+    ffmpeg: str = "ffmpeg"
+    ffprobe: str = "ffprobe"
+    worker_python: str = ""
+    worker_kind: Literal["native", "windows"] = "native"
+    hf_home: str = ""
+    staging_root: str = ""
+
+
 class TelegramCfg(BaseModel):
     enabled: bool = False
     auto_reply_owner: bool = False
@@ -192,6 +201,7 @@ class Config(BaseModel):
     dependencies: DependenciesCfg = Field(default_factory=DependenciesCfg)
     comfyui: ComfyUICfg = Field(default_factory=ComfyUICfg)
     images: ImagesCfg = Field(default_factory=ImagesCfg)
+    video: VideoCfg = Field(default_factory=VideoCfg)
     unity: UnityCfg = Field(default_factory=UnityCfg)
     scheduling: SchedulingCfg = Field(default_factory=SchedulingCfg)
     context: ContextCfg = Field(default_factory=ContextCfg)

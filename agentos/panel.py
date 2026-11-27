@@ -49,6 +49,7 @@ from .panel_media import (
     media_routes,
 )
 from .panel_system import system_routes
+from .panel_video import PanelVideo, video_routes
 from .paths import (
     ProjectPathError,
     ProjectPathMissing,
@@ -71,7 +72,7 @@ STATIC_TYPES = {"css": "text/css; charset=utf-8", "js": "text/javascript; charse
 STATIC_NAME = re.compile(r"(?:vendor/)?[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*\.(css|js|txt|woff2)")
 # Страница не загружает ничего внешнего; встроенные скрипты и стили запрещены.
 PAGE_POLICY = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; "
-               "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; "
+               "media-src blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; "
                "frame-ancestors 'none'")
 
 
@@ -224,6 +225,7 @@ class PanelWorker:
         self.last_group: str | None = None
         self.planner = ModelPlanner(router.cfg) if hasattr(router.cfg, "scheduling") else None
         self.media = PanelMedia(self, image_providers)
+        self.video = PanelVideo(self)
 
     def start(self) -> None:
         if self.thread and self.thread.is_alive():
@@ -268,29 +270,37 @@ class PanelWorker:
         return self.enqueue(task.request, task.criteria, task.project_id, "code", task.model_dump())
 
     def enqueue(self, request, criteria, project_id, kind, options, reference=None):
+        return self.enqueue_many(project_id, kind, [(request, criteria, options, reference)])[0]
+
+    def enqueue_many(self, project_id, kind, jobs):
         with PANEL_PROJECT_LOCK, self.store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             if project_id and db.execute("SELECT 1 FROM projects WHERE id=? AND archived=1 UNION ALL "
                                          "SELECT 1 FROM project_audit WHERE project_id=? AND action='project_deleted'",
                                          (project_id, project_id)).fetchone():
                 raise ValueError("Проект недоступен")
-            task_id = self.store.insert_task(db, request, criteria, project_id, kind)
-            if options.get("chat_id"):
-                History(self.store).attach(db, task_id, options["chat_id"], project_id, kind, request)
-            if kind == "code" and project_id is None:
-                workspace = self.data_dir / "projects" / task_id
-                workspace.mkdir(parents=True, exist_ok=True)
-                (workspace / ".agentos-project.yaml").write_text(
-                    f"mode: {options['mode']}\n", encoding="utf-8", newline="\n")
-            if reference is not None:
-                with self.media.workspace(task_id).open_file("reference.png", "xb") as stream:
-                    stream.write(reference)
-            saved = {key: value for key, value in options.items() if key not in {"request", "criteria", "project_id"}}
-            saved["has_reference"] = reference is not None
-            db.execute("INSERT INTO panel_jobs(task_id,role,verify,options) VALUES(?,?,?,?)",
-                       (task_id, options.get("role", "coder"), options.get("verify", "auto"),
-                        json.dumps(saved)))
+            ids = [self._insert_job(db, request, criteria, project_id, kind, options, reference)
+                   for request, criteria, options, reference in jobs]
         self.wake.set()
+        return ids
+
+    def _insert_job(self, db, request, criteria, project_id, kind, options, reference):
+        task_id = self.store.insert_task(db, request, criteria, project_id, kind)
+        if options.get("chat_id"):
+            History(self.store).attach(db, task_id, options["chat_id"], project_id, kind, request)
+        if kind == "code" and project_id is None:
+            workspace = self.data_dir / "projects" / task_id
+            workspace.mkdir(parents=True, exist_ok=True)
+            (workspace / ".agentos-project.yaml").write_text(
+                f"mode: {options['mode']}\n", encoding="utf-8", newline="\n")
+        if reference is not None:
+            with self.media.workspace(task_id).open_file("reference.png", "xb") as stream:
+                stream.write(reference)
+        saved = {key: value for key, value in options.items() if key not in {"request", "criteria", "project_id"}}
+        saved["has_reference"] = reference is not None
+        db.execute("INSERT INTO panel_jobs(task_id,role,verify,options) VALUES(?,?,?,?)",
+                   (task_id, options.get("role", "coder"), options.get("verify", "auto"),
+                    json.dumps(saved)))
         return task_id
 
     def approvals(self, task_id: str) -> list[dict]:
@@ -607,6 +617,9 @@ class PanelWorker:
                 unity_version=options.get("unity_version"),
                 use_memory=self._memory_enabled(row),
                 context_messages=self._context(row))
+        elif row["kind"] == "video":
+            final = self.video.run(row, options, cancel)
+            self.store.transition(task_id, final, expected={"running"})
         else:
             try:
                 final = self.media.run(row, options, cancel)
@@ -714,6 +727,7 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
 
     app.include_router(activity_routes(worker, authorize))
     app.include_router(media_routes(worker, authorize))
+    app.include_router(video_routes(worker, authorize))
     app.include_router(history_routes(worker, authorize))
     app.include_router(system_routes(worker, authorize))
 
@@ -954,8 +968,12 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
     def list_tasks(project_id: str | None = None, unassigned: bool = False,
                    kind: str = "code", status: str | None = None, archived: bool = False,
                    limit: int = Query(100, ge=1, le=100), offset: int = Query(0, ge=0)) -> list[dict]:
-        if kind not in {"code", "scene", "image", "chat"} or status is not None and status not in STATES:
+        if kind not in {"code", "scene", "image", "chat", "video"} or status is not None and status not in STATES:
             raise HTTPException(422, "Неизвестный вид задачи или состояние")
+        if kind == "video":
+            worker.video.project(project_id)
+            if unassigned:
+                raise HTTPException(404, "Проект не найден")
         if unassigned:
             clause, parameters = "project_id IS NULL", ()
         elif project_id:
@@ -976,11 +994,17 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             return result
 
     @app.get("/tasks/{task_id}", dependencies=[Depends(authorize)])
-    def get_task(task_id: str) -> dict:
+    def get_task(task_id: str, project_id: str | None = None) -> dict:
         try:
             task = worker.store.task(task_id)
         except KeyError as error:
             raise HTTPException(404, "Задача не найдена") from error
+        if task["kind"] == "video":
+            worker.video.require_scope(task, project_id)
+            video = worker.video.status(task)
+            if task["status"] == "queued":
+                task["queue"] = worker.queue_status(task)
+            return {**task, "ui_status": public_status(task["status"], video["stage"]), "video": video}
         if task["status"] == "queued":
             task["queue"] = worker.queue_status(task)
         with worker.store.connection() as db:
@@ -1059,11 +1083,13 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             raise HTTPException(409, "Снимок задачи пока недоступен") from error
 
     @app.get("/tasks/{task_id}/events", dependencies=[Depends(authorize)])
-    async def events(task_id: str, request: Request, after: int = 0):
+    async def events(task_id: str, request: Request, after: int = 0, project_id: str | None = None):
         try:
-            worker.store.task(task_id)
+            task = worker.store.task(task_id)
         except KeyError as error:
             raise HTTPException(404, "Задача не найдена") from error
+        if task["kind"] == "video":
+            worker.video.require_scope(task, project_id)
 
         async def stream():
             # T19.6: база читается сразу после записи этим процессом (счётчик в памяти, проверка
@@ -1088,11 +1114,14 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
                                  headers={"Cache-Control": "no-store"})
 
     @app.get("/tasks/{task_id}/journal", dependencies=[Depends(authorize)])
-    def journal(task_id: str, after: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=100)):
+    def journal(task_id: str, after: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=100),
+                project_id: str | None = None):
         try:
-            worker.store.task(task_id)
+            task = worker.store.task(task_id)
         except KeyError as error:
             raise HTTPException(404, "Задача не найдена") from error
+        if task["kind"] == "video":
+            worker.video.require_scope(task, project_id)
         return worker.store.events(task_id, after=after, limit=limit)
 
     @app.post("/tasks/{task_id}/approve", dependencies=[Depends(authorize)])
@@ -1105,8 +1134,11 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
         return {"ok": True}
 
     @app.post("/tasks/{task_id}/cancel", dependencies=[Depends(authorize)])
-    def cancel(task_id: str) -> dict:
+    def cancel(task_id: str, project_id: str | None = None) -> dict:
         try:
+            task = worker.store.task(task_id)
+            if task["kind"] == "video":
+                worker.video.require_scope(task, project_id)
             worker.cancel(task_id)
         except KeyError as error:
             raise HTTPException(404, "Задача не найдена") from error

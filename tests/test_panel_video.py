@@ -1,0 +1,91 @@
+"""Проверки видеоочереди и проектных границ панели."""
+
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from agentos.config import Config
+from agentos.panel import create_app
+
+HOST = {"Host": "localhost"}
+AUTH = {**HOST, "Authorization": "Bearer video-test"}
+INPUT = {"profile": "wan-vertical-short", "text": "A quiet morning.", "prompt": "Clay cups", "seed": 1}
+
+
+def setup(tmp_path, monkeypatch):
+    cfg = Config.model_validate({"roles": {"coder": {"model": "test"}}})
+    app = create_app(type("Router", (), {"cfg": cfg})(), tmp_path / "data", token="video-test")
+    worker = app.state.worker
+    with worker.store.connection() as db:
+        for project in ("one", "two"):
+            db.execute("INSERT INTO projects VALUES(?,?,?,?,?,?,?,0)",
+                       (project, project, rf"D:\video\{project}", str(tmp_path), "direct", "confidential", "now"))
+    monkeypatch.setattr(worker.video, "capabilities", lambda _: {"storage": {"status": "ready", "message": "Готово"}})
+    return worker, TestClient(app)
+
+
+def test_batch_is_validated_before_enqueue_and_cancelled_by_project(tmp_path, monkeypatch):
+    worker, client = setup(tmp_path, monkeypatch)
+    path = "/video/batches"
+    body = {"project_id": "one", "jobs": [INPUT, INPUT]}
+    assert client.post(path, json=body, headers=HOST).status_code == 401
+    assert client.post(path, json={**body, "jobs": [INPUT, {**INPUT, "graph": {}}]}, headers=AUTH).status_code == 422
+    assert client.post(path, json={**body, "jobs": [INPUT] * 4}, headers=AUTH).status_code == 422
+    assert client.get("/tasks?kind=video&project_id=one", headers=AUTH).json() == []
+    response = client.post(path, json=body, headers=AUTH)
+    assert response.status_code == 201
+    first, second = response.json()["ids"]
+    assert first != second
+    assert client.get(f"/tasks/{first}?project_id=one", headers=AUTH).json()["video"]["batch_id"] == response.json()["batch_id"]
+    for tail in ("", "/events", "/journal"):
+        assert client.get(f"/tasks/{first}{tail}?project_id=two", headers=AUTH).status_code == 404
+    assert client.post(f"/tasks/{first}/cancel?project_id=two", headers=AUTH).status_code == 404
+    assert client.post(f"/tasks/{first}/cancel?project_id=one", headers=AUTH).json() == {"ok": True}
+    assert worker.store.task(first)["status"] == "cancelled"
+    assert worker.store.task(second)["status"] == "queued"
+    assert client.get("/video/gallery?project_id=two", headers=AUTH).json() == {"items": []}
+    assert client.post("/video/tasks", json={**INPUT, "project_id": "absent"}, headers=AUTH).status_code == 404
+    assert client.post("/video/tasks", json={**INPUT, "project_id": "one", "seed": True}, headers=AUTH).status_code == 422
+
+
+def test_published_mp4_range_download_and_project_isolation(tmp_path, monkeypatch):
+    worker, client = setup(tmp_path, monkeypatch)
+    payload = b"videobytes"
+    task = client.post("/video/tasks", json={**INPUT, "project_id": "one"}, headers=AUTH).json()["id"]
+    monkeypatch.setattr(worker.video.managed, "root", lambda _: tmp_path)
+    worker.video.managed.publish(task, r"D:\video\one", "video.mp4", payload)
+    worker.media.event(task, "video_result", {"artifacts": {"video": {"name": "video.mp4"}}})
+    worker.store.transition(task, "running")
+    worker.store.transition(task, "done")
+    path = f"/video/tasks/{task}/files/video.mp4"
+    assert client.get(path + "?project_id=one", headers=HOST).status_code == 401
+    assert client.get(path + "?project_id=two", headers=AUTH).status_code == 404
+    full = client.get(path + "?project_id=one&download=true", headers=AUTH)
+    assert full.content == payload
+    assert full.headers["Content-Disposition"] == 'attachment; filename="video.mp4"'
+    partial = client.get(path + "?project_id=one", headers={**AUTH, "Range": "bytes=1-3"})
+    assert partial.status_code == 206 and partial.content == payload[1:4]
+    assert partial.headers["Content-Range"] == f"bytes 1-3/{len(payload)}"
+    invalid = client.get(path + "?project_id=one", headers={**AUTH, "Range": "bytes=99-"})
+    assert invalid.status_code == 416 and invalid.headers["Content-Range"] == f"bytes */{len(payload)}"
+    assert client.get(path.replace("video.mp4", "manifest.json") + "?project_id=one", headers=AUTH).status_code == 404
+    assert client.get("/video/gallery?project_id=one", headers=AUTH).json()["items"][0]["id"] == task
+
+
+def test_interruption_preserves_wan_identifier_and_does_not_requeue(tmp_path, monkeypatch):
+    worker, client = setup(tmp_path, monkeypatch)
+    identifier = str(uuid4())
+    task = worker.enqueue("scene", "", "one", "video", {"batch_id": None})
+    worker.store.transition(task, "running")
+    worker.media.event(task, "video_progress", {"stage": "wan", "progress": None})
+    worker.media.event(task, "comfy_submission", {"prompt_id": identifier})
+    worker.store.interrupt(task, expected={"running"})
+    worker.start()
+    try:
+        result = client.get(f"/tasks/{task}?project_id=one", headers=AUTH).json()
+        assert result["status"] == "interrupted"
+        assert result["video"]["prompt_id"] == identifier
+        assert result["video"]["error"]["code"] == "interrupted"
+        assert result["video"]["stage"] == "wan"
+    finally:
+        worker.stop()

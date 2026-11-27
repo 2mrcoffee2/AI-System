@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import secrets
+import select
 import shutil
 import subprocess
 import threading
@@ -242,10 +243,13 @@ class MediaProbe:
 class SpeechWorker:
     """Один долгоживущий процесс Kokoro и faster-whisper на весь пакет."""
 
-    def __init__(self, tools: ToolsSpec, staging: Path | None = None):
+    def __init__(self, tools: ToolsSpec, staging: Path | None = None, *,
+                 is_cancelled=None, offline=False):
         self.tools = tools
         self.staging = staging
         self.process: subprocess.Popen | None = None
+        self.is_cancelled = is_cancelled
+        self.offline = offline
 
     def available(self) -> bool:
         return bool(self.tools.worker_python)
@@ -277,6 +281,8 @@ class SpeechWorker:
         environment = dict(os.environ, PYTHONIOENCODING="utf-8", HF_HUB_DISABLE_SYMLINKS_WARNING="1")
         if self.tools.hf_home:
             environment["HF_HOME"] = self.tools.hf_home
+        if self.offline:
+            environment.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
         self.process = subprocess.Popen(
             [self.tools.worker_python, "-I", self.script()],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -291,6 +297,12 @@ class SpeechWorker:
         try:
             self.process.stdin.write(json.dumps(request, ensure_ascii=False) + "\n")
             self.process.stdin.flush()
+            deadline = time.monotonic() + WORKER_TIMEOUT
+            while self.is_cancelled and not select.select([self.process.stdout], [], [], 0.2)[0]:
+                if self.is_cancelled() or time.monotonic() >= deadline:
+                    self.process.kill()
+                    self.process.wait()
+                    raise PipelineError("Операция озвучки или ASR остановлена")
             line = self.process.stdout.readline()
         except (BrokenPipeError, OSError) as error:
             raise PipelineError(f"Процесс озвучки оборвался: {error}") from error
@@ -355,23 +367,34 @@ class WanClips(ClipSource):
 
     synthetic = False
 
-    def __init__(self, provider: WanVideoProvider, coordinator: GpuCoordinator, graphs: Path):
+    def __init__(self, provider: WanVideoProvider, coordinator: GpuCoordinator, graphs: Path, *,
+                 cancel=None, on_wait=None, on_event=None, on_generation=None):
         self.provider = provider
         self.coordinator = coordinator
         self.graphs = graphs
+        self.cancel = cancel if cancel is not None else threading.Event()
+        self.on_wait = on_wait
+        self.on_event = on_event
+        self.on_generation = on_generation
 
     def produce(self, job: JobSpec, scene: SceneSpec, index: int, target: Path) -> dict:
         options = VideoOptions(
             **job.wan.model_dump(),
             **({"seed": scene.seed} if scene.seed is not None else {}),
         )
-        cancel = threading.Event()
         events: list[dict] = []
+
+        def emit(name, payload):
+            events.append({name: payload})
+            if self.on_event:
+                self.on_event(name, payload)
+
         # Исключительная блокировка: GPU-задания идут по одному и ждут чужую очередь.
-        with self.coordinator.image_work():
+        with self.coordinator.image_work(on_wait=self.on_wait, cancel=self.cancel):
+            if self.on_generation:
+                self.on_generation()
             data, clip, graph = self.provider.generate_clip(
-                scene.prompt, scene.negative, options, cancel,
-                lambda name, payload: events.append({name: payload}),
+                scene.prompt, scene.negative, options, self.cancel, emit,
             )
         target.write_bytes(data)
         self.graphs.mkdir(parents=True, exist_ok=True)
@@ -391,13 +414,15 @@ class Pipeline:
     """Последовательный прогон пакета с изоляцией отказов и манифестами."""
 
     def __init__(self, spec: BatchSpec, *, clips: ClipSource, worker: SpeechWorker,
-                 probe: MediaProbe | None = None, clock=time.monotonic):
+                 probe: MediaProbe | None = None, clock=time.monotonic, on_stage=None, is_cancelled=lambda: False):
         self.spec = spec
         self.clips = clips
         self.worker = worker
         self.probe = probe or MediaProbe(spec.tools.ffprobe)
         self.clock = clock
         self.root = Path(spec.root).expanduser().resolve()
+        self.on_stage = on_stage or (lambda *_: None)
+        self.is_cancelled = is_cancelled
 
     def run(self, *, resume: bool = False) -> BatchResult:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -429,9 +454,13 @@ class Pipeline:
             deadline = self.clock() + job.timeout_s
             (work / INPUTS).mkdir(parents=True, exist_ok=True)
             (work / EXPORT).mkdir(parents=True, exist_ok=True)
+            self.on_stage("wan", None)
             clips, clip_rows = self.stage_clips(job, work, stages, deadline)
+            self.on_stage("tts", None)
             wav, speech = self.stage_speech(job, work, stages, deadline)
+            self.on_stage("asr", None)
             srt, recognition = self.stage_recognition(job, work, stages, deadline)
+            self.on_stage("assembly", 0)
             result, assembly = self.stage_assembly(job, work, clips, wav, srt, stages, deadline)
         except (PipelineError, VideoAssemblyError, TimeoutError, OSError, ValueError,
                 RuntimeError, LookupError) as error:
@@ -508,10 +537,16 @@ class Pipeline:
             raise TimeoutError("Задание не уложилось в timeout_s до сборки")
         start = self.clock()
         progress: list[float] = []
+
+        def update(value):
+            progress.append(value)
+            self.on_stage("assembly", value)
+
         result = assemble_video(
             work, clips, wav, srt, f"{EXPORT}/ролик.mp4",
             export=VideoExport(**self.spec.export.model_dump()),
-            timeout=remaining, on_progress=progress.append,
+            ffmpeg=self.spec.tools.ffmpeg, ffprobe=self.spec.tools.ffprobe,
+            timeout=remaining, on_progress=update, is_cancelled=self.is_cancelled,
         )
         elapsed = self.clock() - start
         stages.append(Stage("сборка", elapsed))
@@ -524,6 +559,8 @@ class Pipeline:
     # ---------- служебное ----------
 
     def check(self, deadline: float, stage: str) -> None:
+        if self.is_cancelled():
+            raise PipelineError("Задание остановлено")
         if self.clock() >= deadline:
             raise TimeoutError(f"Задание не уложилось в timeout_s на этапе «{stage}»")
 

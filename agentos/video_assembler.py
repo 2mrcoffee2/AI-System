@@ -251,12 +251,14 @@ def _verify(report: dict, seconds: float, export: VideoExport) -> None:
 
 def assemble_video(
     workspace_root: str | Path, clips: Sequence[str], wav: str, srt: str, output: str, *,
-    export: VideoExport = VideoExport(), ffmpeg: str | Path | None = None,
+    export: VideoExport | None = None, ffmpeg: str | Path | None = None,
     ffprobe: str | Path | None = None, timeout: float = 300,
     on_progress: Callable[[float], None] | None = None,
     is_cancelled: Callable[[], bool] | None = None,
 ) -> VideoAssemblyResult:
     """Собрать и проверить MP4, затем атомарно опубликовать его в существующем каталоге."""
+    if export is None:
+        export = VideoExport()
     if not clips or isinstance(clips, str):
         raise VideoAssemblyError("Нужен непустой список MP4")
     if (type(export.fps) is not int or not 1 <= export.fps <= 60

@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-from agentos.comfy_video import VideoOptions, WanVideoProvider
+from agentos.comfy_video import VideoOptions, WanSubmissionUnknown, WanVideoProvider
 from agentos.config import ComfyUICfg
 
 CLIP = b"\x00\x00\x00\x18ftypmp42" + b"video" * 8
@@ -19,7 +19,7 @@ CLIP = b"\x00\x00\x00\x18ftypmp42" + b"video" * 8
 def server():
     state = SimpleNamespace(calls=[], body=None, identifier=str(uuid4()), finish=True,
                             offline=False, bad_path=False, missing_node=False, empty=False,
-                            queued=False, deleted=False)
+                            queued=False, deleted=False, dynamic=False, ambiguous=False, lost=False)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -51,18 +51,22 @@ def server():
             elif self.path == "/object_info/KSampler":
                 self.respond({"KSampler": {"input": {"required": {"sampler_name": [["uni_pc"]]}}}})
             elif self.path == "/object_info/SaveVideo":
-                self.respond({} if state.missing_node else {"SaveVideo": {"input": {}}})
+                format_spec = ["COMFY_DYNAMICCOMBO_V3", {}] if state.dynamic else ["COMBO", {}]
+                self.respond({} if state.missing_node else
+                             {"SaveVideo": {"input": {"required": {"format": format_spec}}}})
             elif self.path.startswith("/history/"):
                 if not state.finish:
                     self.respond({})
                     return
                 prefix = state.body["prompt"]["58"]["inputs"]["filename_prefix"]
-                name = "../private.mp4" if state.bad_path else f"{prefix}_00001.mp4"
+                name = "../private.mp4" if state.bad_path else prefix + ("_00001_.mp4" if state.dynamic else "_00001.mp4")
                 videos = [] if state.empty else [{"filename": name, "subfolder": "", "type": "output"}]
                 self.respond({state.identifier: {"status": {"completed": True},
-                                                 "outputs": {"58": {"videos": videos}}}})
+                                                 "outputs": {"58": {"images" if state.dynamic else "videos": videos}}}})
             elif self.path.startswith("/queue"):
                 running = [[0, state.identifier]] if state.queued else []
+                if state.ambiguous and not state.lost:
+                    running = [[0, state.identifier, state.body["prompt"], {"client_id": state.body["client_id"]}]]
                 self.respond({"queue_running": running, "queue_pending": []})
             elif self.path.startswith("/view"):
                 self.send_response(200)
@@ -79,7 +83,7 @@ def server():
             payload = json.loads(self.rfile.read(size) or b"{}")
             if self.path == "/prompt":
                 state.body = payload
-                self.respond({"prompt_id": state.identifier})
+                self.respond({} if state.ambiguous else {"prompt_id": state.identifier})
             elif self.path.startswith("/api/jobs/"):
                 self.respond({}, 404)
             elif self.path == "/queue":
@@ -140,9 +144,29 @@ def test_missing_weights_rejected_before_submission():
         assert ("POST", "/prompt") not in state.calls
 
 
+@pytest.mark.parametrize("lost", [False, True])
+def test_dynamic_save_video_and_ambiguous_post(lost):
+    with server() as state:
+        state.dynamic = state.ambiguous = True
+        state.lost = lost
+        wan = provider(state)
+        args = ("сцена", "", VideoOptions(), threading.Event(), lambda *_: None)
+        if lost:
+            with pytest.raises(WanSubmissionUnknown):
+                wan.generate_clip(*args)
+        else:
+            data, clip, graph = wan.generate_clip(*args)
+            assert data == CLIP and clip.filename.endswith("_00001_.mp4")
+            assert graph["58"]["inputs"]["format.codec"] == "auto"
+        assert state.calls.count(("POST", "/prompt")) == 1
+
+
 def test_missing_save_node_rejected():
     with server() as state:
         state.missing_node = True
+        caps = provider(state).capabilities(include_graph=True)
+        assert caps["online"] and caps["weights_known"]
+        assert "SaveVideo" in caps["missing_nodes"]
         with pytest.raises(ValueError, match="SaveVideo"):
             provider(state).generate_clip("сцена", "", VideoOptions(), threading.Event(),
                                           lambda *_: None)
