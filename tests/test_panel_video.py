@@ -87,5 +87,9 @@ def test_interruption_preserves_wan_identifier_and_does_not_requeue(tmp_path, mo
         assert result["video"]["prompt_id"] == identifier
         assert result["video"]["error"]["code"] == "interrupted"
         assert result["video"]["stage"] == "wan"
+        worker.media.event(task, "recovery", {"status": "cancelled"})
+        worker.store.transition(task, "cancelled")
+        result = client.get(f"/tasks/{task}?project_id=one", headers=AUTH).json()
+        assert result["video"]["error"]["code"] == "cancel_unconfirmed"
     finally:
         worker.stop()

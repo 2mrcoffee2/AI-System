@@ -242,7 +242,10 @@ class PanelVideo:
             error = {"code": "interrupted", "message": "Панель остановилась на этом этапе. "
                                                        "Автоматический повтор отключён." + detail}
         cancellation = self.media.latest(task_id, "comfy_cancel") or {}
-        if task["status"] == "cancelled" and cancellation.get("mode") in {"pending_only", "unknown"}:
+        unconfirmed = cancellation.get("mode") in {"pending_only", "unknown"}
+        if task["status"] == "cancelled" and progress["stage"] == "wan" and not cancellation:
+            unconfirmed = (self.media.latest(task_id, "recovery") or {}).get("status") == "cancelled"
+        if task["status"] == "cancelled" and unconfirmed:
             error = {"code": "cancel_unconfirmed", "message": "Отмена в AgentOS завершена. "
                                                              "Выполняющийся Wan мог продолжить работу в ComfyUI."}
         return {**progress, "error": error, "batch_id": row[0] if row else None,
