@@ -201,12 +201,15 @@ export function projectQuery(params = new URLSearchParams()) {
   return params;
 }
 
-/** Поток SSE задачи через fetch, чтобы токен шёл заголовком. Переподключается сам. */
-export async function watchEvents(taskId, signal, onBatch, after = 0) {
+/** Поток SSE задачи через fetch, чтобы токен шёл заголовком. Переподключается сам.
+ * extra — дополнительные параметры запроса, например project_id видеозадачи. */
+export async function watchEvents(taskId, signal, onBatch, after = 0, extra = null) {
   let cursor = after;
   while (!signal.aborted) {
     try {
-      const response = await fetch('/tasks/' + encodeURIComponent(taskId) + '/events?after=' + cursor,
+      const query = new URLSearchParams(extra || {});
+      query.set('after', String(cursor));
+      const response = await fetch('/tasks/' + encodeURIComponent(taskId) + '/events?' + query,
         {headers: {Authorization: 'Bearer ' + state.token}, signal, cache: 'no-store'});
       if (!response.ok) throw new ApiError(response.status, 'Поток событий: HTTP ' + response.status);
       const reader = response.body.getReader();
