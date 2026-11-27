@@ -610,6 +610,21 @@ def cmd_scene(router, args) -> int:
     return 0 if result.status == "done" else 1
 
 
+def cmd_video(router, args) -> int:
+    """Выполнить пакет из не более чем трёх видеозаданий последовательно."""
+    from .video_pipeline import run_batch
+
+    batch = run_batch(args.jobs, router.cfg, resume=args.resume)
+    summary = batch.summary()
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    for job in batch.jobs:
+        state = "готово" if job.status == "done" else job.status
+        suffix = " (повторно использовано)" if job.reused else ""
+        print(f"{job.id}: {state}{suffix} · {job.seconds:.1f}с · {job.output or job.error}")
+    print(f"Отчёт пакета: {batch.report}")
+    return 0 if summary["с ошибкой"] == 0 else 1
+
+
 def cmd_message(router, args) -> int:
     """Управлять контактами и черновиками; отправка требует интерактивного подтверждения."""
     from .communications import CommStore
@@ -789,6 +804,14 @@ def main(argv: list[str] | None = None) -> int:
     scene.add_argument("--feature", action="append")
     scene.add_argument("--dimensions", type=float, nargs=3, metavar=("X", "Y", "Z"))
     scene.set_defaults(fn=cmd_scene)
+
+    video = sub.add_parser("video", help="пакет видеозаданий: клипы, озвучка, субтитры, сборка")
+    video_sub = video.add_subparsers(dest="video_action", required=True)
+    video_batch = video_sub.add_parser("batch", help="до трёх заданий последовательно")
+    video_batch.add_argument("--jobs", required=True, help="YAML-конфигурация пакета")
+    video_batch.add_argument("--continue", dest="resume", action="store_true",
+                             help="продолжить с уже подтверждённых результатов")
+    video_batch.set_defaults(fn=cmd_video)
 
     message = sub.add_parser("message", help="контакты, черновики и подтверждаемая отправка")
     msg_sub = message.add_subparsers(dest="message_action", required=True)
