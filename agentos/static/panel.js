@@ -50,7 +50,7 @@ export class ApiError extends Error {
 
 /** Запрос к локальному API с токеном из sessionStorage. */
 export async function api(path, options = {}) {
-  const {raw, ...init} = options;
+  const {raw, isolated, ...init} = options;
   const headers = {Authorization: 'Bearer ' + state.token, ...(init.headers || {})};
   if (typeof init.body === 'string') headers['Content-Type'] = 'application/json';
   let response;
@@ -58,11 +58,11 @@ export async function api(path, options = {}) {
     response = await fetch(path, {cache: 'no-store', ...init, headers});
   } catch (error) {
     if (error.name === 'AbortError') throw error;
-    goOffline();
+    if (!isolated) goOffline();
     throw new ApiError(0, 'Нет связи с панелью');
   }
   if (response.status === 401) {
-    askToken('Токен не подошёл или устарел. Введите значение AGENTOS_PANEL_TOKEN из .env.');
+    if (!isolated) askToken('Токен не подошёл или устарел. Введите значение AGENTOS_PANEL_TOKEN из .env.');
     throw new ApiError(401, 'Нужен токен панели');
   }
   if (!response.ok) {
@@ -76,7 +76,7 @@ export async function api(path, options = {}) {
 }
 
 export function postJson(path, body) { return api(path, {method: 'POST', body: JSON.stringify(body)}); }
-export async function apiBlob(path) { return (await api(path, {raw: true})).blob(); }
+export async function apiBlob(path, options) { return (await api(path, {...options, raw: true})).blob(); }
 
 /** Создать элемент: свойства и дети, текст только через textContent. */
 export function el(tag, props = {}, ...children) {

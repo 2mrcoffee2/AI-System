@@ -9,7 +9,7 @@ const {chromium} = require('playwright-core');
 const ROOT = path.resolve(__dirname, '..', '..');
 const AGENTOS = path.join(ROOT, 'agentos');
 const SHOTS = path.join(ROOT, 'docs', 'panel-screenshots');
-const ORIGIN = 'http://127.0.0.1:8765';
+const ORIGIN = 'http://127.0.0.1:18765';
 const TOKEN = 'smoke-token';
 const failures = [];
 const check = (condition, message) => { if (!condition) failures.push(message); console.log((condition ? 'ok   ' : 'FAIL ') + message); };
@@ -86,6 +86,8 @@ const frames = w => w.completeFrame ? [...imageTasks.slice(0, 2), {
 }] : w.reviewTimeout ? [...imageTasks.slice(0, 2), timedOutFrame] : imageTasks;
 const sceneTask = {id: 'sc1', request: 'Кронштейн 30×20×10 мм', status: 'done', created: now, project_id: 'printer', kind: 'scene', approvals: [], media_result: {status: 'geometry_only', files: ['model.stl', 'preview.png'], backend: 'openscad', attempts: 2, visual_review: false}};
 const secondScene = {...sceneTask, id: 'sc2', request: 'Вторая модель для проверки выбора'};
+const SCAD = Buffer.from('// Кириллица\r\n\t// <img src=x onerror="alert(1)">\r\n// \u0001' + 'x'.repeat(5000));
+const sourceUrl = '/media/sc1/model.scad?project_id=printer';
 
 function json(route, body, status = 200) {
   return route.fulfill({status, contentType: 'application/json', body: JSON.stringify(body)});
@@ -228,7 +230,15 @@ async function handle(route, w) {
   const image = frames(w).find(item => p === '/tasks/' + item.id);
   if (image && w.trashed?.has(image.id)) return json(route, {...image, media_result: {...image.media_result, files: []}});
   if (image) return json(route, w.dialogCases ? {...image, series: {id: 'series-test', index: 0, size: 3}} : image);
-  if (p === '/tasks/sc1') return json(route, sceneTask);
+  if (p === '/tasks/sc1') return json(route, w.scadSource ? {...sceneTask, media_result:{...sceneTask.media_result,
+    source:{status:'available', name:'model.scad', download_url:w.scadUrl || sourceUrl}}} : sceneTask);
+  if (p === '/media/sc1/model.scad') {
+    if (url.search !== '?project_id=printer') return json(route, {detail:'Другой проект'}, 404);
+    w.onScadRequest?.();
+    if (w.scadGate) await w.scadGate;
+    if (w.scadError) return json(route, {detail:'Тестовый сбой'}, w.scadError);
+    return route.fulfill({status:200, contentType:'application/octet-stream', body:SCAD});
+  }
   if (p === '/tasks/sc2') {
     if (w.sceneGate) await w.sceneGate;
     return json(route, secondScene);
@@ -691,8 +701,8 @@ async function main() {
     async () => check(false, 'Three.js отрисовал canvas: ' + await page.locator('.viewer').innerText()));
   check((await text()).includes('модель не установлена'), 'vision не готова отмечена');
   check((await text()).includes('Только геометрическая проверка'), 'статус geometry_only виден в проверках 3D');
-  check(await page.locator('.scene-source').getByRole('button', {name:'Открыть файл',exact:true}).isDisabled(),
-    'карточка SCAD объясняет отсутствие выдачи исходника');
+  check(await page.locator('.scene-source').getByRole('button', {name:'Скачать SCAD',exact:true}).isDisabled(),
+    'старая карточка SCAD без контракта объясняет отсутствие исходника');
   check(!await page.locator('.scene-form #section-switch').count(), 'форма 3D не содержит режимов чата');
   const gridButton = page.getByRole('button', {name:'Оси и сетка',exact:true});
   await gridButton.click();
@@ -774,6 +784,67 @@ async function main() {
       && payload.dimensions_mm.join(' ') === '30 20 10', 'форма отправляет проект, размеры и движок ' + backend);
   }
   check(sceneWrites() === initialWrites + 2, 'кнопка и Ctrl+Enter создают по одной сцене');
+  const sourceCard = page.locator('.scene-source');
+  const code = sourceCard.locator('pre code');
+  const openFirstScene = async () => {
+    await openQueue(page);
+    await page.locator('#open-history').click();
+    await page.locator('#history-dialog .open').filter({hasText:sceneTask.request}).click();
+  };
+  w.scadSource = true;
+  w.scadError = 503;
+  await openFirstScene();
+  await sourceCard.getByText('Не удалось загрузить исходник.', {exact:true}).waitFor();
+  await page.locator('.viewer canvas').waitFor();
+  check(await stlButton.isEnabled() && await previewButton.isEnabled(), 'ошибка SCAD не мешает PNG и STL');
+  w.scadError = 404;
+  await sourceCard.getByRole('button', {name:'Повторить загрузку',exact:true}).click();
+  await sourceCard.getByText('Исходник больше недоступен.', {exact:true}).waitFor();
+  w.scadError = null;
+  await sourceCard.getByRole('button', {name:'Повторить загрузку',exact:true}).click();
+  await sourceCard.getByText('Исходник доступен.', {exact:true}).waitFor();
+  check(await code.textContent() === SCAD.toString() && !await code.locator('img').count(),
+    'исходник с кириллицей, управляющим символом и разметкой выводится текстом');
+  const [scad] = await Promise.all([page.waitForEvent('download'), sourceCard.getByRole('button', {name:'Скачать SCAD'}).click()]);
+  check(scad.suggestedFilename() === 'model.scad' && fs.readFileSync(await scad.path()).equals(SCAD),
+    'скачанный SCAD сохраняет имя, CRLF и байты');
+  await page.setViewportSize({width:390,height:844});
+  check(await page.evaluate(() => {
+    const pre = document.querySelector('.scene-source-preview');
+    return pre.scrollWidth > pre.clientWidth && document.documentElement.scrollWidth <= innerWidth;
+  }), 'длинная строка прокручивается внутри карточки на телефоне');
+  await page.setViewportSize({width:1440,height:900});
+  await openQueue(page);
+  await page.locator('#open-history').click();
+  await page.locator('#history-dialog .open').filter({hasText:secondScene.request}).click();
+  await sourceCard.getByText('Для этого результата сведений об исходнике нет.', {exact:true}).waitFor();
+  check(await code.textContent() === '' && !await code.isVisible(), 'выбор другой сцены в проекте сбрасывает исходник');
+  w.scadUrl = '/media/sc1/model.scad?project_id=shop';
+  const scadReads = () => w.calls.filter(call => call.startsWith('GET /media/sc1/model.scad')).length;
+  const beforeInvalid = scadReads();
+  await openFirstScene();
+  await sourceCard.getByText('Ссылка на исходник этой сцены недоступна.', {exact:true}).waitFor();
+  check(scadReads() === beforeInvalid, 'ссылка SCAD другого проекта отклоняется до запроса');
+  w.scadUrl = 'https://example.invalid/media/sc1/model.scad';
+  await openFirstScene();
+  await sourceCard.getByText('Ссылка на исходник этой сцены недоступна.', {exact:true}).waitFor();
+  check(scadReads() === beforeInvalid, 'внешняя ссылка SCAD отклоняется до запроса');
+  w.scadUrl = null;
+  let releaseScad;
+  const scadStarted = new Promise(resolve => { w.onScadRequest = resolve; });
+  w.scadGate = new Promise(resolve => { releaseScad = resolve; });
+  await openFirstScene();
+  await scadStarted;
+  await sourceCard.getByText('Загрузка исходника…', {exact:true}).waitFor();
+  await Promise.all([
+    page.waitForEvent('requestfailed', {predicate: request => request.url().endsWith(sourceUrl)}),
+    choose(/game-assets/, 'game-assets'),
+  ]);
+  releaseScad();
+  w.scadGate = w.onScadRequest = null;
+  check(!await code.isVisible() && await code.textContent() === '',
+    'смена проекта сбрасывает старый текст и отменяет запрос исходника');
+  await choose(/printer-parts/, 'printer-parts');
   if (screenshots) await shoot(page, 'scene', 'dark', 1440);
 
   // Центр активности показывает причину и открывает подтверждение другого проекта.

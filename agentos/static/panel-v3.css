@@ -339,7 +339,17 @@ body[data-workspace="code"] .feed { padding:16px 18px; }
 body[data-workspace="code"] .dock { padding:9px 14px 10px; }
 .scene-view-tools { gap:4px; }
 .scene-view-tools .icon-btn { width:27px; height:21px; min-height:21px; }
-.scene-source .hint { min-height:80px; }
+.scene-source { min-width:0; }
+.scene-source .scene-source-status { min-height:0; margin:0 0 8px; }
+.scene-source .scene-source-note { min-height:0; margin:8px 0 0; }
+.scene-source-preview {
+  max-width:100%; max-height:240px; overflow:auto; margin:0; padding:9px;
+  border:1px solid var(--border); border-radius:6px; background:var(--bg);
+  font:12px/1.55 var(--mono); white-space:pre; tab-size:4;
+}
+@media (max-width:620px) {
+  .scene-source-preview { max-height:180px; }
+}
 @media (min-width:900px) {
   body.v3-nav-collapsed .v3-nav button { margin-inline:5px; padding-inline:0; }
 }

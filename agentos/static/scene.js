@@ -6,6 +6,7 @@ import {
 import {showQueued} from './activity.js';
 import {fixBlock, openSystem, refreshSystem} from './system.js';
 import {readReference, referenceZone} from './image.js';
+import {mountSceneSource} from './scene-source.js';
 
 const STAGES = {model: 'Модель пишет сцену', render: 'Рендер', reframe: 'Объект неразличим на превью · контрольный рендер STL', geometry: 'Проверка геометрии', review: 'Проверка сцены', vision: 'Визуальная проверка',
   describe_photo: 'Описание фото', prepare_result: 'Подготовка результата', blender_verify: 'Проверка сценария в Blender',
@@ -23,6 +24,7 @@ export function mount(form, work) {
   ui.viewerCard = el('section', {class: 'scene-viewport', 'aria-label': 'Просмотр модели'});
   ui.checksCard = el('section', {class: 'card', 'aria-labelledby': 'checks-title'});
   ui.source = el('section', {class:'card scene-source'});
+  ui.sourceCard = mountSceneSource(ui.source, saveBlob);
   ui.view = el('details', {class:'v3-inspector-section', open:true});
   ui.export = el('details', {class:'v3-inspector-section'});
   work.append(ui.viewerCard, ui.source);
@@ -253,13 +255,7 @@ function renderViewer(reloadModel = false) {
       el('span', {text:'model.stl' + (geometryInfo ? ' · ' + geometryInfo.triangles.toLocaleString('ru-RU') + ' треугольников' : '')}),
       el('span', {text:'камера: орбита · перетаскивание — вращение, колесо — зум'}))] : []),
     el('span', {class:'scene-view-axes mono', hidden:!viewer || !viewOptions.grid, 'aria-hidden':'true', text:'X · Y · Z'}));
-  const script = result?.backend === 'blender' ? 'Сценарий Blender' : 'Сгенерированный OpenSCAD';
-  ui.source.replaceChildren(el('div', {class:'card-head'},
-    el('h2', {class:'card-title'}, icon('code', 14), script),
-    el('div', {class:'actions'},
-      el('button', {type:'button', class:'btn btn-outline btn-small', disabled:true, text:'Открыть файл'}),
-      el('button', {type:'button', class:'btn btn-outline btn-small', disabled:true, text:'Пересобрать'}))),
-    el('p', {class:'hint mono', text:'API результатов отдаёт STL и PNG. Исходник и пересборка сценария сейчас недоступны.'}));
+  ui.sourceCard(task, controller?.signal);
   ui.view.replaceChildren(el('summary', {text:'Просмотр'}), viewSettings());
   ui.export.replaceChildren(el('summary', {text:'Экспорт'}), el('div', {class:'v3-inspector-body'},
     el('div', {class:'scene-format-list'}, ['STL','PNG','3MF','STEP','OBJ','GLB','FBX'].map(format =>
@@ -615,11 +611,15 @@ function renderChecks() {
 async function download(name) {
   try {
     const blob = (name === 'model.stl' && stlBlob) || await apiBlob('/media/' + encodeURIComponent(task.id) + '/' + name);
-    const url = URL.createObjectURL(blob);
-    const anchor = el('a', {href: url, download: name});
-    document.body.append(anchor); anchor.click(); anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    saveBlob(blob, name);
   } catch (error) { showError(error); }
+}
+
+function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const anchor = el('a', {href: url, download: name});
+  document.body.append(anchor); anchor.click(); anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 async function openPreview() {
