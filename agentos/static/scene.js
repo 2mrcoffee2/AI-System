@@ -7,6 +7,7 @@ import {showQueued} from './activity.js';
 import {fixBlock, openSystem, refreshSystem} from './system.js';
 import {readReference, referenceZone} from './image.js';
 import {mountSceneSource} from './scene-source.js';
+import {mountSceneTemplates} from './scene-templates.js';
 
 const STAGES = {model: 'Модель пишет сцену', render: 'Рендер', reframe: 'Объект неразличим на превью · контрольный рендер STL', geometry: 'Проверка геометрии', review: 'Проверка сцены', vision: 'Визуальная проверка',
   describe_photo: 'Описание фото', prepare_result: 'Подготовка результата', blender_verify: 'Проверка сценария в Blender',
@@ -19,7 +20,7 @@ let submitting = false;
 const viewOptions = {wire:false, grid:true, spin:false, background:'studio'};
 
 export function mount(form, work) {
-  ui.form = el('div');
+  ui.form = el('div', {class:'scene-editor'});
   form.append(ui.form);
   ui.viewerCard = el('section', {class: 'scene-viewport', 'aria-label': 'Просмотр модели'});
   ui.checksCard = el('section', {class: 'card', 'aria-labelledby': 'checks-title'});
@@ -30,6 +31,13 @@ export function mount(form, work) {
   work.append(ui.viewerCard, ui.source);
   document.getElementById('scene-checks').append(ui.checksCard);
   buildForm();
+  ui.templates = mountSceneTemplates(ui.form, id => {
+    toast('Задача шаблона поставлена в очередь');
+    showQueued(id);
+    refreshQueue();
+    selectTask(id);
+  }, selectTask, syncTemplate);
+  ui.backend.addEventListener('change', syncTemplate);
   renderViewer();
   on('section', name => { if (name === 'scene') { loadCaps(); latest(); } else stop(); });
   on('project', () => { if (state.section === 'scene') renderFormState(); });
@@ -95,6 +103,7 @@ function buildForm() {
 
 async function loadCaps() {
   if (!state.connected) return;
+  void ui.templates.load();
   try { caps = await api('/scene/capabilities'); }
   catch (error) { caps = {error: error.message}; }
   await refreshSystem();
@@ -112,6 +121,7 @@ function renderFormState() {
   ui.submit.disabled = !ready || submitting;
   ui.notReady.hidden = Boolean(ready);
   ui.reference.setEnabled(Boolean(caps?.vision), 'Фото недоступно: нужна vision-модель (см. «Система»)');
+  syncTemplate();
   if (ready) return;
   const reasons = !caps ? [el('p', {class: 'empty', text: 'Проверка Docker и моделей…'})]
     : caps.error ? [el('p', {class: 'empty', text: '3D недоступно: ' + caps.error})]
@@ -211,6 +221,11 @@ function clearModel() {
   geometryInfo = null; stlBlob = null; modelFor = null; ui.area = null;
 }
 
+function syncTemplate() {
+  ui.templates?.sync(task, ui.backend.value, Boolean(caps?.image_available));
+  ui.sourceCard(task, controller?.signal, ui.templates?.canRebuild() ? ui.templates.rebuild : null);
+}
+
 function renderViewer(reloadModel = false) {
   const result = task?.media_result;
   ui.copyPrompt.disabled = !task;
@@ -255,7 +270,7 @@ function renderViewer(reloadModel = false) {
       el('span', {text:'model.stl' + (geometryInfo ? ' · ' + geometryInfo.triangles.toLocaleString('ru-RU') + ' треугольников' : '')}),
       el('span', {text:'камера: орбита · перетаскивание — вращение, колесо — зум'}))] : []),
     el('span', {class:'scene-view-axes mono', hidden:!viewer || !viewOptions.grid, 'aria-hidden':'true', text:'X · Y · Z'}));
-  ui.sourceCard(task, controller?.signal);
+  syncTemplate();
   ui.view.replaceChildren(el('summary', {text:'Просмотр'}), viewSettings());
   ui.export.replaceChildren(el('summary', {text:'Экспорт'}), el('div', {class:'v3-inspector-body'},
     el('div', {class:'scene-format-list'}, ['STL','PNG','3MF','STEP','OBJ','GLB','FBX'].map(format =>

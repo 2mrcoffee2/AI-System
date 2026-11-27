@@ -12,9 +12,11 @@ from PIL import Image
 from agentos.config import Config
 from agentos.panel import create_app
 from agentos.scene_pipeline import SceneResult
+from agentos.scene_templates import OrganizerParameters, organizer_source
 from agentos.scene_tools import openscad_command
 from agentos.state import Store
 from agentos.tools import Snapshots, Workspace
+from agentos.tools.base import ToolError
 
 HEADERS = {"Authorization": "Bearer test-panel", "Host": "localhost"}
 
@@ -79,6 +81,7 @@ def finish(app, client, task):
 
 @pytest.mark.parametrize(("method", "path"), [
     ("GET", "/scene/capabilities"), ("POST", "/scene/tasks"),
+    ("GET", "/scene/templates"), ("POST", "/scene/template-tasks"), ("POST", "/scene/tasks/task/rebuild"),
     ("GET", "/images/providers"), ("POST", "/images/tasks"),
     ("POST", "/images/generate"), ("POST", "/media/task/publish"),
     ("GET", "/images/gallery"), ("GET", "/images/trash"),
@@ -92,6 +95,72 @@ def test_media_routes_require_token_and_same_origin(panel, method, path):
     assert client.request(method, path, headers={"Host": "localhost"}).status_code == 401
     assert client.request(method, path, headers={**HEADERS, "Origin": "http://evil.invalid"}).status_code == 403
     assert client.request(method, path, headers={**HEADERS, "Host": "evil.invalid"}).status_code == 400
+
+
+def test_scene_template_versions_and_validation(panel, monkeypatch):
+    app, client = panel()
+    calls = []
+
+    def render(template, directory, sandbox, stage):
+        parameters = OrganizerParameters.model_validate(template["parameters"])
+        calls.append(parameters.width_mm)
+        stage("openscad_verify", 1)
+        if parameters.width_mm == 160:
+            raise ToolError("Сбой OpenSCAD")
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "model.stl").write_bytes(b"stl")
+        (directory / "preview.png").write_bytes(bitmap())
+        return SceneResult("geometry_only", 1, directory, "model.stl", "preview.png", "",
+                           {"extents": [parameters.width_mm, parameters.depth_mm, parameters.height_mm]},
+                           source=organizer_source(parameters))
+
+    def model(*args):
+        pytest.fail("Шаблон не должен обращаться к Ollama")
+
+    monkeypatch.setattr("agentos.panel_media.local_ollama", model)
+    monkeypatch.setattr("agentos.panel_media.render_organizer", render)
+    catalog = client.get("/scene/templates", headers=HEADERS).json()
+    assert catalog[0]["schema"]["properties"]["width_mm"]["default"] == 120
+    start = {"project_id": None, "template_id": "organizer", "template_version": 1, "parameters": {}}
+    monkeypatch.setattr("agentos.panel_media.scene_image_available", lambda: False)
+    assert client.post("/scene/template-tasks", headers=HEADERS, json=start).status_code == 503
+    monkeypatch.setattr("agentos.panel_media.scene_image_available", lambda: True)
+    assert client.post("/scene/template-tasks", headers=HEADERS, json={**start, "template_version": 2}).status_code == 404
+    assert client.post("/scene/template-tasks", headers=HEADERS, json={**start, "source": "cube(3);"}).status_code == 422
+    for changes in ({"width_mm": "150"}, {"width_mm": True}, {"unknown": 42},
+                    {"width_mm": 40, "wall_mm": 8, "compartments": 8}):
+        response = client.post("/scene/template-tasks", headers=HEADERS, json={**start, "parameters": changes})
+        assert response.status_code == 422
+    response = client.post("/scene/template-tasks", headers=HEADERS, json=start)
+    assert response.status_code == 201
+    first = response.json()["id"]
+    assert client.get(f"/tasks/{first}", headers=HEADERS).json()["scene_status"]["template"]["version"] == 1
+    first_result = finish(app, client, first)["media_result"]
+    assert first_result["template"]["parent_task_id"] is None
+    assert first_result["geometry"]["extents"] == [120, 70, 30]
+    original_url = first_result["source"]["download_url"]
+    original = client.get(original_url, headers=HEADERS).content
+    assert b"width_mm = 120;" in original
+
+    def rebuild(width, project_id=None):
+        return client.post(f"/scene/tasks/{first}/rebuild", headers=HEADERS,
+                           json={"project_id": project_id, "parameters": {"width_mm": width}})
+
+    assert rebuild(150, "unrelated").status_code == 404
+    response = rebuild(150)
+    assert response.status_code == 201
+    second = response.json()["id"]
+    assert first != second
+    result = finish(app, client, second)["media_result"]
+    assert result["template"]["parent_task_id"] == first
+    assert result["geometry"]["extents"] == [150, 70, 30]
+    source = client.get(result["source"]["download_url"], headers=HEADERS)
+    assert b"width_mm = 150;" in source.content
+    assert finish(app, client, rebuild(160).json()["id"])["status"] == "failed"
+    assert client.get(original_url, headers=HEADERS).content == original
+    for artifact in ("model.stl", "preview.png"):
+        assert client.get(f"/media/{first}/{artifact}", headers=HEADERS).status_code == 200
+    assert calls == [120, 150, 160]
 
 
 def test_missing_provider_enqueues_nothing(panel):
@@ -189,6 +258,8 @@ def test_scene_preflight_and_export(panel, monkeypatch):
     assert client.get(f"/media/{task}/reference.png", headers=HEADERS).status_code == 404
     assert result["source"] == {"status": "unavailable", "reason": "not_openscad"}
     assert client.get(f"/media/{task}/model.scad", headers=HEADERS).status_code == 404
+    assert client.post(f"/scene/tasks/{task}/rebuild", headers=HEADERS,
+                       json={"project_id": None, "parameters": {}}).status_code == 409
 
 
 def test_openscad_source_is_published_with_scene_and_scoped_to_project(panel, tmp_path, monkeypatch):
@@ -235,6 +306,8 @@ def test_openscad_source_is_published_with_scene_and_scoped_to_project(panel, tm
     assert client.get(f"/media/{task}/model.stl", headers=HEADERS).content == b"solid test"
     preview = client.get(f"/media/{task}/preview.png", headers=HEADERS)
     assert preview.status_code == 200
+    assert client.post(f"/scene/tasks/{task}/rebuild", headers=HEADERS,
+                       json={"project_id": "project", "parameters": {}}).status_code == 409
     with Image.open(BytesIO(preview.content)) as image:
         assert image.size == (12, 10) and image.getpixel((0, 0))[:3] == (0, 0, 128)
     registered = worker.media.managed.entry(task, "model.scad")

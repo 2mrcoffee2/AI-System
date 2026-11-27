@@ -16,7 +16,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from PIL import Image
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from . import stacks as stack_registry
 from .art_review import OFFLINE_WARNING, ArtReviewDenied, ArtReviewUnavailable, review
@@ -55,6 +55,18 @@ from .scene_pipeline import (
     unavailable_checks,
 )
 from .scene_source import SCAD_NAME, legacy_scad, source_files
+from .scene_templates import (
+    TEMPLATE_ID,
+    TEMPLATE_TITLE,
+    TEMPLATE_VERSION,
+    OrganizerParameters,
+    TemplateChanges,
+    TemplateStart,
+    catalog,
+    render_organizer,
+    supported,
+    template_record,
+)
 from .tools.base import ToolError
 from .tools.workspace import Workspace
 
@@ -474,11 +486,17 @@ class PanelMedia:
                 self.event(task_id, "error", {"type": type(error).__name__})
                 result = {"status": "failed", "backend": job["backend"], "files": [],
                           "feedback": failure["reason"], "failure": failure}
+            if "template" in job:
+                result["template"] = job["template"]
         self.event(task_id, "media_result", result)
         return self.finish_result(task, job, result, stage)
 
     def scene(self, task, job, reference, artifacts, stage, cancel):
         router = self.worker.router
+        if "template" in job:
+            result = render_organizer(job["template"], artifacts.root.parent / "scene-work", router.cfg.sandbox, stage)
+            self.event(task["id"], "scene_geometry", {"status": "ok", "attempt": 1})
+            return self.prepare_scene_result(result, artifacts, stage, "openscad")
         if not local_ollama(router) or not scene_image_available():
             raise RuntimeError("Требуются локальная Ollama и Docker-образ 3D")
         cfg = router.cfg.model_copy(deep=True)
@@ -515,6 +533,9 @@ class PanelMedia:
                                  task["id"], "scene_" + name, {"attempt": attempt, **value}),
                              on_preview=lambda attempt, path, digest: self.event(task["id"], "vision_input", {
                                  "attempt": attempt, "path": path, "sha256": digest}))
+        return self.prepare_scene_result(result, artifacts, stage, job["backend"], requirements)
+
+    def prepare_scene_result(self, result, artifacts, stage, backend, requirements=None):
         stage("prepare_result", result.attempts)
         files = []
         work = Workspace(result.workspace)
@@ -531,21 +552,21 @@ class PanelMedia:
                 stream.write(data)
             files.append(name)
         source = {}
-        if job["backend"] == "openscad" and result.status in {"done", "geometry_only"} and result.source:
+        if backend == "openscad" and result.status in {"done", "geometry_only"} and result.source:
             source_files(artifacts.root).write(SCAD_NAME, result.source)
             files.append(SCAD_NAME)
             source["source_sha256"] = hashlib.sha256(result.source).hexdigest()
         geometry = result.geometry or {}
         return {"status": result.status, "attempts": result.attempts, "files": files,
-                "backend": job["backend"], "visual_review": result.checks.get("vision", {}).get("status") == "ok",
+                "backend": backend, "visual_review": result.checks.get("vision", {}).get("status") == "ok",
                 # T19.11: что измерено в контейнере и какие проверки недоступны (с причиной).
                 "geometry": {key: geometry.get(key) for key in (
                     "extents", "watertight", "normals", "shells", "genus", "volume_mm3", "holes", "cavities", "wall")}
                 if geometry else None,
                 "checks": result.checks, "unavailable": unavailable_checks(result.checks),
                 "hole_requirements": hole_feedback(geometry, requirements)
-                if (requirements.hole_count is not None or requirements.hole_diameter_mm is not None
-                    or requirements.hole_diameters_mm) else None,
+                if requirements and (requirements.hole_count is not None or requirements.hole_diameter_mm is not None
+                                     or requirements.hole_diameters_mm) else None,
                 "feedback": result.failure["reason"] if result.failure else result.feedback,
                 "failure": result.failure, **source}
 
@@ -709,6 +730,7 @@ class PanelMedia:
             job = db.execute("SELECT options FROM panel_jobs WHERE task_id=?", (task_id,)).fetchone()
         options = json.loads(job["options"]) if job else {}
         return {"backend": options.get("backend"), "has_reference": options.get("has_reference"),
+                **({"template": options["template"]} if "template" in options else {}),
                 **{name: self.latest(task_id, "scene_" + name)
                    for name in ("photo", "geometry", "visual", "script")}}
 
@@ -825,6 +847,47 @@ def media_routes(worker, authorize):
         if windows_path:
             options["windows_path"] = windows_path
         return {"id": worker.enqueue(value.prompt, "", value.project_id, kind, options, reference)}
+
+    @routes.get("/scene/templates")
+    def scene_templates():
+        return catalog()
+
+    def enqueue_template(project_id, parameters, parent=None):
+        selected_project = project(project_id)
+        try:
+            validated = OrganizerParameters.model_validate(parameters)
+        except ValidationError as error:
+            issue = error.errors(include_input=False)[0]
+            field = ".".join(map(str, issue["loc"]))
+            message = issue["msg"].removeprefix("Value error, ") if not field else f"Проверьте параметр {field[:48]}."
+            raise HTTPException(422, message) from error
+        if not scene_image_available():
+            raise HTTPException(503, f"Требуется локальный Docker-образ {SCENE_IMAGE}")
+        options = {"backend": "openscad", "template": template_record(validated, parent)}
+        if selected_project:
+            options["windows_path"] = selected_project["windows_path"]
+        title = f"Пересборка · {TEMPLATE_TITLE}" if parent else TEMPLATE_TITLE
+        return {"id": worker.enqueue(title, "", project_id, "scene", options)}
+
+    @routes.post("/scene/template-tasks", status_code=201)
+    def start_template(value: TemplateStart):
+        if (value.template_id, value.template_version) != (TEMPLATE_ID, TEMPLATE_VERSION):
+            raise HTTPException(404, "Версия шаблона недоступна.")
+        return enqueue_template(value.project_id, value.parameters)
+
+    @routes.post("/scene/tasks/{task_id}/rebuild", status_code=201)
+    def rebuild_template(task_id: str, value: TemplateChanges):
+        try:
+            task = worker.store.task(task_id)
+        except KeyError as error:
+            raise HTTPException(404, "Сцена не найдена.") from error
+        if task["project_id"] != value.project_id or task["kind"] != "scene":
+            raise HTTPException(404, "Сцена не найдена.")
+        result = media.result(task_id) or {}
+        template = result.get("template")
+        if task["status"] != "done" or not media.completed_openscad(task, result) or not supported(template):
+            raise HTTPException(409, "Пересборка доступна для готовой сцены поддерживаемого шаблона.")
+        return enqueue_template(value.project_id, {**template["parameters"], **value.parameters}, task_id)
 
     @routes.post("/scene/tasks", status_code=201)
     async def enqueue_scene(request: Request):

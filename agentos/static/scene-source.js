@@ -25,11 +25,11 @@ export function mountSceneSource(root, saveBlob) {
   const preview = el('pre', {class:'scene-source-preview', tabindex:0, 'aria-label':'Текст исходника OpenSCAD', hidden:true}, code);
   const download = el('button', {type:'button', class:'btn btn-outline btn-small', text:'Скачать SCAD', disabled:true});
   const retry = el('button', {type:'button', class:'btn btn-outline btn-small', text:'Повторить загрузку', hidden:true});
+  const rebuild = el('button', {type:'button', class:'btn btn-outline btn-small', disabled:true, text:'Пересобрать'});
+  const note = el('p', {class:'hint scene-source-note'});
   root.append(el('div', {class:'card-head'},
     el('h2', {class:'card-title'}, icon('code', 14), title),
-    el('div', {class:'actions'}, retry, download,
-      el('button', {type:'button', class:'btn btn-outline btn-small', disabled:true, text:'Пересобрать'}))),
-    status, preview, el('p', {class:'hint scene-source-note', text:'Пересборка из карточки пока недоступна.'}));
+    el('div', {class:'actions'}, retry, download, rebuild)), status, preview, note);
   let selection;
 
   async function load(current) {
@@ -50,8 +50,13 @@ export function mountSceneSource(root, saveBlob) {
     }
   }
 
-  return (task, signal) => {
+  return (task, signal, onRebuild) => {
     const result = task?.media_result;
+    rebuild.disabled = !onRebuild;
+    rebuild.onclick = onRebuild;
+    note.textContent = onRebuild ? 'Пересборка использует значения из карточки параметров и создаёт новую задачу.'
+      : result?.template ? 'Пересборка требует готового результата и доступного шаблона OpenSCAD.'
+        : 'Для этой сцены нет поддерживаемой схемы пересборки.';
     const source = result?.source;
     const blender = result?.backend === 'blender';
     const url = result?.backend === 'openscad' && source?.status === 'available' ? artifactUrl(task, source) : null;
