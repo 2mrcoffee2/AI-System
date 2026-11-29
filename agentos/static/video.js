@@ -765,8 +765,11 @@ export function renderVideoTab(title, body, reason, onSelectTab) {
     ui.batchSubmit = el('button', {type: 'submit', class: 'btn btn-primary', text: 'Запустить пакет'});
     ui.batchReason = el('div', {class: 'v3-video-reason', role: 'status', 'aria-live': 'polite'});
   }
-  if (title === 'Генерация видео' || title === 'Пакетное производство') {
-    if (!caps && !capsLoading && !capsError && state.connected) void loadCapabilities();
+  if (!caps && !capsLoading && !capsError && state.connected
+      && ["Генерация видео", "Пакетное производство", "Галерея"].includes(title)) {
+    void loadCapabilities();
+  }
+  if (title === "Генерация видео" || title === "Пакетное производство") {
     restore();
     render();
     publishContext();
