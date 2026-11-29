@@ -138,6 +138,7 @@ def test_gallery_context_uses_selected_result_profile():
     context = VIDEO.split("function publishContext() {")[1].split("function stopWatchers()")[0]
     assert "gallery.find(item => item.id === selected)?.result" in context
     assert "item[key] === generation[key]" in context
+    assert "const profile = generation && result.export ?" in context
     assert "export_width: result.export.width" in context
     gallery = VIDEO.split("function renderGallery() {")[1].split("function render()")[0]
     assert "publishContext();" in gallery

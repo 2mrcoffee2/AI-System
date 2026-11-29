@@ -117,7 +117,7 @@ function publishContext() {
     ? gallery.find(item => item.id === selected)?.result
     : task?.video?.result;
   const generation = result?.generation;
-  const profile = generation   const profile = currentProfile();  const profile = currentProfile(); result.export ? {
+  const profile = generation && result.export ? {
     ...generation,
     id: caps?.profiles?.find(item => ["width", "height", "frames", "fps", "steps"]
       .every(key => item[key] === generation[key]))?.id,
