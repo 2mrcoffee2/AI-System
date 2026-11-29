@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field, StrictInt, model_validator
+from pydantic import BaseModel, Field, StrictInt, ValidationError, model_validator
 
 
 class OllamaCfg(BaseModel):
@@ -242,15 +242,38 @@ def find_config(explicit: str | os.PathLike | None = None) -> Path:
     )
 
 
+def _read_config(path: Path) -> dict:
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError):
+        raise ValueError(f"Не удалось прочитать конфигурацию {path}. Проверьте YAML и доступ к файлу.") from None
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError(f"Конфигурация {path} должна содержать YAML-словарь.")  # noqa: TRY004 — неверный формат файла
+    return data
+
+
+def _merge_config(base: dict, local: dict) -> dict:
+    merged = base.copy()
+    for key, value in local.items():
+        previous = merged.get(key)
+        merged[key] = _merge_config(previous, value) if isinstance(previous, dict) and isinstance(value, dict) else value
+    return merged
+
+
 def load_config(path: str | os.PathLike | None = None) -> Config:
     cfg_path = find_config(path)
-    data = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+    data = _read_config(cfg_path)
     local_path = cfg_path.with_name("config.local.yaml")
-    if path is None and not os.environ.get("AGENTOS_CONFIG") and cfg_path != local_path and local_path.is_file():
-        local = yaml.safe_load(local_path.read_text(encoding="utf-8")) or {}
-        if "telegram" in local:
-            data["telegram"] = local["telegram"]
-    cfg = Config.model_validate(data)
+    source = str(cfg_path)
+    if path is None and not os.environ.get("AGENTOS_CONFIG") and local_path.is_file():
+        data = _merge_config(data, _read_config(local_path))
+        source += f" и {local_path}"
+    try:
+        cfg = Config.model_validate(data)
+    except ValidationError:
+        raise ValueError(f"Некорректная конфигурация {source}. Проверьте типы и допустимые значения параметров.") from None
     cfg.root = cfg_path.parent
     _load_dotenv(cfg.root / ".env")
     return cfg

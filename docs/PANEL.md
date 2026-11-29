@@ -323,7 +323,7 @@ Video Studio ведёт запуск, пакет и выдачу роликов 
 Для запуска из рабочей копии с локальной конфигурацией:
 ```bash
 cd ~/agent-os
-AGENTOS_CONFIG="$PWD/config.local.yaml" .venv/bin/agentos panel
+.venv/bin/agentos panel
 ```
 Панель открывается на `http://127.0.0.1:8765`, если используется стандартный порт.
 

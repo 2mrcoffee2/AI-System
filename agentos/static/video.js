@@ -346,7 +346,7 @@ function buildForm() {
     el('label', {class: 'field', for: 'video-prompt'},
       el('span', {class: 'field-label', text: 'Сцена для Wan (английский, 1–2000 символов)'}), ui.prompt),
     el('label', {class: 'field', for: 'video-text'},
-      el('span', {class: 'field-label', text: 'Текст озвучки (1–4000 символов)'}), ui.text),
+      el('span', {class: 'field-label', text: 'Текст озвучки на английском (1–4000 символов)'}), ui.text),
     note('Озвучка: ' + LANGUAGE + ', голос ' + VOICE + '. Контракт v1 другой язык и голос не принимает.'),
     el('details', {class: 'more'}, el('summary', {text: 'Дополнительно'}),
       el('div', {class: 'stack'},
@@ -401,6 +401,11 @@ function collectJob(fields) {
   const negative = fields.negative.value.trim();
   if (!prompt) { fields.prompt.focus(); toast('Опишите сцену для Wan', 'error'); return null; }
   if (!text) { fields.text.focus(); toast('Введите текст озвучки', 'error'); return null; }
+  if (Array.from(text).some(char => /\p{L}/u.test(char) && !/\p{Script=Latin}/u.test(char))) {
+    fields.text.focus();
+    toast("Введите английский текст для озвучки голосом af_heart.", "error");
+    return null;
+  }
   if (prompt.length > LIMITS.prompt || text.length > LIMITS.text || negative.length > LIMITS.negative) {
     toast('Текст длиннее, чем принимает сервер', 'error');
     return null;
@@ -604,7 +609,7 @@ function jobCard(row, index) {
     el('label', {class: 'field', for: fields.prompt.id},
       el('span', {class: 'field-label', text: 'Сцена для Wan'}), fields.prompt),
     el('label', {class: 'field', for: fields.text.id},
-      el('span', {class: 'field-label', text: 'Текст озвучки'}), fields.text),
+      el('span', {class: 'field-label', text: 'Текст озвучки на английском'}), fields.text),
     el('details', {class: 'more'}, el('summary', {text: 'Дополнительно'}),
       el('div', {class: 'stack'},
         el('label', {class: 'field', for: fields.negative.id}, el('span', {text: 'Что исключить'}), fields.negative),

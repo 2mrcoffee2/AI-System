@@ -44,7 +44,7 @@ comfyui:
 ```bash
 cd ~/agent-os
 source .venv/bin/activate
-AGENTOS_CONFIG="$PWD/config.local.yaml" agentos panel
+agentos panel
 ```
 
 В разделе «Изображения и арт» выберите ComfyUI и checkpoint из фактического

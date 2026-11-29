@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import time
+import unicodedata
 import uuid
 from pathlib import Path
 from typing import Literal
@@ -15,7 +16,7 @@ from urllib.parse import urlencode
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from starlette.background import BackgroundTask
 
 from .comfy_video import VideoOptions, WanVideoProvider
@@ -40,7 +41,10 @@ from .video_pipeline import (
 
 PROFILE = {"id": "wan-vertical-short", "width": 448, "height": 800, "frames": 33,
            "fps": 24, "steps": 20, "export_width": 1080, "export_height": 1920}
-WAN = WanSpec(**{key: PROFILE[key] for key in ("width", "height", "frames", "fps", "steps")})
+DRAFT_PROFILE = {**PROFILE, "id": "wan-vertical-draft", "width": 320, "height": 576, "frames": 17, "steps": 8}
+PROFILES = (PROFILE, DRAFT_PROFILE)
+WAN = {item["id"]: WanSpec(**{key: item[key] for key in ("width", "height", "frames", "fps", "steps")})
+       for item in PROFILES}
 ASR_MODEL = "Systran/faster-whisper-small"
 ARTIFACT_LIMIT = 128_000_000
 
@@ -48,11 +52,18 @@ ARTIFACT_LIMIT = 128_000_000
 class VideoInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    profile: Literal["wan-vertical-short"]
+    profile: Literal["wan-vertical-short", "wan-vertical-draft"]
     prompt: str = Field(min_length=1, max_length=2000)
     text: str = Field(min_length=1, max_length=4000)
     negative: str = Field(default="", max_length=2000)
     seed: StrictInt | None = Field(default=None, ge=0, le=2**53 - 1)
+
+    @field_validator("text")
+    @classmethod
+    def english_voice(cls, value):
+        if any(char.isalpha() and not unicodedata.name(char, "").startswith("LATIN ") for char in value):
+            raise ValueError("Введите английский текст для озвучки голосом af_heart.")
+        return value
 
 
 class VideoStart(VideoInput):
@@ -133,6 +144,8 @@ class PanelVideo:
         comfy = self.worker.router.cfg.comfyui
         online = False
         weights = nodes = None
+        weight_message = "Список моделей Wan недоступен. Проверьте подключение к ComfyUI"
+        node_message = "Список узлов Wan недоступен. Проверьте подключение к ComfyUI"
         message = "Включите локальный ComfyUI в конфигурации панели"
         if comfy.enabled:
             try:
@@ -141,20 +154,24 @@ class PanelVideo:
                 if online:
                     options = VideoOptions()
                     if caps["weights_known"]:
-                        weights = all(name in caps[field] for name, field in (
+                        missing = [name for name, field in (
                             (options.diffusion_model, "diffusion_models"),
                             (options.vae, "vaes"), (options.text_encoder, "text_encoders"),
-                        ))
-                    nodes = not caps["missing_nodes"] and options.sampler in caps["samplers"]
+                        ) if name not in caps[field]]
+                        weights = not missing
+                        weight_message = "ComfyUI не видит веса: " + ", ".join(missing)
+                    missing_nodes = list(caps["missing_nodes"])
+                    if options.sampler not in caps["samplers"]:
+                        missing_nodes.append("семплер " + options.sampler)
+                    nodes = not missing_nodes
+                    node_message = "В ComfyUI отсутствуют: " + ", ".join(missing_nodes)
             except ValueError:
                 pass
             message = "ComfyUI не ответил на /system_stats или недоступен по локальному URL"
         return {
             "comfyui": diagnostic(online, "Локальный ComfyUI доступен", message),
-            "wan_weights": diagnostic(weights, "Веса Wan найдены",
-                                      "Веса Wan не подтверждены. Проверьте подключение и список моделей"),
-            "wan_nodes": diagnostic(nodes, "Узлы и семплер установлены",
-                                    "Узлы Wan или поддерживаемый экспорт не подтверждены"),
+            "wan_weights": diagnostic(weights, "Веса Wan найдены", weight_message),
+            "wan_nodes": diagnostic(nodes, "Узлы и семплер установлены", node_message),
         }
 
     def speech_checks(self):
@@ -283,7 +300,7 @@ class PanelVideo:
             item = VideoInput.model_validate(options["input"])
             scene = SceneSpec(prompt=item.prompt, negative=item.negative,
                               seed=random_seed() if item.seed is None else item.seed)
-            job = JobSpec(id=task_id, text=item.text, scenes=[scene], wan=WAN, output="job")
+            job = JobSpec(id=task_id, text=item.text, scenes=[scene], wan=WAN[item.profile], output="job")
             tools = ToolsSpec(**self.cfg.model_dump(exclude={"staging_root"}))
             spec = BatchSpec(root=str(root), tools=tools, jobs=[job], asr_model=ASR_MODEL)
             clips = self.clips(root, stop, stage, emit)
@@ -309,7 +326,7 @@ class PanelVideo:
         except PipelineFailure as error:
             emit("video_error", {"code": error.code, "message": str(error)})
         except (HTTPException, OSError, ProjectPathError, ValueError, RuntimeError, LookupError,
-                httpx.HTTPError, ToolError):
+                httpx.HTTPError, ToolError, TypeError):
             step = latest[0] if latest else "preflight"
             emit("video_error", {"code": step, "message": "Не удалось завершить этап «" + step + "»."})
         return "failed"
@@ -340,6 +357,8 @@ class PanelVideo:
         files = {
             "clip": ("wan-clip" + suffix, manifest.parent / INPUTS / "сцена 1.mp4"),
             "video": ("video.mp4", Path(finished.output)),
+            "voice": ("voice.wav", manifest.parent / INPUTS / "голос.wav"),
+            "subtitles": ("subtitles.srt", manifest.parent / INPUTS / "субтитры.srt"),
             "ffprobe": ("ffprobe.json", manifest.parent / EXPORT / "ffprobe.json"),
             "manifest": ("manifest.json", manifest),
         }
@@ -411,7 +430,10 @@ def video_file(stream, name, range_header, download):
         headers["Content-Range"] = f"bytes {offset}-{end}/{size}"
     length = end - offset + 1
     headers["Content-Length"] = str(length)
-    mime = "video/mp4" if name.endswith(".mp4") else "video/webm" if video else "application/json"
+    mime = {
+        ".mp4": "video/mp4", ".webm": "video/webm", ".wav": "audio/wav",
+        ".srt": "application/x-subrip", ".json": "application/json",
+    }[Path(name).suffix]
 
     def chunks():
         remaining = length
@@ -435,7 +457,7 @@ def video_routes(worker, authorize):
     def capabilities(project_id: str):
         checks = video.capabilities(video.project(project_id))
         return {"ready": all(item["status"] == "ready" for item in checks.values()),
-                "max_batch": MAX_JOBS, "profiles": [PROFILE], "checks": checks}
+                "max_batch": MAX_JOBS, "profiles": PROFILES, "checks": checks}
 
     @routes.post("/tasks", status_code=201)
     def enqueue(value: VideoStart):

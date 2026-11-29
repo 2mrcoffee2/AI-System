@@ -93,3 +93,37 @@ def test_interruption_preserves_wan_identifier_and_does_not_requeue(tmp_path, mo
         assert result["video"]["error"]["code"] == "cancel_unconfirmed"
     finally:
         worker.stop()
+
+
+def test_draft_profile_and_english_voice_validation(tmp_path, monkeypatch):
+    _, client = setup(tmp_path, monkeypatch)
+    caps = client.get("/video/capabilities?project_id=one", headers=AUTH).json()
+    draft = next(p for p in caps["profiles"] if p["id"] == "wan-vertical-draft")
+    assert (draft["frames"], draft["steps"], draft["export_width"], draft["export_height"]) == (17, 8, 1080, 1920)
+    body = {**INPUT, "project_id": "one", "profile": draft["id"]}
+    rejected = client.post("/video/tasks", json={**body, "text": "Доброе утро"}, headers=AUTH)
+    assert rejected.status_code == 422 and "af_heart" in rejected.text
+    assert client.get("/tasks?kind=video&project_id=one", headers=AUTH).json() == []
+    assert client.post("/video/tasks", json=body, headers=AUTH).status_code == 201
+
+
+def test_audio_and_subtitles_are_published_for_each_task(tmp_path, monkeypatch):
+    worker, client = setup(tmp_path, monkeypatch)
+    media = worker.video.managed
+    monkeypatch.setattr(media, "root", lambda _: tmp_path)
+    files = {"voice.wav": ("audio/wav", b"voice"), "subtitles.srt": ("application/x-subrip", b"captions")}
+    ids = []
+    for _ in range(2):
+        task = client.post("/video/tasks", json={**INPUT, "project_id": "one"}, headers=AUTH).json()["id"]
+        worker.store.transition(task, "running")
+        worker.media.event(task, "video_result", {"artifacts": {
+            name: {"name": name} for name in files
+        }})
+        worker.store.transition(task, "done")
+        ids.append(task)
+        for name, (mime, data) in files.items():
+            media.publish(task, r"D:\video\one", name, data)
+            response = client.get(f"/video/tasks/{task}/files/{name}?project_id=one", headers=AUTH)
+            assert (response.status_code, response.headers["Content-Type"], response.content) == (200, mime, data)
+    for name in files:
+        assert media.entry(ids[0], name)["filename"] != media.entry(ids[1], name)["filename"]
