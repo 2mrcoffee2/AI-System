@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import secrets
 import select
@@ -20,7 +21,9 @@ import shutil
 import subprocess
 import threading
 import time
+import wave
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
 from typing import Literal
 
@@ -30,6 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .comfy_video import VideoOptions, WanVideoProvider
 from .gpu import GpuCoordinator
 from .video_assembler import VideoAssemblyError, VideoExport, assemble_video
+from .video_worker import wav_seconds
 
 MAX_JOBS = 3
 INPUTS = "входы"
@@ -101,6 +105,7 @@ class JobSpec(BaseModel):
     # Код языка Kokoro ("a" — американский английский) и язык распознавания.
     speech_language: str = Field(default="a", min_length=1, max_length=8)
     language: str = Field(default="en", min_length=2, max_length=8)
+    max_motion_frames: int | None = Field(default=None, ge=9, le=241)
     output: str = Field(min_length=1, max_length=120)
     timeout_s: float = Field(default=1800, gt=0, le=36000)
 
@@ -212,6 +217,22 @@ class BatchResult:
 
 class PipelineError(RuntimeError):
     """Задание остановлено с объяснением; остальные задания продолжаются."""
+
+
+class VoiceTooLong(PipelineError):
+    """Длительность WAV превышает доступное движение."""
+
+
+def fit_voice_frames(wan: WanSpec, seconds: float, maximum: int) -> int:
+    """Wan использует последовательности из 4n+1 кадров."""
+    frames = max(wan.frames, math.ceil(seconds * wan.fps))
+    frames = 1 + 4 * math.ceil((frames - 1) / 4)
+    if frames > maximum:
+        raise VoiceTooLong(
+            f"Озвучка длится {seconds:.2f} с, предел профиля — {maximum / wan.fps:.2f} с. "
+            "Сократите реплику или выберите более длинный профиль в разделе «Дополнительно»."
+        )
+    return frames
 
 
 # ---------------------------------------------------------------- внешние шаги
@@ -454,10 +475,22 @@ class Pipeline:
             deadline = self.clock() + job.timeout_s
             (work / INPUTS).mkdir(parents=True, exist_ok=True)
             (work / EXPORT).mkdir(parents=True, exist_ok=True)
+            if job.max_motion_frames is not None:
+                self.on_stage("tts", None)
+                wav, speech = self.stage_speech(job, work, stages, deadline)
+                try:
+                    speech["seconds"] = wav_seconds(work / wav)
+                except (EOFError, wave.Error) as error:
+                    raise PipelineError("Провайдер озвучки записал некорректный WAV.") from error
+                frames = fit_voice_frames(job.wan, speech["seconds"], job.max_motion_frames)
+                job = job.model_copy(update={"wan": job.wan.model_copy(update={"frames": frames})})
             self.on_stage("wan", None)
             clips, clip_rows = self.stage_clips(job, work, stages, deadline)
-            self.on_stage("tts", None)
-            wav, speech = self.stage_speech(job, work, stages, deadline)
+            if job.max_motion_frames is None:
+                self.on_stage("tts", None)
+                wav, speech = self.stage_speech(job, work, stages, deadline)
+            elif sum(float(clip["длительность"]) for clip in clip_rows) + 0.001 < speech["seconds"]:
+                raise PipelineError("Исходный клип Wan короче WAV по данным FFprobe.")
             self.on_stage("asr", None)
             srt, recognition = self.stage_recognition(job, work, stages, deadline)
             self.on_stage("assembly", 0)
@@ -493,7 +526,15 @@ class Pipeline:
             report = self.probe.probe(target)
             video = next(stream for stream in report["streams"] if stream["codec_type"] == "video")
             row |= {"ширина": video.get("width"), "высота": video.get("height"),
-                    "длительность": report["format"].get("duration")}
+                    "длительность": video.get("duration") or report["format"].get("duration")}
+            if job.max_motion_frames is not None:
+                count = str(video.get("nb_frames", ""))
+                if count.isdigit():
+                    row["кадров"] = int(count)
+                try:
+                    row["fps"] = float(Fraction(video["avg_frame_rate"]))
+                except (KeyError, ValueError, ZeroDivisionError) as error:
+                    raise PipelineError("FFprobe не подтвердил FPS исходного клипа Wan.") from error
             names.append(name)
             rows.append(row)
         stages.append(Stage("клипы", self.clock() - start))
@@ -523,6 +564,7 @@ class Pipeline:
             "command": "asr", "wav": self.worker.path(decoded),
             "output": self.worker.path(work / name), "model": self.spec.asr_model,
             "language": job.language,
+            **({"text": job.text} if job.max_motion_frames is not None else {}),
         })
         self.require(work / name, "распознавание")
         stages.append(Stage("распознавание", self.clock() - start))
@@ -544,7 +586,7 @@ class Pipeline:
 
         result = assemble_video(
             work, clips, wav, srt, f"{EXPORT}/ролик.mp4",
-            export=VideoExport(**self.spec.export.model_dump()),
+            export=VideoExport(**self.spec.export.model_dump(), fit_voice=job.max_motion_frames is not None),
             ffmpeg=self.spec.tools.ffmpeg, ffprobe=self.spec.tools.ffprobe,
             timeout=remaining, on_progress=update, is_cancelled=self.is_cancelled,
         )

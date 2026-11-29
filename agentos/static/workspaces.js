@@ -119,7 +119,14 @@ export function refreshShell() {
       ['Кадров', videoContext?.profile?.frames], ['Частота', videoContext?.profile?.fps],
       ['Шагов', videoContext?.profile?.steps],
       ['Экспорт', videoContext?.profile ? videoContext.profile.export_width + '×' + videoContext.profile.export_height : null],
-      ['Озвучка', 'английский · af_heart'],
+      ['Озвучка', videoContext?.speech ? [
+        videoContext.speech.language === 'ru' ? 'Русский' : 'English',
+        videoContext.speech.provider, videoContext.speech.voice,
+      ].join(' · ') : null],
+      ...([['Движение Wan', videoContext?.durations?.wan], ['Речь', videoContext?.durations?.speech],
+        ['Итоговый MP4', videoContext?.durations?.export]]
+        .filter(([, value]) => Number.isFinite(value))
+        .map(([label, value]) => [label, value.toFixed(2) + ' с'])),
     ])),
     card('Текущая задача', params([
       ['Задача', videoContext?.task?.id?.slice(0, 8)], ['Статус', videoContext?.task?.status],

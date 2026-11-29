@@ -5,7 +5,9 @@
 """
 
 import json
+import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -24,7 +26,7 @@ from agentos.video_pipeline import (
     load_batch,
     to_windows_path,
 )
-from agentos.video_worker import Worker, pyav_conflict, timestamp
+from agentos.video_worker import Worker, authored_captions, pyav_conflict, timestamp
 
 PROBE = {"streams": [{"codec_type": "video", "width": 704, "height": 1280},
                      {"codec_type": "audio"}],
@@ -140,6 +142,45 @@ class FakePipeline(Pipeline):
 def make(spec: BatchSpec, clips=None, worker=None, probe=None, **kwargs) -> FakePipeline:
     return FakePipeline(spec, clips=clips or FakeClips(), worker=worker or FakeWorker(),
                         probe=probe or FakeProbe(), **kwargs)
+
+
+def test_narration_limit_uses_real_wav_before_wan(tmp_path):
+    class LongSpeech(FakeWorker):
+        def ask(self, request):
+            assert request["command"] == "tts"
+            with wave.open(request["output"], "wb") as stream:
+                stream.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+                stream.writeframes(b"\0\0" * 8000 * 4)
+            return {"seconds": 1.0, "chunks": 1, "load_s": 0, "synthesis_s": 0}
+
+    class NoWan(FakeClips):
+        def produce(self, *_):
+            pytest.fail("Wan must not run after a duration rejection")
+
+    data = batch_data(tmp_path, count=1)
+    data["jobs"][0].update(max_motion_frames=65, wan={"frames": 33})
+    spec = BatchSpec.model_validate(data)
+    stages = []
+    result = make(spec, clips=NoWan(), worker=LongSpeech(),
+                  on_stage=lambda name, _: stages.append(name)).run_job(spec.jobs[0], resume=False)
+    assert stages == ["tts"]
+    assert result.status == "failed" and "VoiceTooLong: Озвучка длится 4.00 с" in result.error
+    assert pipeline.fit_voice_frames(spec.jobs[0].wan, 2.55, 65) == 65
+
+
+def test_authored_captions_keep_original_russian_with_asr_timings():
+    words = [SimpleNamespace(word=word, start=start, end=end) for word, start, end in (
+        ("Её", .1, .25), ("ждёт", .25, .45), ("домой", .45, .95),
+        ("в", 1.2, 1.27), ("семь", 1.3, 1.55), ("часов", 1.55, 1.91),
+        ("зажгли", 1.94, 2.4), ("свет", 2.4, 2.72),
+    )]
+    cues = list(authored_captions("Ёж идёт домой. В 7 ч. зажгли свет.",
+                                  [SimpleNamespace(words=words)], 2.7))
+    assert len(cues) == 1
+    start, end, text = cues[0]
+    assert (start, end) == (.1, 2.7)
+    assert text.split() == ["Ёж", "идёт", "домой.", "В", "7", "ч.", "зажгли", "свет."]
+    assert all(len(line) <= 28 for line in text.splitlines())
 
 
 # ---------------------------------------------------------------- вход

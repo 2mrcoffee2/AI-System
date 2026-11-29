@@ -16,12 +16,21 @@ from urllib.parse import urlencode
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    ValidationInfo,
+    field_validator,
+)
 from starlette.background import BackgroundTask
 
 from .comfy_video import VideoOptions, WanVideoProvider
 from .managed_media import VIDEO_FILES
+from .panel_media import local_ollama
 from .paths import ProjectPathError, reject_redirects, to_wsl_path
+from .router import AgentOSError
 from .tools.base import ToolError
 from .tools.workspace import Workspace
 from .video_pipeline import (
@@ -40,29 +49,41 @@ from .video_pipeline import (
 )
 
 PROFILE = {"id": "wan-vertical-short", "width": 448, "height": 800, "frames": 33,
-           "fps": 24, "steps": 20, "export_width": 1080, "export_height": 1920}
-DRAFT_PROFILE = {**PROFILE, "id": "wan-vertical-draft", "width": 320, "height": 576, "frames": 17, "steps": 8}
-PROFILES = (PROFILE, DRAFT_PROFILE)
+           "max_frames": 65, "fps": 24, "steps": 20, "export_width": 1080, "export_height": 1920}
+DRAFT_PROFILE = {**PROFILE, "id": "wan-vertical-draft", "width": 320, "height": 576,
+                 "frames": 17, "max_frames": 33, "steps": 8}
+QUALITY_PROFILE = {**PROFILE, "id": "wan-vertical-quality", "frames": 81, "max_frames": 97, "steps": 26}
+PROFILES = (PROFILE, DRAFT_PROFILE, QUALITY_PROFILE)
 WAN = {item["id"]: WanSpec(**{key: item[key] for key in ("width", "height", "frames", "fps", "steps")})
        for item in PROFILES}
+MAX_FRAMES = {item["id"]: item["max_frames"] for item in PROFILES}
+SPEECH = {"en": {"provider": "kokoro", "voice": "af_heart"},
+          "ru": {"provider": "silero", "voice": "xenia"}}
+CYRILLIC = re.compile(r"[А-Яа-яЁё]")
 ASR_MODEL = "Systran/faster-whisper-small"
 ARTIFACT_LIMIT = 128_000_000
+
+
+def mostly_russian(text):
+    latin = sum(char.isalpha() and unicodedata.name(char, "").startswith("LATIN ") for char in text)
+    return len(CYRILLIC.findall(text)) > latin
 
 
 class VideoInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    profile: Literal["wan-vertical-short", "wan-vertical-draft"]
+    profile: Literal["wan-vertical-short", "wan-vertical-draft", "wan-vertical-quality"]
     prompt: str = Field(min_length=1, max_length=2000)
+    speech_language: Literal["ru", "en"] = "en"
     text: str = Field(min_length=1, max_length=4000)
     negative: str = Field(default="", max_length=2000)
     seed: StrictInt | None = Field(default=None, ge=0, le=2**53 - 1)
 
     @field_validator("text")
     @classmethod
-    def english_voice(cls, value):
-        if any(char.isalpha() and not unicodedata.name(char, "").startswith("LATIN ") for char in value):
-            raise ValueError("Введите английский текст для озвучки голосом af_heart.")
+    def english_voice(cls, value, info: ValidationInfo):
+        if info.data.get("speech_language") == "en" and mostly_russian(value):
+            raise ValueError("Для af_heart введите английский текст или выберите озвучку «Русский».")
         return value
 
 
@@ -112,6 +133,15 @@ def cached_model(cache, repo, files):
         if all((folder / name).is_file() for name in files):
             return True
     return False
+
+
+def speech_metadata(language):
+    return {"language": language, **SPEECH[language]}
+
+
+def language_checks(checks, language):
+    other = {"kokoro", "silero"} - {SPEECH[language]["provider"]}
+    return {key: check for key, check in checks.items() if key not in other}
 
 
 class PanelVideo:
@@ -177,7 +207,7 @@ class PanelVideo:
     def speech_checks(self):
         code = ("import importlib.util as u,json; "
                 "print(json.dumps({n: u.find_spec(n) is not None for n in "
-                "('kokoro','faster_whisper','soundfile','numpy')}))")
+                "('kokoro','faster_whisper','soundfile','numpy','torch','scipy','num2words')}))")
         raw = command([self.cfg.worker_python, "-I", "-c", code]) if self.cfg.worker_python else None
         try:
             modules = json.loads(raw or "null")
@@ -193,6 +223,8 @@ class PanelVideo:
         audio = modules and modules.get("soundfile") and modules.get("numpy")
         kokoro = audio and modules.get("kokoro") and cache and cached_model(
             cache, "hexgrad/Kokoro-82M", ("kokoro-v1_0.pth", "config.json", "voices/af_heart.pt"))
+        silero = audio and all(modules.get(name) for name in ("torch", "scipy", "num2words")) and cache and (
+            cache / "silero/v5_ru.pt").is_file()
         asr = audio and modules.get("faster_whisper") and cache and cached_model(
             cache, ASR_MODEL, ("model.bin", "config.json", "tokenizer.json"))
         return {
@@ -200,6 +232,8 @@ class PanelVideo:
                                  "Укажите рабочий video.worker_python"),
             "kokoro": diagnostic(None if modules is None else bool(kokoro), "Kokoro и голос af_heart доступны",
                                  "Проверьте Kokoro, зависимости и локальный кэш video.hf_home"),
+            "silero": diagnostic(None if modules is None else bool(silero), "Silero v5 и голос xenia доступны",
+                                 "Для русской озвучки нужны PyTorch, SciPy, num2words и video.hf_home/silero/v5_ru.pt"),
             "asr": diagnostic(None if modules is None else bool(asr), "faster-whisper и модель small доступны",
                               "Проверьте faster-whisper, зависимости и локальный кэш video.hf_home"),
         }
@@ -226,7 +260,7 @@ class PanelVideo:
         filters = command([self.cfg.ffmpeg, "-hide_banner", "-filters"]) or ""
         return self.comfy_checks() | self.speech_checks() | {
             "ffmpeg": diagnostic(all(re.search(r"\b" + name + r"\b", value) for name, value in (
-                ("libx264", encoders), ("aac", encoders), ("ass", filters))),
+                ("libx264", encoders), ("aac", encoders), ("subtitles", filters))),
                 "FFmpeg поддерживает H.264, AAC и ASS", "Нужен FFmpeg с libx264, AAC и libass"),
             "ffprobe": diagnostic(command([self.cfg.ffprobe, "-version"]) is not None,
                                   "FFprobe доступен", "FFprobe недоступен"),
@@ -236,7 +270,11 @@ class PanelVideo:
 
     def enqueue(self, project_id, inputs, batch_id=None):
         project = self.project(project_id)
-        blockers = [item["message"] for item in self.capabilities(project).values() if item["status"] != "ready"]
+        checks = self.capabilities(project)
+        blockers = dict.fromkeys(
+            check["message"] for language in {item.speech_language for item in inputs}
+            for check in language_checks(checks, language).values() if check["status"] != "ready"
+        )
         if blockers:
             raise HTTPException(503, " · ".join(blockers))
         jobs = [(item.prompt, "", {"batch_id": batch_id, "windows_path": project["windows_path"],
@@ -252,8 +290,10 @@ class PanelVideo:
         error = self.media.latest(task_id, "video_error")
         submitted = self.media.latest(task_id, "comfy_submission") or {}
         with self.worker.store.connection() as db:
-            row = db.execute("SELECT json_extract(options,'$.batch_id') FROM panel_jobs WHERE task_id=?",
+            row = db.execute("SELECT options FROM panel_jobs WHERE task_id=?",
                              (task_id,)).fetchone()
+        options = json.loads(row[0]) if row else {}
+        result = self.result(task)
         if task["status"] == "interrupted":
             detail = " Предыдущее задание может оставаться в ComfyUI." if progress["stage"] == "wan" else ""
             error = {"code": "interrupted", "message": "Панель остановилась на этом этапе. "
@@ -265,8 +305,13 @@ class PanelVideo:
         if task["status"] == "cancelled" and unconfirmed:
             error = {"code": "cancel_unconfirmed", "message": "Отмена в AgentOS завершена. "
                                                              "Выполняющийся Wan мог продолжить работу в ComfyUI."}
-        return {**progress, "error": error, "batch_id": row[0] if row else None,
-                "prompt_id": submitted.get("prompt_id"), "result": self.result(task)}
+        language = options.get("input", {}).get("speech_language", "en")
+        profile = options.get("input", {}).get("profile")
+        return {**progress, "error": error, "batch_id": options.get("batch_id"),
+                "prompt_id": submitted.get("prompt_id"), "result": result,
+                "profile": profile,
+                "speech": (result or {}).get("speech") or speech_metadata(language),
+                "prompt": self.media.latest(task_id, "video_prompt")}
 
     def result(self, task):
         return self.media.latest(task["id"], "video_result") if task["status"] == "done" else None
@@ -298,10 +343,16 @@ class PanelVideo:
             reject_redirects(root)
             root.mkdir(mode=0o700, parents=True, exist_ok=False)
             item = VideoInput.model_validate(options["input"])
-            scene = SceneSpec(prompt=item.prompt, negative=item.negative,
+            stage("prepare")
+            prompts = self.prepare_prompt(item, stop)
+            emit("video_prompt", prompts)
+            scene = SceneSpec(prompt=prompts["wan"], negative=prompts["wan_negative"],
                               seed=random_seed() if item.seed is None else item.seed)
-            job = JobSpec(id=task_id, text=item.text, scenes=[scene], wan=WAN[item.profile], output="job")
-            tools = ToolsSpec(**self.cfg.model_dump(exclude={"staging_root"}))
+            language = item.speech_language
+            job = JobSpec(id=task_id, text=item.text, scenes=[scene], wan=WAN[item.profile], output="job",
+                          language=language, speech_language="ru" if language == "ru" else "a",
+                          voice=SPEECH[language]["voice"], max_motion_frames=MAX_FRAMES[item.profile])
+            tools = ToolsSpec(**self.cfg.model_dump(exclude={"staging_root", "prompt_writer_role"}))
             spec = BatchSpec(root=str(root), tools=tools, jobs=[job], asr_model=ASR_MODEL)
             clips = self.clips(root, stop, stage, emit)
             speech = SpeechWorker(tools, root, is_cancelled=stop.is_set, offline=True)
@@ -316,7 +367,7 @@ class PanelVideo:
                 raise pipeline_failure(latest[0], finished.error)
             publish_started = time.monotonic()
             stage("publish")
-            result = self.publish(task, options, finished, stage)
+            result = self.publish(task, options, finished, stage, item, prompts)
             result["timings_s"]["publish"] = round(time.monotonic() - publish_started, 3)
             emit("video_result", result)
             stage("done", 1)
@@ -331,11 +382,43 @@ class PanelVideo:
             emit("video_error", {"code": step, "message": "Не удалось завершить этап «" + step + "»."})
         return "failed"
 
+    def prepare_prompt(self, item, stop):
+        router = self.worker.router
+        role = self.cfg.prompt_writer_role
+        prompts = {"original": item.prompt, "wan": item.prompt,
+                   "original_negative": item.negative, "wan_negative": item.negative}
+        for key in ("wan", "wan_negative"):
+            text = prompts[key]
+            if not mostly_russian(text):
+                continue
+            if not local_ollama(router) or role not in router.cfg.roles:
+                raise PipelineFailure("prepare", "Для русского описания настройте локальную роль video.prompt_writer_role.")
+            with self.worker.gpu.model_work(cancel=stop):
+                try:
+                    answer = router.chat(role, [
+                        {"role": "system", "content": (
+                            "Translate this video prompt into English. Return only the translation. "
+                            "Preserve every subject, object, color, action, camera direction, framing and style. "
+                            "Do not add or substitute details. Keep short prompts short."
+                        )}, {"role": "user", "content": text},
+                    ], think=False, num_predict=800, keep_alive=0, max_retries=0)
+                except AgentOSError as error:
+                    name = type(error).__name__
+                    raise PipelineFailure("prepare", f"Ollama не подготовила запрос для Wan ({name}).") from error
+            translated = answer.content.strip()
+            if not 0 < len(translated) <= 2000 or CYRILLIC.search(translated) or re.search(
+                r"</?(?:think|analysis)\b", translated, re.IGNORECASE
+            ):
+                raise PipelineFailure("prepare", "Локальная модель не вернула перевод описания на английский.")
+            prompts[key] = translated
+            prompts["translator"] = router.cfg.roles[role].model
+        return prompts
+
     def clips(self, root, stop, stage, emit):
         return WanClips(self.provider(), self.worker.gpu, root / "graphs", cancel=stop,
                         on_wait=lambda _: stage("gpu_wait"), on_event=emit, on_generation=lambda: stage("wan"))
 
-    def publish(self, task, options, finished, stage):
+    def publish(self, task, options, finished, stage, item, prompts):
         task_id = task["id"]
         manifest = Path(finished.manifest)
         reject_redirects(manifest.parent)
@@ -345,14 +428,17 @@ class PanelVideo:
         clip = data["клипы"][0]
         probe = data["ffprobe"]
         video = next(stream for stream in probe["streams"] if stream["codec_type"] == "video")
-        generation = {"width": clip["ширина"], "height": clip["высота"], "frames": clip["кадров"],
-                      "fps": clip["fps"], "steps": clip["шагов"], "seed": clip["seed"]}
+        generation = {"profile": item.profile, "width": clip["ширина"], "height": clip["высота"],
+                      "frames": clip["кадров"], "fps": clip["fps"], "steps": clip["шагов"],
+                      "seed": clip["seed"], "duration_s": float(clip["длительность"])}
+        speech = speech_metadata(item.speech_language) | {"duration_s": data["озвучка"]["seconds"]}
         export = {"width": video["width"], "height": video["height"],
                   "fps": PROFILE["fps"], "duration_s": float(probe["format"]["duration"])}
-        timings = {key: round(item.seconds, 3) for key, item in zip(
-            ("wan", "tts", "asr", "assembly"), finished.stages, strict=True)}
+        stage_keys = {"клипы": "wan", "озвучка": "tts", "распознавание": "asr", "сборка": "assembly"}
+        timings = {stage_keys[step.name]: round(step.seconds, 3) for step in finished.stages}
         data.update(task_id=task_id, project_id=task["project_id"], batch_id=options["batch_id"],
-                    prompt_id=clip["prompt_id"], generation=generation, export=export, timings_s=timings)
+                    prompt_id=clip["prompt_id"], generation=generation, export=export, timings_s=timings,
+                    speech=speech, prompt=prompts)
         suffix = Path(clip["файл ComfyUI"]).suffix.lower()
         files = {
             "clip": ("wan-clip" + suffix, manifest.parent / INPUTS / "сцена 1.mp4"),
@@ -380,7 +466,8 @@ class PanelVideo:
             artifacts[key] = {"name": name, "download_url": url + "&download=true"}
             if key in {"clip", "video"}:
                 artifacts[key]["preview_url"] = url
-        return {"generation": generation, "export": export, "artifacts": artifacts, "timings_s": timings}
+        return {"generation": generation, "export": export, "artifacts": artifacts,
+                "timings_s": timings, "speech": speech, "prompt": prompts}
 
 
 class PipelineFailure(RuntimeError):
@@ -390,6 +477,12 @@ class PipelineFailure(RuntimeError):
 
 
 def pipeline_failure(stage, error):
+    if error.startswith("VoiceTooLong:"):
+        return PipelineFailure("voice_too_long", error.partition(": ")[2])
+    if stage == "wan" and re.search(r"out of memory|outofmemory|cuda oom", error, re.IGNORECASE):
+        return PipelineFailure("wan_oom", "ComfyUI: не хватило видеопамяти для Wan. Выберите быстрый профиль.")
+    if stage == "wan" and (node := re.search(r"ComfyUI: ошибка узла ([A-Za-z0-9_]{1,60})$", error)):
+        return PipelineFailure("wan_node", f"ComfyUI: сбой в узле {node[1]}. Подробности в истории задания.")
     if error.startswith("WanSubmissionUnknown:"):
         return PipelineFailure("wan_submission_unknown", "ComfyUI мог принять граф. Повторный POST не отправлен.")
     if error.startswith("TimeoutError:"):
@@ -397,7 +490,7 @@ def pipeline_failure(stage, error):
     messages = {
         "gpu_wait": "Не удалось дождаться блокировки GPU.",
         "wan": "Не удалось получить проверенный клип. Проверьте историю ComfyUI и FFprobe.",
-        "tts": "Не удалось получить WAV от Kokoro. Проверьте локальный кэш и процесс озвучки.",
+        "tts": "Не удалось получить WAV. Проверьте выбранный TTS, локальный кэш и процесс озвучки.",
         "asr": "Не удалось получить субтитры. Проверьте FFmpeg, локальную модель ASR и процесс распознавания.",
         "assembly": "FFmpeg или FFprobe не подтвердили итоговый ролик.",
     }
@@ -456,7 +549,12 @@ def video_routes(worker, authorize):
     @routes.get("/capabilities")
     def capabilities(project_id: str):
         checks = video.capabilities(video.project(project_id))
-        return {"ready": all(item["status"] == "ready" for item in checks.values()),
+        speech = {
+            language: speech_metadata(language) | {"ready": all(
+                check["status"] == "ready" for check in language_checks(checks, language).values())}
+            for language in SPEECH
+        }
+        return {"ready": speech["en"]["ready"], "speech": speech,
                 "max_batch": MAX_JOBS, "profiles": PROFILES, "checks": checks}
 
     @routes.post("/tasks", status_code=201)

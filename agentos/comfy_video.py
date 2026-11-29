@@ -168,6 +168,18 @@ class WanVideoProvider:
         """Забрать файл ровно того задания, которое отправляли."""
         status = history.get("status", {})
         if status.get("status_str") == "error":
+            for message in status.get("messages", []):
+                if not isinstance(message, (list, tuple)) or len(message) != 2:
+                    continue
+                event, info = message
+                if event != "execution_error" or not isinstance(info, dict):
+                    continue
+                detail = f'{info.get("exception_type", "")} {info.get("exception_message", "")}'
+                if re.search(r"out of memory|outofmemory|cuda oom", detail, re.IGNORECASE):
+                    raise RuntimeError("ComfyUI: CUDA out of memory")
+                node = info.get("node_type")
+                if isinstance(node, str) and re.fullmatch(r"[A-Za-z0-9_]{1,60}", node):
+                    raise RuntimeError(f"ComfyUI: ошибка узла {node}")
             raise RuntimeError("ComfyUI сообщил ошибку генерации видео")
         if not status.get("completed"):
             return None

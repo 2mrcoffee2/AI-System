@@ -1,7 +1,9 @@
 """Проверки видеоочереди и проектных границ панели."""
 
+from types import SimpleNamespace
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
 from agentos.config import Config
@@ -70,6 +72,8 @@ def test_published_mp4_range_download_and_project_isolation(tmp_path, monkeypatc
     assert invalid.status_code == 416 and invalid.headers["Content-Range"] == f"bytes */{len(payload)}"
     assert client.get(path.replace("video.mp4", "manifest.json") + "?project_id=one", headers=AUTH).status_code == 404
     assert client.get("/video/gallery?project_id=one", headers=AUTH).json()["items"][0]["id"] == task
+    old_result = client.get(f"/tasks/{task}?project_id=one", headers=AUTH).json()["video"]
+    assert old_result["speech"] == {"language": "en", "provider": "kokoro", "voice": "af_heart"}
 
 
 def test_interruption_preserves_wan_identifier_and_does_not_requeue(tmp_path, monkeypatch):
@@ -127,3 +131,60 @@ def test_audio_and_subtitles_are_published_for_each_task(tmp_path, monkeypatch):
             assert (response.status_code, response.headers["Content-Type"], response.content) == (200, mime, data)
     for name in files:
         assert media.entry(ids[0], name)["filename"] != media.entry(ids[1], name)["filename"]
+
+
+@pytest.mark.parametrize("prompt", ["Красная лодка на волнах", "A red boat on the waves by озеро."])
+@pytest.mark.parametrize(("language", "text", "voice"), [
+    ("ru", "Ёж идёт домой. В 7 ч. зажгли свет.", "xenia"),
+    ("en", "Meet Оля at 7, please!", "af_heart"),
+])
+def test_scene_language_is_independent_of_voice(tmp_path, monkeypatch, prompt, language, text, voice):
+    worker, client = setup(tmp_path, monkeypatch)
+    response = client.post("/video/tasks", json={
+        **INPUT, "project_id": "one", "prompt": prompt, "speech_language": language, "text": text,
+    }, headers=AUTH)
+    assert response.status_code == 201
+    task_id = response.json()["id"]
+    result = client.get(f"/tasks/{task_id}?project_id=one", headers=AUTH).json()
+    assert worker.store.task(task_id)["request"] == prompt
+    assert result["video"]["speech"]["language"] == language
+    assert result["video"]["speech"]["voice"] == voice
+
+
+@pytest.mark.parametrize(("provider", "missing", "available"), [
+    ("silero", "ru", "en"), ("kokoro", "en", "ru"),
+])
+def test_missing_tts_only_blocks_its_language(tmp_path, monkeypatch, provider, missing, available):
+    worker, client = setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(worker.video, "capabilities", lambda _: {
+        provider: {"status": "unavailable", "message": "Missing " + provider},
+    })
+    caps = client.get("/video/capabilities?project_id=one", headers=AUTH).json()
+    assert not caps["speech"][missing]["ready"] and caps["speech"][available]["ready"]
+    body = {**INPUT, "project_id": "one"}
+    status = client.post("/video/tasks", json={**body, "speech_language": missing}, headers=AUTH)
+    assert status.status_code == 503 and provider in status.json()["detail"]
+    assert client.post("/video/tasks", json={**body, "speech_language": available}, headers=AUTH).status_code == 201
+    assert client.post("/video/tasks", json={**body, "speech_language": "de"}, headers=AUTH).status_code == 422
+
+
+def test_prepare_keeps_english_scene_and_uses_local_translation_for_russian(tmp_path, monkeypatch):
+    from agentos.panel_video import VideoInput
+
+    worker, _ = setup(tmp_path, monkeypatch)
+    worker.router.cfg.roles["fast"] = worker.router.cfg.roles["coder"]
+    calls = []
+
+    def chat(role, messages, **options):
+        calls.append((role, messages[-1]["content"], options["keep_alive"]))
+        return SimpleNamespace(content="A small red boat.")
+
+    monkeypatch.setattr(worker.router, "chat", chat, raising=False)
+    english = VideoInput.model_validate({**INPUT, "prompt": "Red boat by озеро."})
+    russian = VideoInput.model_validate({**INPUT, "prompt": "Маленькая красная лодка."})
+    assert worker.video.prepare_prompt(english, None)["wan"] == english.prompt
+    assert worker.video.prepare_prompt(russian, None) == {
+        "original": russian.prompt, "wan": "A small red boat.",
+        "original_negative": "", "wan_negative": "", "translator": "test",
+    }
+    assert calls == [("fast", russian.prompt, 0)]

@@ -9,19 +9,19 @@ import {openSystem} from './system.js';
 
 /** Этапы видеозадачи из контракта. */
 const STAGES = {
-  preflight: 'Проверки среды', gpu_wait: 'Ожидание GPU', wan: 'Генерация сцен', tts: 'Озвучка',
+  preflight: 'Проверки среды', prepare: 'Подготовка сцены', gpu_wait: 'Ожидание GPU',
+  wan: 'Генерация сцен', tts: 'Озвучка',
   asr: 'Распознавание речи', assembly: 'Сборка ролика', publish: 'Публикация', done: 'Готово',
 };
 /** Обязательные проверки среды: без них отправка не обещается. */
 const CHECKS = {
   comfyui: 'ComfyUI', wan_weights: 'Веса Wan', wan_nodes: 'Узлы Wan', ffmpeg: 'FFmpeg',
-  ffprobe: 'FFprobe', worker: 'Исполнитель задач', kokoro: 'Озвучка Kokoro',
+  ffprobe: 'FFprobe', worker: 'Исполнитель задач', kokoro: 'Озвучка Kokoro', silero: 'Озвучка Silero',
   asr: 'Распознавание речи', storage: 'Хранилище',
 };
 const CHECK_STATES = {ready: 'готово', unavailable: 'недоступно', unknown: 'нет данных'};
-// Контракт v1: одна сцена T2V, озвучка на английском голосом af_heart, выбор языка сервер не принимает.
-const VOICE = 'af_heart';
-const LANGUAGE = 'английский';
+const ENGLISH_SPEECH = {language: 'en', provider: 'kokoro', voice: 'af_heart'};
+const LANGUAGES = {en: 'English', ru: 'Русский'};
 const LIMITS = {prompt: 2000, text: 4000, negative: 2000};
 let maxBatch = 3;
 
@@ -98,14 +98,19 @@ function progressBar(item) {
 }
 
 /** Неготовые обязательные проверки с серверным текстом. */
-export function blockingChecks(capabilities) {
+export function blockingChecks(capabilities, language = 'en') {
   const checks = capabilities?.checks || {};
   return Object.entries(CHECKS)
+    .filter(([id]) => id !== (language === 'ru' ? 'kokoro' : 'silero'))
     .filter(([id]) => checks[id] && checks[id].status !== 'ready')
     .map(([id, name]) => ({id, name, status: checks[id].status, message: checks[id].message || ''}));
 }
 
-export function videoReady() { return Boolean(caps?.ready) && Boolean(state.projectId); }
+function languageReady(language) {
+  return Boolean(caps?.speech?.[language]?.ready ?? (language === 'en' && caps?.ready));
+}
+
+export function videoReady() { return languageReady(ui.language?.value || 'en') && Boolean(state.projectId); }
 
 function artifacts(item) { return item?.result?.artifacts || item?.video?.result?.artifacts || null; }
 function hasVideo(item) { return Boolean(artifacts(item)?.video?.preview_url); }
@@ -119,14 +124,18 @@ function publishContext() {
   const generation = result?.generation;
   const profile = generation && result.export ? {
     ...generation,
-    id: caps?.profiles?.find(item => ["width", "height", "frames", "fps", "steps"]
+    id: generation.profile || caps?.profiles?.find(item => ["width", "height", "frames", "fps", "steps"]
       .every(key => item[key] === generation[key]))?.id,
     export_width: result.export.width, export_height: result.export.height,
-  } : currentProfile();
+  } : caps?.profiles?.find(item => item.id === task?.video?.profile) || currentProfile();
   emit('video-context', {
     profile: profile ? {id: profile.id, width: profile.width, height: profile.height, frames: profile.frames,
       fps: profile.fps, steps: profile.steps, export_width: profile.export_width, export_height: profile.export_height} : null,
-    ready: Boolean(caps?.ready), checks: blockingChecks(caps), capsError,
+    speech: result?.speech || (tab !== 'Галерея' && task?.video?.speech)
+      || (result && ENGLISH_SPEECH) || caps?.speech?.[ui.language?.value || 'en'] || ENGLISH_SPEECH,
+    durations: result ? {wan: generation?.duration_s, speech: result.speech?.duration_s,
+      export: result.export?.duration_s} : null,
+    ready: videoReady(), checks: blockingChecks(caps, ui.language?.value), capsError,
     task: task ? {id: task.id, status: task.status, stage: stageText(task), progress: progressValue(task),
       failure: failureText(task), batch: task.video?.batch_id || null} : null,
     batch: batch ? {id: batch.id, total: batch.ids.length,
@@ -332,7 +341,8 @@ function fillProfiles() {
   const profiles = caps?.profiles || [];
   const previous = ui.profile.value;
   ui.profile.replaceChildren(...profiles.map(item => el('option', {value: item.id,
-    text: item.id + ' · ' + item.width + '×' + item.height + ' · ' + item.frames + ' кадров'})));
+    text: item.id + ' · ' + item.width + '×' + item.height + ' · ' + item.frames
+      + (item.max_frames && item.max_frames !== item.frames ? '–' + item.max_frames : '') + ' кадров'})));
   if (profiles.some(item => item.id === previous)) ui.profile.value = previous;
   ui.profile.disabled = profiles.length < 2;
 }
@@ -342,6 +352,11 @@ function buildForm() {
     placeholder: 'Slow pan across a pottery studio, morning light'});
   ui.text = el('textarea', {id: 'video-text', maxlength: String(LIMITS.text), required: true,
     placeholder: 'A quiet morning at the pottery studio.'});
+  ui.language = el('select', {id: 'video-language', onchange: () => {
+    ui.text.placeholder = ui.language.value === 'ru' ? 'Тихое утро в мастерской.' : 'A quiet morning at the pottery studio.';
+    updateSubmit();
+    publishContext();
+  }}, Object.entries(LANGUAGES).map(([value, text]) => el('option', {value, text})));
   ui.negative = el('textarea', {id: 'video-negative', class: 'short', maxlength: String(LIMITS.negative),
     placeholder: 'blurry, text, watermark'});
   ui.seed = el('input', {id: 'video-seed', type: 'number', min: '0', max: '9007199254740991', placeholder: 'случайный'});
@@ -353,10 +368,11 @@ function buildForm() {
     note('Сервер собирает вертикальный MP4 1080×1920 из одной сцены T2V: клип Wan, озвучка, субтитры и сборка. '
       + 'На выходе готовый ролик video.mp4 и исходный клип сцены.'),
     el('label', {class: 'field', for: 'video-prompt'},
-      el('span', {class: 'field-label', text: 'Сцена для Wan (английский, 1–2000 символов)'}), ui.prompt),
+      el('span', {class: 'field-label', text: 'Сцена для Wan (русский или английский, 1–2000 символов)'}), ui.prompt),
     el('label', {class: 'field', for: 'video-text'},
-      el('span', {class: 'field-label', text: 'Текст озвучки на английском (1–4000 символов)'}), ui.text),
-    note('Озвучка: ' + LANGUAGE + ', голос ' + VOICE + '. Контракт v1 другой язык и голос не принимает.'),
+      el('span', {class: 'field-label', text: 'Текст озвучки (1–4000 символов)'}), ui.text),
+    el('label', {class: 'field', for: 'video-language'},
+      el('span', {class: 'field-label', text: 'Язык озвучки'}), ui.language),
     el('details', {class: 'more'}, el('summary', {text: 'Дополнительно'}),
       el('div', {class: 'stack'},
         el('label', {class: 'field', for: 'video-profile'}, el('span', {text: 'Профиль'}), ui.profile),
@@ -371,7 +387,7 @@ function updateSubmit() {
   ui.submit.disabled = submitting || !ready;
   ui.submit.textContent = submitting ? 'Отправляем…' : 'Собрать ролик';
   if (ui.batchSubmit) {
-    ui.batchSubmit.disabled = batchSubmitting || !ready;
+    ui.batchSubmit.disabled = batchSubmitting || !state.projectId || !languageReady('en');
     ui.batchSubmit.textContent = batchSubmitting ? 'Отправляем…' : 'Запустить пакет';
   }
   ui.reason.replaceChildren(...reasonNodes());
@@ -383,11 +399,11 @@ function reasonNodes() {
   if (!state.projectId) return [note('Выберите проект: видеозадача требует проектного контекста.')];
   if (capsError) return [el('p', {class: 'hint', role: 'alert', text: capsError}), recheckRow()];
   if (capsLoading && !caps) return [note('Проверяем среду…')];
-  const blocking = blockingChecks(caps);
+  const blocking = blockingChecks(caps, ui.language?.value);
   if (!caps) return [note('Проверки среды ещё не получены.')];
-  if (!blocking.length && caps.ready) return [note('Проверки среды пройдены.')];
+  if (!blocking.length && videoReady()) return [note('Проверки среды пройдены.')];
   return [
-    el('p', {class: 'hint', role: 'alert', text: caps.ready
+    el('p', {class: 'hint', role: 'alert', text: videoReady()
       ? 'Сервер считает среду готовой, но часть проверок не подтверждена:'
       : 'Отправка недоступна: сервер не подтвердил обязательные зависимости.'}),
     el('ul', {class: 'v3-rows'}, blocking.map(item => el('li', {},
@@ -408,11 +424,14 @@ function recheckRow() {
 function collectJob(fields) {
   const prompt = fields.prompt.value.trim(), text = fields.text.value.trim();
   const negative = fields.negative.value.trim();
+  const speech_language = fields.language?.value || 'en';
   if (!prompt) { fields.prompt.focus(); toast('Опишите сцену для Wan', 'error'); return null; }
   if (!text) { fields.text.focus(); toast('Введите текст озвучки', 'error'); return null; }
-  if (Array.from(text).some(char => /\p{L}/u.test(char) && !/\p{Script=Latin}/u.test(char))) {
+  const russian = (text.match(/[А-Яа-яЁё]/g) || []).length;
+  const latin = (text.match(/(?=\p{Script=Latin})\p{L}/gu) || []).length;
+  if (speech_language === 'en' && russian > latin) {
     fields.text.focus();
-    toast("Введите английский текст для озвучки голосом af_heart.", "error");
+    toast('Для af_heart введите английский текст или выберите озвучку «Русский».', 'error');
     return null;
   }
   if (prompt.length > LIMITS.prompt || text.length > LIMITS.text || negative.length > LIMITS.negative) {
@@ -424,7 +443,7 @@ function collectJob(fields) {
     fields.seed.focus(); toast('Seed — целое число от 0 до 9007199254740991', 'error'); return null;
   }
   const profile = currentProfile();
-  return {profile: profile ? profile.id : undefined, prompt, negative, text,
+  return {profile: profile ? profile.id : undefined, prompt, negative, text, speech_language,
     ...(seed === null ? {} : {seed})};
 }
 
@@ -627,7 +646,7 @@ function jobCard(row, index) {
 
 async function submitBatch(event) {
   event.preventDefault();
-  if (batchSubmitting || !videoReady()) return;
+  if (batchSubmitting || !state.projectId || !languageReady('en')) return;
   const project = state.projectId, version = projectVersion;
   const jobs = [];
   for (const row of jobRows) {

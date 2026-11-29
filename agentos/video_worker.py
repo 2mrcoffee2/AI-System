@@ -20,9 +20,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
+import textwrap
 import time
 import wave
+from difflib import SequenceMatcher
 from pathlib import Path
 
 SAMPLE_RATE = 24000
@@ -31,11 +34,65 @@ ASR_RATE = 16000
 
 def timestamp(seconds: float) -> str:
     """Метка времени SRT вида ЧЧ:ММ:СС,мсс."""
-    seconds = max(0.0, seconds)
-    hours, rest = divmod(seconds, 3600)
-    minutes, rest = divmod(rest, 60)
-    whole = int(rest)
-    return f"{int(hours):02d}:{int(minutes):02d}:{whole:02d},{round((rest - whole) * 1000):03d}"
+    seconds, milliseconds = divmod(round(max(0.0, seconds) * 1000), 1000)
+    hours, seconds = divmod(seconds, 3600)
+    minutes, seconds = divmod(seconds, 60)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d},{milliseconds:03d}"
+
+
+def authored_captions(text, segments, duration):
+    """Оставить текст реплики, а время взять из распознавания самого WAV."""
+    if not segments:
+        return
+    lines = textwrap.wrap(text, width=28, break_long_words=False, break_on_hyphens=False)
+    words = [word for segment in segments for word in (segment.words or [])]
+    source = text.split()
+    start = max(0, words[0].start if words else segments[0].start)
+    end = min(duration, words[-1].end if words else segments[-1].end)
+    offsets = {0: start, len(source): end}
+
+    def comparable(word):
+        return re.sub(r"[^\w]", "", word.casefold().replace("ё", "е"))
+
+    matcher = SequenceMatcher(None, [comparable(word) for word in source],
+                              [comparable(word.word) for word in words], autojunk=False)
+    for left, right, size in matcher.get_matching_blocks():
+        for index in range(size):
+            offsets[left + index] = min(max(start, words[right + index].start), end)
+
+    anchors = sorted(offsets)
+
+    def at(index):
+        if index in offsets:
+            return offsets[index]
+        upper = next(anchor for anchor in anchors if anchor > index)
+        lower = max(anchor for anchor in anchors if anchor < index)
+        return offsets[lower] + (offsets[upper] - offsets[lower]) * (index - lower) / (upper - lower)
+
+    consumed = 0
+    for index in range(0, len(lines), 2):
+        cue = "\n".join(lines[index:index + 2])
+        first = at(consumed)
+        consumed += len(cue.split())
+        yield first, at(consumed), cue
+
+
+def russian_speech_text(text):
+    """Развернуть числа и распространённые сокращения только для синтеза."""
+    from num2words import num2words
+
+    def hours(match):
+        value = int(match[1])
+        unit = "часов"
+        if value % 100 not in range(11, 15):
+            unit = {1: "час", 2: "часа", 3: "часа", 4: "часа"}.get(value % 10, unit)
+        return f"{num2words(value, lang='ru')} {unit}" + ("." if match.end() == len(text) else "")
+
+    prepared = re.sub(r"\b(\d{1,2})[ \t]+ч\.(?=\s|$)", hours, text, flags=re.IGNORECASE)
+    for short, full in ((r"т\.\s*е\.", "то есть"), (r"т\.\s*д\.", "так далее"),
+                        (r"т\.\s*п\.", "тому подобное")):
+        prepared = re.sub(r"\b" + short + r"(?=\s|$|[,!?])", full, prepared, flags=re.IGNORECASE)
+    return re.sub(r"(?<!\w)\d{1,12}(?!\w)", lambda match: num2words(int(match[0]), lang="ru"), prepared)
 
 
 def pyav_conflict() -> str:
@@ -71,6 +128,7 @@ class Worker:
 
     def __init__(self) -> None:
         self._speech = {}
+        self._silero = {}
         self._transcribers = {}
         self._pyav = None
 
@@ -81,7 +139,7 @@ class Worker:
             from kokoro import KPipeline
 
             start = time.monotonic()
-            self._speech[language] = (KPipeline(lang_code=language), time.monotonic() - start)
+            self._speech[language] = (KPipeline(lang_code=language, device="cpu"), time.monotonic() - start)
         pipeline, load_s = self._speech[language]
         return pipeline, load_s
 
@@ -92,15 +150,34 @@ class Worker:
         text = str(request["text"])
         output = Path(request["output"])
         output.parent.mkdir(parents=True, exist_ok=True)
-        pipeline, load_s = self.speech(str(request.get("language", "a")))
-        start = time.monotonic()
-        chunks = [audio for _, _, audio in pipeline(text, voice=str(request.get("voice", "af_heart")))]
+        if request.get("language") == "ru":
+            model, load_s = self.silero()
+            start = time.monotonic()
+            chunks = [model.apply_tts(text=part, speaker=request["voice"], sample_rate=SAMPLE_RATE,
+                                      put_accent=True, put_yo=True)
+                      for part in textwrap.wrap(russian_speech_text(text), width=700, break_long_words=False)]
+        else:
+            pipeline, load_s = self.speech(str(request.get("language", "a")))
+            start = time.monotonic()
+            chunks = [audio for _, _, audio in pipeline(text, voice=str(request.get("voice", "af_heart")))]
         if not chunks:
-            raise ValueError("Kokoro не вернул звук")
+            raise ValueError("Провайдер озвучки не вернул звук")
         audio = numpy.concatenate(chunks) if len(chunks) > 1 else chunks[0]
         soundfile.write(str(output), audio, SAMPLE_RATE)
         return {"seconds": len(audio) / SAMPLE_RATE, "chunks": len(chunks),
                 "load_s": load_s, "synthesis_s": time.monotonic() - start}
+
+    def silero(self):
+        if not self._silero:
+            import torch
+
+            start = time.monotonic()
+            path = Path(os.environ["HF_HOME"]) / "silero" / "v5_ru.pt"
+            torch.set_num_threads(min(4, os.cpu_count() or 1))
+            model = torch.package.PackageImporter(str(path)).load_pickle("tts_models", "model")
+            model.to(torch.device("cpu"))
+            self._silero = (model, time.monotonic() - start)
+        return self._silero
 
     # ---------- распознавание ----------
 
@@ -139,18 +216,24 @@ class Worker:
         start = time.monotonic()
         segments, info = model.transcribe(
             samples, language=str(request.get("language", "en")), beam_size=5, vad_filter=False,
+            word_timestamps=bool(request.get("text")),
         )
         items = list(segments)
         elapsed = time.monotonic() - start
         limit = wav_seconds(wav)
         lines, previous_end, rows = [], 0.0, []
-        for index, segment in enumerate(items, start=1):
-            text = segment.text.strip()
-            if not text or segment.end <= segment.start or segment.start < previous_end - 0.001:
-                raise ValueError(f"Сегмент {index} нарушает порядок или пуст")
-            previous_end = segment.end
-            rows.append({"index": index, "start": segment.start, "end": segment.end, "text": text})
-            lines.append(f"{index}\n{timestamp(segment.start)} --> {timestamp(segment.end)}\n{text}\n")
+        script = request.get("text")
+        cues = authored_captions(script, items, limit) if script else (
+            (segment.start, min(segment.end, limit), segment.text.strip()) for segment in items
+        )
+        for start, end, text in cues:
+            start = max(start, previous_end)
+            if not text or end <= start:
+                continue
+            previous_end = end
+            index = len(rows) + 1
+            rows.append({"index": index, "start": start, "end": end, "text": text})
+            lines.append(f"{index}\n{timestamp(start)} --> {timestamp(end)}\n{text}\n")
         if not lines:
             raise ValueError("Распознавание не дало ни одного сегмента")
         output.write_text("\n".join(lines), encoding="utf-8", newline="\n")

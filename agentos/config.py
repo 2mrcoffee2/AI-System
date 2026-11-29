@@ -163,6 +163,7 @@ class VideoCfg(BaseModel):
     worker_kind: Literal["native", "windows"] = "native"
     hf_home: str = ""
     staging_root: str = ""
+    prompt_writer_role: str = "fast"
 
 
 class TelegramCfg(BaseModel):

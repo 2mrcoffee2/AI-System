@@ -1,4 +1,4 @@
-# VIDEO-WEB-1 · контракт Video Studio v1
+# Video Studio · контракт панели
 
 Все маршруты требуют штатного Bearer-токена и локального Host/Origin.
 Для видео обязателен ID зарегистрированного неархивного проекта.
@@ -12,10 +12,14 @@
 ```json
 {
   "ready": false,
+  "speech": {
+    "en": {"language": "en", "provider": "kokoro", "voice": "af_heart", "ready": false},
+    "ru": {"language": "ru", "provider": "silero", "voice": "xenia", "ready": false}
+  },
   "max_batch": 3,
   "profiles": [{
     "id": "wan-vertical-short", "width": 448, "height": 800,
-    "frames": 33, "fps": 24, "steps": 20, "export_width": 1080, "export_height": 1920
+    "frames": 33, "max_frames": 65, "fps": 24, "steps": 20, "export_width": 1080, "export_height": 1920
   }],
   "checks": {
     "comfyui": {"status": "unavailable", "message": "ComfyUI недоступен"},
@@ -25,16 +29,28 @@
 ```
 
 Полный набор проверок: `comfyui`, `wan_weights`, `wan_nodes`, `ffmpeg`,
-`ffprobe`, `worker`, `kokoro`, `asr`, `storage`. Статусы: `ready`, `unavailable`,
+`ffprobe`, `worker`, `kokoro`, `silero`, `asr`, `storage`. Статусы: `ready`, `unavailable`,
 `unknown`. Проверка смотрит метаданные и локальные зависимости без запуска
-генерации или скачивания моделей. `ready` означает прохождение предварительных проверок.
+генерации или скачивания моделей. Для совместимости верхнее поле `ready`
+соответствует `speech.en.ready`. Готовность русского голоса проверяется отдельно.
 
 ## Серверная конфигурация
 
-Для быстрой проверки доступен профиль `wan-vertical-draft` (320×576, 17 кадров,
-8 шагов). Оба профиля экспортируют 1080×1920. Локальные настройки из
-`config.local.yaml` применяются автоматически при обычном `agentos panel`.
+Локальные настройки из `config.local.yaml` применяются автоматически при обычном
+`agentos panel`. Профили работают с Wan 2.2 TI2V-5B при 24 FPS.
 
+| Профиль | Кадр Wan | Кадров | Шагов |
+| --- | --- | --- | --- |
+| `wan-vertical-draft` | 320×576 | 17–33 | 8 |
+| `wan-vertical-short` | 448×800 | 33–65 | 20 |
+| `wan-vertical-quality` | 448×800 | 81–97 | 26 |
+
+Сначала CPU синтезирует WAV. Число кадров округляется вверх до допустимой
+для Wan длины `4n+1`. Если WAV длиннее профиля, задача завершается на
+этапе озвучки до отправки в ComfyUI. Экспорт 1080×1920 масштабирует кадр
+с сохранением пропорций и при необходимости добавляет поля. Последний кадр
+не продлевается. Субтитры UTF-8 сохраняют текст реплики, получают таймкоды
+из ASR и отображаются шрифтом DejaVu Sans с отступами.
 
 Настройте локальный `comfyui.enabled` и `comfyui.endpoint`. Секция `video`
 размещается в конфигурации панели. Пример для Windows Python, запускаемого
@@ -48,29 +64,39 @@ video:
   worker_kind: windows
   hf_home: 'D:\aipipe\hf_cache'
   staging_root: /mnt/d/aipipe/agentos-video-work
+  prompt_writer_role: fast
 ```
 
 Для `worker_kind: native` используйте нативные пути. Пустой `staging_root`
 означает каталог `video-work` рядом с рабочей БД. Windows-процессу нужен
 каталог на смонтированном Windows-диске. Озвучка и ASR работают с локальным
-кэшем с отключённой загрузкой весов. Временные файлы и API-граф лежат в
+кэшем с отключённой загрузкой весов. Английский использует Kokoro `af_heart`.
+Для русского установите PyTorch, SciPy и num2words в окружении `worker_python` и
+положите доверенный пакет Silero v5 под именем `silero/v5_ru.pt` внутри
+`video.hf_home`. Голос `xenia` выполняется на CPU. Пакет `v5_ru.pt` предназначен
+для некоммерческого использования по [лицензии Silero](https://github.com/snakers4/silero-models/blob/master/LICENSE).
+Временные файлы и API-граф лежат в
 отдельной папке для каждого ID. Проверенные файлы публикуются через
 `managed_media` в каталог `video` проекта с уникальными именами. SQLite
 использует действующие таблицы задач, очереди, событий и управляемых файлов.
 
 ## Постановка
 
-Кнопка «Собрать ролик». Режим с одной сценой T2V и обязательной озвучкой
-на английском, голос `af_heart`. Настройки workflow и среды остаются на сервере.
+Кнопка «Собрать ролик». Одна сцена T2V с обязательной озвучкой. Русское описание
+подготавливает роль `video.prompt_writer_role` локальной Ollama (по умолчанию
+`fast`). Английское описание передаётся
+в Wan без обработки. Язык описания и язык реплики задаются независимо.
+Текст реплики передаётся в выбранный TTS без перевода.
 
 `POST /video/tasks`
 
 ```json
-{"project_id":"project-id","profile":"wan-vertical-short","prompt":"Slow pan across a pottery studio","negative":"","seed":1274,"text":"A quiet morning at the pottery studio."}
+{"project_id":"project-id","profile":"wan-vertical-short","prompt":"Slow pan across a pottery studio","negative":"","seed":1274,"text":"Тихое утро.","speech_language":"ru"}
 ```
 
 `prompt` — 1–2000 символов, `text` — 1–4000, `negative` — до 2000 и по
 умолчанию пуст, `seed` — целое 0–9007199254740991, необязателен.
+`speech_language` принимает `ru` или `en` (значение по умолчанию).
 Обязательные строки проверяются после удаления крайних пробелов.
 HTTP 201, `{"id":"task-id"}`. При недоступной среде HTTP 503 с `detail`,
 при неверных параметрах 422.
@@ -86,11 +112,12 @@ HTTP 201, `{"batch_id":"batch-id","ids":["task-id"]}` в порядке элем
 - `GET /tasks?kind=video&project_id=<id>` — история по ранее действующему
   контракту задач, поля `status`, `ui_status` и `project_id`.
 - `GET /tasks/{id}?project_id=<id>` — обычное состояние задачи и объект
-  `video`. `stage`: `null`, `preflight`, `gpu_wait`, `wan`, `tts`,
+  `video`. `stage`: `null`, `preflight`, `prepare`, `tts`, `gpu_wait`, `wan`,
   `asr`, `assembly`, `publish` или `done`. `progress`: число от 0 до 1
   для измеримого этапа или `null`. `error`: `null` или
   `{"code":"…","message":"…"}`. `batch_id` и `prompt_id` — строка или
-  `null`. `result`: `null` или объект, показанный ниже.
+  `null`. `speech` содержит язык, провайдер и голос, `prompt` содержит исходные
+  и переданные в Wan значения. `result` содержит готовые артефакты и замеры.
 - `GET /tasks/{id}/events?project_id=<id>&after=<cursor>` — штатные SSE
   `update`. События `state` и `video_progress` служат сигналом перечитать
   состояние. В JSON кадра название хранится в `component`, а `payload` —
@@ -103,7 +130,9 @@ HTTP 201, `{"batch_id":"batch-id","ids":["task-id"]}` в порядке элем
 
 ```json
 {
-  "generation": {"width": 448, "height": 800, "frames": 33, "fps": 24, "steps": 20, "seed": 1274},
+  "generation": {"profile": "wan-vertical-short", "width": 448, "height": 800, "frames": 61, "fps": 24, "steps": 20, "seed": 1274, "duration_s": 2.542},
+  "speech": {"language": "ru", "provider": "silero", "voice": "xenia", "duration_s": 2.5},
+  "prompt": {"original": "Гончарная мастерская", "wan": "A pottery studio", "original_negative": "", "wan_negative": ""},
   "export": {"width": 1080, "height": 1920, "fps": 24, "duration_s": 2.5},
   "artifacts": {
     "clip": {"name": "wan-clip.mp4", "preview_url": "/video/tasks/ID/files/wan-clip.mp4?project_id=P", "download_url": "/video/tasks/ID/files/wan-clip.mp4?project_id=P&download=true"},

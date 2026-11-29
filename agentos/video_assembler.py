@@ -45,6 +45,7 @@ class VideoExport:
     fps: int = 30
     crf: int = 20
     audio_bitrate_kbps: int = 192
+    fit_voice: bool = False
 
 
 @dataclass(frozen=True)
@@ -109,18 +110,28 @@ def _render_args(
 ) -> list[str]:
     args = ["-progress", "pipe:1", "-filter_complex_threads", "2"]
     filters = []
+    resize = (
+        f"scale={_WIDTH}:{_HEIGHT}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,"
+        f"pad={_WIDTH}:{_HEIGHT}:(ow-iw)/2:(oh-ih)/2"
+        if export.fit_voice else
+        f"scale=w='max({_WIDTH},ceil({_HEIGHT}*dar/2)*2)':"
+        f"h='max({_HEIGHT},ceil({_WIDTH}/dar/2)*2)',crop={_WIDTH}:{_HEIGHT}"
+    )
     for index, clip in enumerate(clips):
         args += ["-threads", "2", *_input_args("mov", clip)]
         filters.append(
             f"[{index}:V:0]setpts=PTS-STARTPTS,fps={export.fps}:eof_action=pass,"
-            f"scale=w='max({_WIDTH},ceil({_HEIGHT}*dar/2)*2)':"
-            f"h='max({_HEIGHT},ceil({_WIDTH}/dar/2)*2)',"
-            f"crop={_WIDTH}:{_HEIGHT},setsar=1,format=yuv420p[clip{index}]"
+            f"{resize},setsar=1,format=yuv420p[clip{index}]"
         )
     labels = "".join(f"[clip{index}]" for index in range(len(clips)))
+    captions = (
+        f"subtitles={_SUBTITLES}:force_style='FontName=DejaVu Sans,FontSize=12,"
+        "Outline=2,Alignment=2,MarginV=36,MarginL=12,MarginR=12'"
+        if export.fit_voice else f"tpad=stop_mode=clone:stop=-1,ass={_SUBTITLES}"
+    )
     filters.append(
         f"{labels}concat=n={len(clips)}:v=1:a=0,"
-        f"settb=1/{export.fps},setpts=N,tpad=stop_mode=clone:stop=-1,ass={_SUBTITLES}[video]"
+        f"settb=1/{export.fps},setpts=N,{captions}[video]"
     )
     filters.append(f"[{len(clips)}:a:0]asetpts=PTS-STARTPTS[audio]")
     return [
