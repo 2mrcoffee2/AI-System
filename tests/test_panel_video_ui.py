@@ -131,3 +131,13 @@ def test_development_fixture_stays_out_of_the_package():
     packaging = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert 'include = ["agentos*"]' in packaging
     assert "video_stub" not in VIDEO and "18766" not in VIDEO
+
+
+def test_gallery_context_uses_selected_result_profile():
+    """Правая панель берёт параметры выбранного ролика, включая старые результаты."""
+    context = VIDEO.split("function publishContext() {")[1].split("function stopWatchers()")[0]
+    assert "gallery.find(item => item.id === selected)?.result" in context
+    assert "item[key] === generation[key]" in context
+    assert "export_width: result.export.width" in context
+    gallery = VIDEO.split("function renderGallery() {")[1].split("function render()")[0]
+    assert "publishContext();" in gallery

@@ -113,7 +113,16 @@ function hasVideo(item) { return Boolean(artifacts(item)?.video?.preview_url); }
 /* ---------- Состояние и подписки ---------- */
 
 function publishContext() {
-  const profile = currentProfile();
+  const result = tab === "Галерея"
+    ? gallery.find(item => item.id === selected)?.result
+    : task?.video?.result;
+  const generation = result?.generation;
+  const profile = generation   const profile = currentProfile();  const profile = currentProfile(); result.export ? {
+    ...generation,
+    id: caps?.profiles?.find(item => ["width", "height", "frames", "fps", "steps"]
+      .every(key => item[key] === generation[key]))?.id,
+    export_width: result.export.width, export_height: result.export.height,
+  } : currentProfile();
   emit('video-context', {
     profile: profile ? {id: profile.id, width: profile.width, height: profile.height, frames: profile.frames,
       fps: profile.fps, steps: profile.steps, export_width: profile.export_width, export_height: profile.export_height} : null,
@@ -731,6 +740,7 @@ function renderGallery() {
                 onclick: () => download(current, 'manifest')})) : null);
   ui.body.replaceChildren(el('div', {class: 'v3-video'}, body,
     el('div', {class: 'v3-video-side'}, card('Предпросмотр', previewFrame(current)))));
+  publishContext();
 }
 
 /* ---------- Точки входа для рабочего пространства ---------- */
