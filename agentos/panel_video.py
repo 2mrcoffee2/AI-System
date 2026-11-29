@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
 import re
@@ -16,17 +18,22 @@ from urllib.parse import urlencode
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
+from PIL import Image
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
     StrictInt,
+    ValidationError,
     ValidationInfo,
     field_validator,
 )
 from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 
+from .bitmaps import MAX_UPLOAD, decode_bitmap
 from .comfy_video import VideoOptions, WanVideoProvider
+from .comfyui import validate_art_content
 from .managed_media import VIDEO_FILES
 from .panel_media import local_ollama
 from .paths import ProjectPathError, reject_redirects, to_wsl_path
@@ -47,6 +54,7 @@ from .video_pipeline import (
     WanSpec,
     random_seed,
 )
+from .video_worker import SILERO_CIS_FILE, SILERO_CIS_VOICE, silero_cis_verified
 
 PROFILE = {"id": "wan-vertical-short", "width": 448, "height": 800, "frames": 33,
            "max_frames": 65, "fps": 24, "steps": 20, "export_width": 1080, "export_height": 1920}
@@ -59,6 +67,8 @@ WAN = {item["id"]: WanSpec(**{key: item[key] for key in ("width", "height", "fra
 MAX_FRAMES = {item["id"]: item["max_frames"] for item in PROFILES}
 SPEECH = {"en": {"provider": "kokoro", "voice": "af_heart"},
           "ru": {"provider": "silero", "voice": "xenia"}}
+PUBLISHING_RU = {"language": "ru", "provider": "silero", "voice": SILERO_CIS_VOICE,
+                 "model": "v5_cis_base_nostress", "license": "MIT"}
 CYRILLIC = re.compile(r"[А-Яа-яЁё]")
 ASR_MODEL = "Systran/faster-whisper-small"
 ARTIFACT_LIMIT = 128_000_000
@@ -69,6 +79,15 @@ def mostly_russian(text):
     return len(CYRILLIC.findall(text)) > latin
 
 
+class FirstFrame(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    data: str = Field(min_length=1, max_length=4 * ((MAX_UPLOAD + 2) // 3))
+    mime: Literal["image/png", "image/jpeg"]
+
+    def png(self):
+        return decode_bitmap(base64.b64decode(self.data, validate=True), self.mime)
+
+
 class VideoInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -77,6 +96,8 @@ class VideoInput(BaseModel):
     speech_language: Literal["ru", "en"] = "en"
     text: str = Field(min_length=1, max_length=4000)
     negative: str = Field(default="", max_length=2000)
+    motion: str = Field(default="", max_length=1000)
+    first_frame: FirstFrame | None = None
     seed: StrictInt | None = Field(default=None, ge=0, le=2**53 - 1)
 
     @field_validator("text")
@@ -139,9 +160,15 @@ def speech_metadata(language):
     return {"language": language, **SPEECH[language]}
 
 
+def current_speech(language):
+    if language == "ru":
+        return PUBLISHING_RU.copy()
+    return speech_metadata(language) | {"model": "v1.0", "license": "Apache-2.0"}
+
+
 def language_checks(checks, language):
     other = {"kokoro", "silero"} - {SPEECH[language]["provider"]}
-    return {key: check for key, check in checks.items() if key not in other}
+    return {key: check for key, check in checks.items() if key not in other | {"i2v"}}
 
 
 class PanelVideo:
@@ -173,7 +200,7 @@ class PanelVideo:
     def comfy_checks(self):
         comfy = self.worker.router.cfg.comfyui
         online = False
-        weights = nodes = None
+        weights = nodes = i2v = None
         weight_message = "Список моделей Wan недоступен. Проверьте подключение к ComfyUI"
         node_message = "Список узлов Wan недоступен. Проверьте подключение к ComfyUI"
         message = "Включите локальный ComfyUI в конфигурации панели"
@@ -182,6 +209,7 @@ class PanelVideo:
                 caps = self.provider().capabilities(include_graph=True)
                 online = caps["online"]
                 if online:
+                    i2v = caps.get("i2v", False)
                     options = VideoOptions()
                     if caps["weights_known"]:
                         missing = [name for name, field in (
@@ -202,12 +230,14 @@ class PanelVideo:
             "comfyui": diagnostic(online, "Локальный ComfyUI доступен", message),
             "wan_weights": diagnostic(weights, "Веса Wan найдены", weight_message),
             "wan_nodes": diagnostic(nodes, "Узлы и семплер установлены", node_message),
+            "i2v": diagnostic(i2v, "ComfyUI принимает первый кадр",
+                              "Для I2V нужен LoadImage и вход start_image в Wan22ImageToVideoLatent"),
         }
 
     def speech_checks(self):
         code = ("import importlib.util as u,json; "
                 "print(json.dumps({n: u.find_spec(n) is not None for n in "
-                "('kokoro','faster_whisper','soundfile','numpy','torch','scipy','num2words')}))")
+                "('kokoro','faster_whisper','soundfile','numpy','torch','silero_stress','num2words')}))")
         raw = command([self.cfg.worker_python, "-I", "-c", code]) if self.cfg.worker_python else None
         try:
             modules = json.loads(raw or "null")
@@ -223,8 +253,18 @@ class PanelVideo:
         audio = modules and modules.get("soundfile") and modules.get("numpy")
         kokoro = audio and modules.get("kokoro") and cache and cached_model(
             cache, "hexgrad/Kokoro-82M", ("kokoro-v1_0.pth", "config.json", "voices/af_heart.pt"))
-        silero = audio and all(modules.get(name) for name in ("torch", "scipy", "num2words")) and cache and (
-            cache / "silero/v5_ru.pt").is_file()
+        cis_model = cache / "silero" / SILERO_CIS_FILE if cache else None
+        missing_cis = [name for name in ("torch", "silero_stress", "num2words", "soundfile", "numpy")
+                       if not (modules or {}).get(name)]
+        silero = not missing_cis and cis_model and silero_cis_verified(cis_model)
+        if modules is None:
+            silero_message = "Интерпретатор озвучки недоступен."
+        elif missing_cis:
+            silero_message = "Для ru_ekaterina отсутствуют модули: " + ", ".join(missing_cis)
+        elif not cis_model or not cis_model.is_file():
+            silero_message = f"Для ru_ekaterina отсутствует video.hf_home/silero/{SILERO_CIS_FILE}"
+        else:
+            silero_message = f"Контрольная сумма {SILERO_CIS_FILE} не совпала с проверенной MIT-сборкой."
         asr = audio and modules.get("faster_whisper") and cache and cached_model(
             cache, ASR_MODEL, ("model.bin", "config.json", "tokenizer.json"))
         return {
@@ -232,8 +272,8 @@ class PanelVideo:
                                  "Укажите рабочий video.worker_python"),
             "kokoro": diagnostic(None if modules is None else bool(kokoro), "Kokoro и голос af_heart доступны",
                                  "Проверьте Kokoro, зависимости и локальный кэш video.hf_home"),
-            "silero": diagnostic(None if modules is None else bool(silero), "Silero v5 и голос xenia доступны",
-                                 "Для русской озвучки нужны PyTorch, SciPy, num2words и video.hf_home/silero/v5_ru.pt"),
+            "silero": diagnostic(None if modules is None else bool(silero), "Silero CIS · ru_ekaterina (MIT) доступен",
+                                 silero_message),
             "asr": diagnostic(None if modules is None else bool(asr), "faster-whisper и модель small доступны",
                               "Проверьте faster-whisper, зависимости и локальный кэш video.hf_home"),
         }
@@ -277,8 +317,26 @@ class PanelVideo:
         )
         if blockers:
             raise HTTPException(503, " · ".join(blockers))
-        jobs = [(item.prompt, "", {"batch_id": batch_id, "windows_path": project["windows_path"],
-                                   "input": item.model_dump()}, None) for item in inputs]
+        jobs = []
+        for item in inputs:
+            reference = None
+            options = {"batch_id": batch_id, "windows_path": project["windows_path"],
+                       "input": item.model_dump(exclude={"first_frame"}), "speech": current_speech(item.speech_language)}
+            if item.seed is None:
+                options["input"]["seed"] = random_seed()
+            if item.first_frame:
+                check = checks.get("i2v", {})
+                if check.get("status") != "ready":
+                    raise HTTPException(503, check.get("message", "Поддержка первого кадра недоступна"))
+                try:
+                    validate_art_content(item.prompt + "\n" + item.motion, has_reference=True)
+                    reference = item.first_frame.png()
+                except PermissionError as error:
+                    raise HTTPException(403, str(error)) from error
+                except (ValueError, OSError, Image.DecompressionBombError) as error:
+                    raise HTTPException(422, "Первый кадр должен быть PNG или JPEG до 2 МБ и 8 мегапикселей") from error
+                options["first_frame"] = {"sha256": hashlib.sha256(reference).hexdigest(), "bytes": len(reference)}
+            jobs.append((item.prompt, "", options, reference))
         try:
             return self.worker.enqueue_many(project_id, "video", jobs)
         except ValueError as error:
@@ -309,8 +367,8 @@ class PanelVideo:
         profile = options.get("input", {}).get("profile")
         return {**progress, "error": error, "batch_id": options.get("batch_id"),
                 "prompt_id": submitted.get("prompt_id"), "result": result,
-                "profile": profile,
-                "speech": (result or {}).get("speech") or speech_metadata(language),
+                "profile": profile, "mode": "i2v" if options.get("first_frame") else "t2v",
+                "speech": (result or {}).get("speech") or options.get("speech") or speech_metadata(language),
                 "prompt": self.media.latest(task_id, "video_prompt")}
 
     def result(self, task):
@@ -343,18 +401,20 @@ class PanelVideo:
             reject_redirects(root)
             root.mkdir(mode=0o700, parents=True, exist_ok=False)
             item = VideoInput.model_validate(options["input"])
+            reference = self.first_frame(task_id, options)
             stage("prepare")
             prompts = self.prepare_prompt(item, stop)
             emit("video_prompt", prompts)
-            scene = SceneSpec(prompt=prompts["wan"], negative=prompts["wan_negative"],
+            scene = SceneSpec(prompt=prompts.get("sent", prompts["wan"]), negative=prompts["wan_negative"],
                               seed=random_seed() if item.seed is None else item.seed)
             language = item.speech_language
             job = JobSpec(id=task_id, text=item.text, scenes=[scene], wan=WAN[item.profile], output="job",
                           language=language, speech_language="ru" if language == "ru" else "a",
-                          voice=SPEECH[language]["voice"], max_motion_frames=MAX_FRAMES[item.profile])
+                          voice=(options.get("speech") or speech_metadata(language))["voice"],
+                          max_motion_frames=MAX_FRAMES[item.profile])
             tools = ToolsSpec(**self.cfg.model_dump(exclude={"staging_root", "prompt_writer_role"}))
             spec = BatchSpec(root=str(root), tools=tools, jobs=[job], asr_model=ASR_MODEL)
-            clips = self.clips(root, stop, stage, emit)
+            clips = self.clips(root, stop, stage, emit, reference)
             speech = SpeechWorker(tools, root, is_cancelled=stop.is_set, offline=True)
             pipeline = Pipeline(spec, clips=clips, worker=speech, on_stage=stage, is_cancelled=stop.is_set)
             try:
@@ -367,7 +427,7 @@ class PanelVideo:
                 raise pipeline_failure(latest[0], finished.error)
             publish_started = time.monotonic()
             stage("publish")
-            result = self.publish(task, options, finished, stage, item, prompts)
+            result = self.publish(task, options, finished, stage, item, prompts, reference)
             result["timings_s"]["publish"] = round(time.monotonic() - publish_started, 3)
             emit("video_result", result)
             stage("done", 1)
@@ -382,43 +442,80 @@ class PanelVideo:
             emit("video_error", {"code": step, "message": "Не удалось завершить этап «" + step + "»."})
         return "failed"
 
+    def first_frame(self, task_id, options):
+        snapshot = options.get("first_frame")
+        if not snapshot:
+            return None
+        try:
+            with self.media.workspace(task_id).open_file("reference.png", "rb") as stream:
+                image = stream.read(MAX_UPLOAD + 1)
+            if not 0 < len(image) <= MAX_UPLOAD or len(image) != snapshot["bytes"] or (
+                hashlib.sha256(image).hexdigest() != snapshot["sha256"]
+            ):
+                raise ValueError("Контрольная сумма не совпала")
+            return image
+        except (ValueError, OSError, ToolError) as error:
+            raise PipelineFailure("first_frame", "Первый кадр задачи отсутствует или изменился.") from error
+
     def prepare_prompt(self, item, stop):
         router = self.worker.router
         role = self.cfg.prompt_writer_role
         prompts = {"original": item.prompt, "wan": item.prompt,
                    "original_negative": item.negative, "wan_negative": item.negative}
-        for key in ("wan", "wan_negative"):
+        fields = ["wan", "wan_negative"]
+        if item.motion:
+            prompts.update(original_motion=item.motion, wan_motion=item.motion)
+            fields.append("wan_motion")
+        for key in fields:
             text = prompts[key]
             if not mostly_russian(text):
                 continue
             if not local_ollama(router) or role not in router.cfg.roles:
                 raise PipelineFailure("prepare", "Для русского описания настройте локальную роль video.prompt_writer_role.")
+            instruction = (
+                "Translate this video prompt into English. Return only the translation. "
+                "Preserve every subject, object, color, action, camera direction, framing and style. "
+                "Do not add or substitute details. Keep short prompts short."
+            )
+            if key == "wan_motion":
+                instruction = (
+                    "Translate the Russian motion instruction literally into English. "
+                    "The user message is JSON with motion to translate and scene_context in English. "
+                    "Use scene_context as a glossary only for ambiguous words or subject names. "
+                    "Translate only motion. Preserve its sentences, all subjects, directions and camera behavior. "
+                    "Add no words or details from scene_context. Return only the translation."
+                )
+                text = json.dumps({"scene_context": prompts["wan"], "motion": text}, ensure_ascii=False)
             with self.worker.gpu.model_work(cancel=stop):
                 try:
                     answer = router.chat(role, [
-                        {"role": "system", "content": (
-                            "Translate this video prompt into English. Return only the translation. "
-                            "Preserve every subject, object, color, action, camera direction, framing and style. "
-                            "Do not add or substitute details. Keep short prompts short."
-                        )}, {"role": "user", "content": text},
+                        {"role": "system", "content": instruction},
+                        {"role": "user", "content": text},
                     ], think=False, num_predict=800, keep_alive=0, max_retries=0)
                 except AgentOSError as error:
                     name = type(error).__name__
                     raise PipelineFailure("prepare", f"Ollama не подготовила запрос для Wan ({name}).") from error
             translated = answer.content.strip()
+            if translated.startswith(('"', '«')) and translated.endswith(('"', '»')):
+                translated = translated[1:-1].strip()
             if not 0 < len(translated) <= 2000 or CYRILLIC.search(translated) or re.search(
                 r"</?(?:think|analysis)\b", translated, re.IGNORECASE
             ):
                 raise PipelineFailure("prepare", "Локальная модель не вернула перевод описания на английский.")
             prompts[key] = translated
             prompts["translator"] = router.cfg.roles[role].model
+        if item.motion:
+            prompts["sent"] = "\n".join((prompts["wan"], prompts["wan_motion"]))
+            if len(prompts["sent"]) > 2000:
+                raise PipelineFailure("prepare", "Описание и движение вместе должны занимать не больше 2000 символов.")
         return prompts
 
-    def clips(self, root, stop, stage, emit):
+    def clips(self, root, stop, stage, emit, reference):
         return WanClips(self.provider(), self.worker.gpu, root / "graphs", cancel=stop,
-                        on_wait=lambda _: stage("gpu_wait"), on_event=emit, on_generation=lambda: stage("wan"))
+                        on_wait=lambda _: stage("gpu_wait"), on_event=emit, on_generation=lambda: stage("wan"),
+                        reference=reference)
 
-    def publish(self, task, options, finished, stage, item, prompts):
+    def publish(self, task, options, finished, stage, item, prompts, reference):
         task_id = task["id"]
         manifest = Path(finished.manifest)
         reject_redirects(manifest.parent)
@@ -431,7 +528,9 @@ class PanelVideo:
         generation = {"profile": item.profile, "width": clip["ширина"], "height": clip["высота"],
                       "frames": clip["кадров"], "fps": clip["fps"], "steps": clip["шагов"],
                       "seed": clip["seed"], "duration_s": float(clip["длительность"])}
-        speech = speech_metadata(item.speech_language) | {"duration_s": data["озвучка"]["seconds"]}
+        generation["mode"] = "i2v" if reference is not None else "t2v"
+        speech = (options.get("speech") or speech_metadata(item.speech_language)) | {
+            "duration_s": data["озвучка"]["seconds"]}
         export = {"width": video["width"], "height": video["height"],
                   "fps": PROFILE["fps"], "duration_s": float(probe["format"]["duration"])}
         stage_keys = {"клипы": "wan", "озвучка": "tts", "распознавание": "asr", "сборка": "assembly"}
@@ -450,6 +549,12 @@ class PanelVideo:
         }
         query = urlencode({"project_id": task["project_id"]})
         artifacts = {}
+        if reference is not None:
+            name = "first-frame.png"
+            self.managed.publish(task_id, options["windows_path"], name, reference)
+            url = f"/video/tasks/{task_id}/files/{name}?{query}"
+            artifacts["first_frame"] = {"name": name, "download_url": url + "&download=true"}
+            data["first_frame"] = options["first_frame"] | {"url": url}
         for key, (name, path) in files.items():
             stage("publish")
             if name not in VIDEO_FILES:
@@ -467,6 +572,7 @@ class PanelVideo:
             if key in {"clip", "video"}:
                 artifacts[key]["preview_url"] = url
         return {"generation": generation, "export": export, "artifacts": artifacts,
+                "first_frame": data.get("first_frame"),
                 "timings_s": timings, "speech": speech, "prompt": prompts}
 
 
@@ -477,6 +583,8 @@ class PipelineFailure(RuntimeError):
 
 
 def pipeline_failure(stage, error):
+    if error.startswith("WanReferenceError:"):
+        return PipelineFailure("wan_i2v_input", error.partition(": ")[2])
     if error.startswith("VoiceTooLong:"):
         return PipelineFailure("voice_too_long", error.partition(": ")[2])
     if stage == "wan" and re.search(r"out of memory|outofmemory|cuda oom", error, re.IGNORECASE):
@@ -525,7 +633,7 @@ def video_file(stream, name, range_header, download):
     headers["Content-Length"] = str(length)
     mime = {
         ".mp4": "video/mp4", ".webm": "video/webm", ".wav": "audio/wav",
-        ".srt": "application/x-subrip", ".json": "application/json",
+        ".srt": "application/x-subrip", ".json": "application/json", ".png": "image/png",
     }[Path(name).suffix]
 
     def chunks():
@@ -542,6 +650,19 @@ def video_file(stream, name, range_header, download):
                              headers=headers, background=BackgroundTask(stream.close))
 
 
+async def video_body(request, schema, jobs):
+    limit = jobs * (4 * ((MAX_UPLOAD + 2) // 3)) + 65_536
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > limit:
+            raise HTTPException(413, "Запрос превышает лимит загрузки первых кадров")
+        body.extend(chunk)
+    try:
+        return schema.model_validate_json(body)
+    except ValidationError as error:
+        raise HTTPException(422, error.errors(include_url=False, include_context=False, include_input=False)) from error
+
+
 def video_routes(worker, authorize):
     routes = APIRouter(prefix="/video", dependencies=[Depends(authorize)])
     video = worker.video
@@ -550,22 +671,26 @@ def video_routes(worker, authorize):
     def capabilities(project_id: str):
         checks = video.capabilities(video.project(project_id))
         speech = {
-            language: speech_metadata(language) | {"ready": all(
+            language: current_speech(language) | {"ready": all(
                 check["status"] == "ready" for check in language_checks(checks, language).values())}
             for language in SPEECH
         }
-        return {"ready": speech["en"]["ready"], "speech": speech,
+        return {"ready": speech["en"]["ready"], "speech": speech, "i2v": checks.get("i2v"),
                 "max_batch": MAX_JOBS, "profiles": PROFILES, "checks": checks}
 
     @routes.post("/tasks", status_code=201)
-    def enqueue(value: VideoStart):
-        return {"id": video.enqueue(value.project_id, [VideoInput.model_validate(
-            value.model_dump(exclude={"project_id"}))])[0]}
+    async def enqueue(request: Request):
+        value = await video_body(request, VideoStart, 1)
+        item = VideoInput.model_validate(value.model_dump(exclude={"project_id"}))
+        ids = await run_in_threadpool(video.enqueue, value.project_id, [item])
+        return {"id": ids[0]}
 
     @routes.post("/batches", status_code=201)
-    def enqueue_batch(value: VideoBatch):
+    async def enqueue_batch(request: Request):
+        value = await video_body(request, VideoBatch, MAX_JOBS)
         batch_id = uuid.uuid4().hex
-        return {"batch_id": batch_id, "ids": video.enqueue(value.project_id, value.jobs, batch_id)}
+        ids = await run_in_threadpool(video.enqueue, value.project_id, value.jobs, batch_id)
+        return {"batch_id": batch_id, "ids": ids}
 
     @routes.get("/gallery")
     def gallery(project_id: str, limit: int = Query(30, ge=1, le=100), offset: int = Query(0, ge=0)):

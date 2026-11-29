@@ -5,6 +5,7 @@ import {
   showError, state, statusLabel, toast, watchEvents,
 } from './panel.js';
 import {confirmAction} from './dialog.js';
+import {readReference, referenceZone} from './image.js';
 import {openSystem} from './system.js';
 
 /** Этапы видеозадачи из контракта. */
@@ -33,7 +34,7 @@ let gallery = [], galleryError = '', galleryLoading = false;
 let selected = null, task = null, taskError = '';
 let batch = null, batchTasks = [], batchError = '';
 let submitting = false, batchSubmitting = false, cancelling = false;
-let jobRows = [];
+let jobRows = [], nextRow = 0;
 let tab = 'Генерация видео';
 const watchers = new Map();
 let preview = {id: null, url: null, name: ''};
@@ -131,6 +132,7 @@ function publishContext() {
   emit('video-context', {
     profile: profile ? {id: profile.id, width: profile.width, height: profile.height, frames: profile.frames,
       fps: profile.fps, steps: profile.steps, export_width: profile.export_width, export_height: profile.export_height} : null,
+    mode: result ? generation?.mode || 't2v' : task?.video?.mode || (ui.reference?.file ? 'i2v' : 't2v'),
     speech: result?.speech || (tab !== 'Галерея' && task?.video?.speech)
       || (result && ENGLISH_SPEECH) || caps?.speech?.[ui.language?.value || 'en'] || ENGLISH_SPEECH,
     durations: result ? {wan: generation?.duration_s, speech: result.speech?.duration_s,
@@ -337,14 +339,38 @@ function currentProfile() {
   return profiles.find(item => item.id === ui.profile?.value) || profiles[0] || null;
 }
 
-function fillProfiles() {
+function fillProfiles(select = ui.profile) {
   const profiles = caps?.profiles || [];
-  const previous = ui.profile.value;
-  ui.profile.replaceChildren(...profiles.map(item => el('option', {value: item.id,
+  const previous = select.value;
+  select.replaceChildren(...profiles.map(item => el('option', {value: item.id,
     text: item.id + ' · ' + item.width + '×' + item.height + ' · ' + item.frames
       + (item.max_frames && item.max_frames !== item.frames ? '–' + item.max_frames : '') + ' кадров'})));
-  if (profiles.some(item => item.id === previous)) ui.profile.value = previous;
-  ui.profile.disabled = profiles.length < 2;
+  if (profiles.some(item => item.id === previous)) select.value = previous;
+  select.disabled = profiles.length < 2;
+}
+
+function firstFrameFields(fields, id) {
+  fields.reference = referenceZone(id, 'Первый кадр для режима «Из изображения»');
+  fields.motion = el('textarea', {id: id + '-motion', class: 'short', maxlength: '1000',
+    placeholder: 'Кораблик плывёт вправо. Камера неподвижна.'});
+  const motion = el('label', {class: 'field', for: fields.motion.id, hidden: true},
+    el('span', {text: 'Движение и камера'}), fields.motion);
+  fields.reference.node.addEventListener('agentos-reference', () => {
+    motion.hidden = !fields.reference.file;
+    if (!fields.reference.file) fields.motion.value = '';
+    publishContext();
+  });
+  return el('div', {class: 'stack'}, fields.reference.node, motion);
+}
+
+function updateReference(fields) {
+  fields.reference?.setEnabled(caps?.i2v?.status === 'ready',
+    caps?.i2v?.message || 'Первый кадр недоступен до проверки среды.');
+}
+
+function languageSelect(id, onchange) {
+  return el('select', {id, onchange}, Object.entries(LANGUAGES).map(
+    ([value, text]) => el('option', {value, text})));
 }
 
 function buildForm() {
@@ -352,11 +378,11 @@ function buildForm() {
     placeholder: 'Slow pan across a pottery studio, morning light'});
   ui.text = el('textarea', {id: 'video-text', maxlength: String(LIMITS.text), required: true,
     placeholder: 'A quiet morning at the pottery studio.'});
-  ui.language = el('select', {id: 'video-language', onchange: () => {
+  ui.language = languageSelect('video-language', () => {
     ui.text.placeholder = ui.language.value === 'ru' ? 'Тихое утро в мастерской.' : 'A quiet morning at the pottery studio.';
     updateSubmit();
     publishContext();
-  }}, Object.entries(LANGUAGES).map(([value, text]) => el('option', {value, text})));
+  });
   ui.negative = el('textarea', {id: 'video-negative', class: 'short', maxlength: String(LIMITS.negative),
     placeholder: 'blurry, text, watermark'});
   ui.seed = el('input', {id: 'video-seed', type: 'number', min: '0', max: '9007199254740991', placeholder: 'случайный'});
@@ -365,7 +391,7 @@ function buildForm() {
   ui.reason = el('div', {class: 'v3-video-reason', role: 'status', 'aria-live': 'polite'});
   ui.form = el('form', {class: 'card form-card', 'aria-labelledby': 'video-form-title', onsubmit: submit},
     el('h2', {class: 'card-title', id: 'video-form-title', text: 'Новый ролик'}),
-    note('Сервер собирает вертикальный MP4 1080×1920 из одной сцены T2V: клип Wan, озвучка, субтитры и сборка. '
+    note('Сервер собирает вертикальный MP4 1080×1920 из одной сцены Wan: клип, озвучка, субтитры и сборка. '
       + 'На выходе готовый ролик video.mp4 и исходный клип сцены.'),
     el('label', {class: 'field', for: 'video-prompt'},
       el('span', {class: 'field-label', text: 'Сцена для Wan (русский или английский, 1–2000 символов)'}), ui.prompt),
@@ -377,7 +403,8 @@ function buildForm() {
       el('div', {class: 'stack'},
         el('label', {class: 'field', for: 'video-profile'}, el('span', {text: 'Профиль'}), ui.profile),
         el('label', {class: 'field', for: 'video-negative'}, el('span', {text: 'Что исключить (negative)'}), ui.negative),
-        el('label', {class: 'field', for: 'video-seed'}, el('span', {text: 'Seed'}), ui.seed))),
+        el('label', {class: 'field', for: 'video-seed'}, el('span', {text: 'Seed'}), ui.seed),
+        firstFrameFields(ui, 'video-first-frame'))),
     el('div', {class: 'submit-row'}, ui.submit, el('span', {class: 'hint', text: 'Один ролик занимает GPU целиком'})),
     ui.reason);
 }
@@ -387,23 +414,28 @@ function updateSubmit() {
   ui.submit.disabled = submitting || !ready;
   ui.submit.textContent = submitting ? 'Отправляем…' : 'Собрать ролик';
   if (ui.batchSubmit) {
-    ui.batchSubmit.disabled = batchSubmitting || !state.projectId || !languageReady('en');
+    const languages = Array.from(new Set(jobRows.map(row => row.fields.language.value)));
+    const ready = languages.every(languageReady) && Boolean(state.projectId);
+    ui.batchSubmit.disabled = batchSubmitting || !ready;
     ui.batchSubmit.textContent = batchSubmitting ? 'Отправляем…' : 'Запустить пакет';
+    ui.batchReason.replaceChildren(...reasonNodes(languages, ready));
   }
   ui.reason.replaceChildren(...reasonNodes());
+  updateReference(ui);
 }
 
 /** Конкретная серверная причина рядом с кнопкой запуска. */
-function reasonNodes() {
+function reasonNodes(languages = [ui.language?.value], ready = videoReady()) {
   if (!state.connected) return [note('Нет связи с панелью: отправка недоступна.')];
   if (!state.projectId) return [note('Выберите проект: видеозадача требует проектного контекста.')];
   if (capsError) return [el('p', {class: 'hint', role: 'alert', text: capsError}), recheckRow()];
   if (capsLoading && !caps) return [note('Проверяем среду…')];
-  const blocking = blockingChecks(caps, ui.language?.value);
+  const blocking = [...new Map(languages.flatMap(language => blockingChecks(caps, language))
+    .map(check => [check.id, check])).values()];
   if (!caps) return [note('Проверки среды ещё не получены.')];
-  if (!blocking.length && videoReady()) return [note('Проверки среды пройдены.')];
+  if (!blocking.length && ready) return [note('Проверки среды пройдены.')];
   return [
-    el('p', {class: 'hint', role: 'alert', text: videoReady()
+    el('p', {class: 'hint', role: 'alert', text: ready
       ? 'Сервер считает среду готовой, но часть проверок не подтверждена:'
       : 'Отправка недоступна: сервер не подтвердил обязательные зависимости.'}),
     el('ul', {class: 'v3-rows'}, blocking.map(item => el('li', {},
@@ -442,8 +474,9 @@ function collectJob(fields) {
   if (seed !== null && (!Number.isInteger(seed) || seed < 0 || seed > 9007199254740991)) {
     fields.seed.focus(); toast('Seed — целое число от 0 до 9007199254740991', 'error'); return null;
   }
-  const profile = currentProfile();
-  return {profile: profile ? profile.id : undefined, prompt, negative, text, speech_language,
+  const selectedProfile = fields.profile?.value || currentProfile()?.id;
+  const motion = fields.reference?.file ? fields.motion.value.trim() : '';
+  return {profile: selectedProfile, prompt, negative, text, speech_language, ...(motion ? {motion} : {}),
     ...(seed === null ? {} : {seed})};
 }
 
@@ -456,6 +489,9 @@ async function submit(event) {
   submitting = true;
   updateSubmit();
   try {
+    const frame = await readReference(ui.reference);
+    if (version !== projectVersion) return;
+    if (frame.reference) job.first_frame = {data: frame.reference, mime: frame.mime};
     const created = await postJson('/video/tasks', {project_id: project, ...job});
     if (project !== state.projectId || version !== projectVersion) return;
     selectTask(created.id);
@@ -613,7 +649,8 @@ function renderStudio() {
 
 /* ---------- Экран «Пакетное производство» ---------- */
 
-function makeJobRow(index) {
+function makeJobRow() {
+  const index = nextRow++;
   const fields = {
     prompt: el('textarea', {id: 'video-batch-prompt-' + index, maxlength: String(LIMITS.prompt),
       placeholder: 'Slow pan across a pottery studio'}),
@@ -623,41 +660,61 @@ function makeJobRow(index) {
     seed: el('input', {id: 'video-batch-seed-' + index, type: 'number', min: '0', max: '9007199254740991',
       placeholder: 'случайный'}),
   };
-  return {fields};
+  fields.language = languageSelect('video-batch-language-' + index, updateSubmit);
+  fields.profile = el('select', {id: 'video-batch-profile-' + index});
+  return {fields, firstFrame: firstFrameFields(fields, 'video-batch-frame-' + index)};
 }
 
 function jobCard(row, index) {
   const {fields} = row;
+  fillProfiles(fields.profile);
+  updateReference(fields);
   return el('section', {class: 'card v3-batch-row'},
     el('div', {class: 'card-head'},
       el('h3', {class: 'card-title', text: 'Задание ' + (index + 1)}),
       el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Убрать',
         disabled: jobRows.length < 2 || batchSubmitting,
-        onclick: () => { jobRows.splice(index, 1); renderBatch(); }})),
+        onclick: () => { fields.reference.clear(); jobRows.splice(index, 1); renderBatch(); }})),
     el('label', {class: 'field', for: fields.prompt.id},
       el('span', {class: 'field-label', text: 'Сцена для Wan'}), fields.prompt),
     el('label', {class: 'field', for: fields.text.id},
-      el('span', {class: 'field-label', text: 'Текст озвучки на английском'}), fields.text),
+      el('span', {class: 'field-label', text: 'Текст озвучки'}), fields.text),
+    el('label', {class: 'field', for: fields.language.id},
+      el('span', {class: 'field-label', text: 'Язык озвучки'}), fields.language),
     el('details', {class: 'more'}, el('summary', {text: 'Дополнительно'}),
       el('div', {class: 'stack'},
         el('label', {class: 'field', for: fields.negative.id}, el('span', {text: 'Что исключить'}), fields.negative),
-        el('label', {class: 'field', for: fields.seed.id}, el('span', {text: 'Seed'}), fields.seed))));
+        el('label', {class: 'field', for: fields.seed.id}, el('span', {text: 'Seed'}), fields.seed),
+        el('label', {class: 'field', for: fields.profile.id}, el('span', {text: 'Профиль'}), fields.profile),
+        row.firstFrame)));
 }
 
 async function submitBatch(event) {
   event.preventDefault();
-  if (batchSubmitting || !state.projectId || !languageReady('en')) return;
+  if (batchSubmitting || !state.projectId) return;
   const project = state.projectId, version = projectVersion;
   const jobs = [];
+  const attachments = [];
   for (const row of jobRows) {
     const job = collectJob(row.fields);
     if (!job) return;
+    if (!languageReady(job.speech_language)) {
+      const problem = blockingChecks(caps, job.speech_language)[0];
+      toast(problem?.message || 'Выбранный голос недоступен.', 'error');
+      return;
+    }
     jobs.push(job);
+    attachments.push({file: row.fields.reference.file});
   }
   if (!jobs.length || jobs.length > maxBatch) { toast('Пакет принимает от 1 до ' + maxBatch + ' заданий', 'error'); return; }
   batchSubmitting = true;
   updateSubmit();
   try {
+    for (const [index, attachment] of attachments.entries()) {
+      const frame = await readReference(attachment);
+      if (frame.reference) jobs[index].first_frame = {data: frame.reference, mime: frame.mime};
+    }
+    if (version !== projectVersion) return;
     const created = await postJson('/video/batches', {project_id: project, jobs});
     if (project !== state.projectId || version !== projectVersion) return;
     for (const id of batch?.ids || []) {
@@ -696,7 +753,7 @@ function batchTaskCard(item, index) {
 
 function renderBatch() {
   if (!ui.body) return;
-  if (!jobRows.length) jobRows = [makeJobRow(0)];
+  if (!jobRows.length) jobRows = [makeJobRow()];
   updateSubmit();
   const form = el('form', {class: 'card form-card', 'aria-labelledby': 'video-batch-title', onsubmit: submitBatch},
     el('h2', {class: 'card-title', id: 'video-batch-title', text: 'Пакет заданий'}),
@@ -706,7 +763,7 @@ function renderBatch() {
     el('div', {class: 'actions'},
       el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Добавить задание',
         disabled: jobRows.length >= maxBatch || batchSubmitting,
-        onclick: () => { jobRows.push(makeJobRow(jobRows.length)); renderBatch(); }}),
+        onclick: () => { jobRows.push(makeJobRow()); renderBatch(); }}),
       ui.batchSubmit),
     ui.batchReason);
   const active = batchTasks.filter(item => ACTIVE.includes(item.status)).length;
@@ -826,9 +883,11 @@ export function resetVideoProject() {
   gallery = []; galleryError = ''; galleryLoading = false;
   task = null; taskError = ''; selected = null;
   batch = null; batchTasks = []; batchError = '';
-  jobRows = [makeJobRow(0)];
+  for (const row of jobRows) row.fields.reference.clear();
+  jobRows = [makeJobRow()];
   if (ui.form) {
     for (const field of [ui.prompt, ui.text, ui.negative, ui.seed]) field.value = '';
+    ui.reference.clear();
   }
   signatures.clear();
   taskVersions.clear();

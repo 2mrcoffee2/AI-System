@@ -9,7 +9,12 @@ from uuid import uuid4
 
 import pytest
 
-from agentos.comfy_video import VideoOptions, WanSubmissionUnknown, WanVideoProvider
+from agentos.comfy_video import (
+    VideoOptions,
+    WanReferenceError,
+    WanSubmissionUnknown,
+    WanVideoProvider,
+)
 from agentos.config import ComfyUICfg
 
 CLIP = b"\x00\x00\x00\x18ftypmp42" + b"video" * 8
@@ -19,7 +24,8 @@ CLIP = b"\x00\x00\x00\x18ftypmp42" + b"video" * 8
 def server():
     state = SimpleNamespace(calls=[], body=None, identifier=str(uuid4()), finish=True,
                             offline=False, bad_path=False, missing_node=False, empty=False,
-                            queued=False, deleted=False, dynamic=False, ambiguous=False, lost=False)
+                            queued=False, deleted=False, dynamic=False, ambiguous=False, lost=False,
+                            i2v=False, upload_name=None)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -54,6 +60,12 @@ def server():
                 format_spec = ["COMFY_DYNAMICCOMBO_V3", {}] if state.dynamic else ["COMBO", {}]
                 self.respond({} if state.missing_node else
                              {"SaveVideo": {"input": {"required": {"format": format_spec}}}})
+            elif self.path == "/object_info/LoadImage":
+                self.respond({"LoadImage": {}} if state.i2v else {})
+            elif self.path == "/object_info/Wan22ImageToVideoLatent":
+                self.respond({"Wan22ImageToVideoLatent": {"input": {
+                    "optional": {"start_image": ["IMAGE"]} if state.i2v else {},
+                }}})
             elif self.path.startswith("/history/"):
                 if not state.finish:
                     self.respond({})
@@ -80,7 +92,13 @@ def server():
         def do_POST(self):
             state.calls.append(("POST", self.path.split("?")[0]))
             size = int(self.headers.get("Content-Length") or 0)
-            payload = json.loads(self.rfile.read(size) or b"{}")
+            raw = self.rfile.read(size)
+            if self.path == "/upload/image":
+                name = raw.partition(b'filename="')[2].split(b'"', 1)[0].decode()
+                state.upload_name = name
+                self.respond({"name": name, "type": "input", "subfolder": ""})
+                return
+            payload = json.loads(raw or b"{}")
             if self.path == "/prompt":
                 state.body = payload
                 self.respond({} if state.ambiguous else {"prompt_id": state.identifier})
@@ -134,6 +152,23 @@ def test_generate_clip_returns_file_and_prompt_id():
     assert clip.seed == 11 and clip.synthetic is False
     assert graph["3"]["inputs"]["seed"] == 11
     assert state.calls.count(("POST", "/prompt")) == 1
+
+
+@pytest.mark.parametrize("supported", [False, True])
+def test_i2v_upload_only_when_start_image_is_supported(supported):
+    with server() as state:
+        state.i2v = supported
+        args = ("scene", "", VideoOptions(seed=11), threading.Event(), lambda *_: None)
+        if not supported:
+            with pytest.raises(WanReferenceError, match="start_image"):
+                provider(state).generate_clip(*args, reference=b"png")
+            assert ("POST", "/prompt") not in state.calls
+            assert state.upload_name is None
+        else:
+            _, _, graph = provider(state).generate_clip(*args, reference=b"png")
+            assert graph["55"]["inputs"]["start_image"] == ["59", 0]
+            assert graph["59"]["inputs"]["image"] == state.upload_name
+            assert state.calls.index(("POST", "/upload/image")) < state.calls.index(("POST", "/prompt"))
 
 
 def test_missing_weights_rejected_before_submission():

@@ -1,12 +1,11 @@
 """Контракт видео-выхода ComfyUI (Wan 2.2 TI2V-5B) поверх локального транспорта.
 
 Транспорт, проверка адреса, разбор JSON и отмена конкретного `prompt_id`
-переиспользуются из :mod:`agentos.comfyui`. Здесь описан только граф
-текст-в-видео и приём видеофайла: у изображений и видео разные узлы
+переиспользуются из :mod:`agentos.comfyui`. Здесь описан граф
+TI2V-5B и приём видеофайла: у изображений и видео разные узлы
 сохранения и разные выходы истории.
 
-Граф фиксированный. Данные человека попадают только в значения входов,
-узлы не добавляются.
+Данные человека попадают только в значения входов фиксированных узлов.
 """
 
 from __future__ import annotations
@@ -63,6 +62,10 @@ class WanSubmissionUnknown(RuntimeError):
     """ComfyUI мог принять граф, поэтому его нельзя отправить повторно."""
 
 
+class WanReferenceError(RuntimeError):
+    """ComfyUI не подтвердил первый кадр."""
+
+
 class WanVideoProvider:
     """Текст-в-видео на локальном ComfyUI. Генерация одного клипа за вызов."""
 
@@ -87,7 +90,7 @@ class WanVideoProvider:
                 if include_graph:
                     names.update(node["class_type"] for node in self.workflow("", "", VideoOptions(), "").values())
                 metadata = {}
-                for name in sorted(names):
+                for name in sorted(names | ({"LoadImage"} if include_graph else set())):
                     try:
                         metadata.update(self.transport.json(client, "GET", "/object_info/" + name))
                     except (httpx.HTTPError, RuntimeError, ValueError):
@@ -101,6 +104,7 @@ class WanVideoProvider:
                 "save_video": "SaveVideo" in metadata,
                 "weights_known": {"UNETLoader", "CLIPLoader", "VAELoader"} <= metadata.keys(),
                 "missing_nodes": sorted(names - metadata.keys()),
+                "i2v": self.supports_reference(metadata),
                 "version": str(stats.get("system", {}).get("comfyui_version", ""))[:32],
                 "message": "",
             }
@@ -132,9 +136,9 @@ class WanVideoProvider:
     # ---------- граф ----------
 
     @staticmethod
-    def workflow(prompt: str, negative: str, options: VideoOptions, prefix: str) -> dict:
+    def workflow(prompt: str, negative: str, options: VideoOptions, prefix: str, first_frame: str = "") -> dict:
         """Фиксированный граф TI2V-5B: тот же состав узлов, что в локальном шаблоне."""
-        return {
+        graph = {
             "37": {"class_type": "UNETLoader", "inputs": {
                 "unet_name": options.diffusion_model, "weight_dtype": "default"}},
             "38": {"class_type": "CLIPLoader", "inputs": {
@@ -157,6 +161,35 @@ class WanVideoProvider:
             "58": {"class_type": "SaveVideo", "inputs": {
                 "filename_prefix": prefix, "format": "auto", "codec": "auto", "video": ["57", 0]}},
         }
+        if first_frame:
+            graph["59"] = {"class_type": "LoadImage", "inputs": {"image": first_frame}}
+            graph["55"]["inputs"]["start_image"] = ["59", 0]
+        return graph
+
+    @staticmethod
+    def supports_reference(metadata):
+        latent = metadata.get("Wan22ImageToVideoLatent", {}).get("input", {}).get("optional", {})
+        return "LoadImage" in metadata and "start_image" in latent
+
+    def upload_reference(self, client, prefix, reference):
+        name = prefix + ".png"
+        try:
+            metadata = {}
+            for node in ("LoadImage", "Wan22ImageToVideoLatent"):
+                metadata.update(self.transport.json(client, "GET", "/object_info/" + node))
+            if not self.supports_reference(metadata):
+                raise WanReferenceError("ComfyUI не поддерживает LoadImage → start_image.")
+            response = client.post("/upload/image", files={"image": (name, reference, "image/png")},
+                                   data={"type": "input", "overwrite": "false"})
+            response.raise_for_status()
+            saved = response.json()
+            if (saved.get("name"), saved.get("type"), saved.get("subfolder", "")) != (name, "input", ""):
+                raise WanReferenceError("ComfyUI не подтвердил имя загруженного первого кадра.")
+        except WanReferenceError:
+            raise
+        except (httpx.HTTPError, RuntimeError, ValueError, TypeError, AttributeError) as error:
+            raise WanReferenceError("ComfyUI не принял PNG первого кадра через /upload/image.") from error
+        return name
 
     @staticmethod
     def save_node(graph: dict) -> str:
@@ -237,14 +270,17 @@ class WanVideoProvider:
                     return clip
             cancel.wait(self.poll_s)
 
-    def generate_clip(self, prompt: str, negative: str, options: VideoOptions, cancel, emit):
+    def generate_clip(self, prompt: str, negative: str, options: VideoOptions, cancel, emit, *, reference=None):
         """Отправить один граф и вернуть байты клипа, его имя, prompt_id и сам граф."""
         selected = self.validate(VideoOptions.model_validate(options))
         prefix = "agentos_video_" + secrets.token_hex(12)
-        graph = self.workflow(prompt, negative, selected, prefix)
-        save = self.save_node(graph)
         client_id = secrets.token_hex(16)
         with self.transport.client() as client:
+            if cancel.is_set():
+                raise ImageCancelled()
+            first_frame = self.upload_reference(client, prefix, reference) if reference is not None else ""
+            graph = self.workflow(prompt, negative, selected, prefix, first_frame)
+            save = self.save_node(graph)
             info = self.transport.json(client, "GET", "/object_info/SaveVideo")
             format_spec = info.get("SaveVideo", {}).get("input", {}).get("required", {}).get("format", [])
             if format_spec and format_spec[0] == "COMFY_DYNAMICCOMBO_V3":

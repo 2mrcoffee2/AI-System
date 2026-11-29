@@ -14,8 +14,9 @@
   "ready": false,
   "speech": {
     "en": {"language": "en", "provider": "kokoro", "voice": "af_heart", "ready": false},
-    "ru": {"language": "ru", "provider": "silero", "voice": "xenia", "ready": false}
+    "ru": {"language": "ru", "provider": "silero", "voice": "ru_ekaterina", "model": "v5_cis_base_nostress", "license": "MIT", "ready": false}
   },
+  "i2v": {"status": "unavailable", "message": "Для I2V нужен LoadImage и вход start_image в Wan22ImageToVideoLatent"},
   "max_batch": 3,
   "profiles": [{
     "id": "wan-vertical-short", "width": 448, "height": 800,
@@ -33,6 +34,8 @@
 `unknown`. Проверка смотрит метаданные и локальные зависимости без запуска
 генерации или скачивания моделей. Для совместимости верхнее поле `ready`
 соответствует `speech.en.ready`. Готовность русского голоса проверяется отдельно.
+Первый кадр имеет отдельную диагностику `i2v`. Недоступность этой возможности
+оставляет генерацию из текста доступной.
 
 ## Серверная конфигурация
 
@@ -70,11 +73,21 @@ video:
 Для `worker_kind: native` используйте нативные пути. Пустой `staging_root`
 означает каталог `video-work` рядом с рабочей БД. Windows-процессу нужен
 каталог на смонтированном Windows-диске. Озвучка и ASR работают с локальным
-кэшем с отключённой загрузкой весов. Английский использует Kokoro `af_heart`.
-Для русского установите PyTorch, SciPy и num2words в окружении `worker_python` и
-положите доверенный пакет Silero v5 под именем `silero/v5_ru.pt` внутри
-`video.hf_home`. Голос `xenia` выполняется на CPU. Пакет `v5_ru.pt` предназначен
-для некоммерческого использования по [лицензии Silero](https://github.com/snakers4/silero-models/blob/master/LICENSE).
+кэшем с отключённой загрузкой весов. Английский использует Kokoro v1.0
+`af_heart` на CPU. Проверена сборка [Kokoro 0.9.4](https://github.com/hexgrad/kokoro/blob/main/LICENSE)
+с [весами](https://huggingface.co/hexgrad/Kokoro-82M/tree/f3ff3571791e39611d31c381e3a41a3af07b4987)
+и [af_heart](https://huggingface.co/hexgrad/Kokoro-82M/blob/f3ff3571791e39611d31c381e3a41a3af07b4987/voices/af_heart.pt).
+Код Kokoro и указанная сборка модели опубликованы под Apache-2.0.
+Контрольная сумма голоса `af_heart.pt` начинается с `0ab5709b` и совпадает
+с [каталогом голосов](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md).
+Для русского установите PyTorch, num2words и [Silero Stress 1.5](https://github.com/snakers4/silero-stress/blob/master/LICENSE)
+в окружении `worker_python`. Положите официальный
+[`v5_cis_base_nostress.pt`](https://models.silero.ai/models/tts/ru/v5_cis_base_nostress.pt)
+в каталог `silero` внутри `video.hf_home`. Проверяется SHA-256
+`0405777e332906f0644e08a680f7cfdc2137ea864090079c1fdd30a43c1b8761`.
+Пакет включает `ru_ekaterina` и выпущен под [Silero CIS MIT](https://github.com/snakers4/silero-models/blob/master/LICENSE_CIS).
+Прежние задачи сохраняют фактический голос `xenia` из `v5_ru.pt` с
+[некоммерческой лицензией](https://github.com/snakers4/silero-models/blob/master/LICENSE).
 Временные файлы и API-граф лежат в
 отдельной папке для каждого ID. Проверенные файлы публикуются через
 `managed_media` в каталог `video` проекта с уникальными именами. SQLite
@@ -82,7 +95,7 @@ video:
 
 ## Постановка
 
-Кнопка «Собрать ролик». Одна сцена T2V с обязательной озвучкой. Русское описание
+Кнопка «Собрать ролик». Одна сцена Wan с обязательной озвучкой. Русское описание
 подготавливает роль `video.prompt_writer_role` локальной Ollama (по умолчанию
 `fast`). Английское описание передаётся
 в Wan без обработки. Язык описания и язык реплики задаются независимо.
@@ -97,6 +110,12 @@ video:
 `prompt` — 1–2000 символов, `text` — 1–4000, `negative` — до 2000 и по
 умолчанию пуст, `seed` — целое 0–9007199254740991, необязателен.
 `speech_language` принимает `ru` или `en` (значение по умолчанию).
+Для I2V добавьте `first_frame: {"mime":"image/png","data":"<base64>"}`.
+Принимается PNG или JPEG до 2 МБ и 8 мегапикселей. Первому кадру назначается
+снимок внутри задачи выбранного проекта. Пользовательские пути не принимаются.
+Необязательное поле `motion` до 1000 символов отдельно хранит инструкцию
+о движении и камере. После перевода поля объединяются в текстовый вход Wan.
+Без первого кадра сохраняется T2V.
 Обязательные строки проверяются после удаления крайних пробелов.
 HTTP 201, `{"id":"task-id"}`. При недоступной среде HTTP 503 с `detail`,
 при неверных параметрах 422.
@@ -146,6 +165,7 @@ HTTP 201, `{"batch_id":"batch-id","ids":["task-id"]}` в порядке элем
 
 В каталоге проекта `video` также сохраняются озвучка `voice.wav` и субтитры
 `subtitles.srt`. Их ссылки передаются в `artifacts.voice` и `artifacts.subtitles`.
+Для I2V добавляется `artifacts.first_frame`, SHA-256 снимка и `generation.mode`.
 
 Суффикс исходного клипа может быть `.webm`; используйте полученные URL.
 Для воспроизведения используйте штатный запрос с токеном, Blob и URL.createObjectURL.

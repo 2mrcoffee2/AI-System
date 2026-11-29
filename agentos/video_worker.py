@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -30,6 +31,17 @@ from pathlib import Path
 
 SAMPLE_RATE = 24000
 ASR_RATE = 16000
+SILERO_CIS_FILE = "v5_cis_base_nostress.pt"
+SILERO_CIS_SHA256 = "0405777e332906f0644e08a680f7cfdc2137ea864090079c1fdd30a43c1b8761"
+SILERO_CIS_VOICE = "ru_ekaterina"
+
+
+def silero_cis_verified(path):
+    try:
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest() == SILERO_CIS_SHA256
+    except OSError:
+        return False
 
 
 def timestamp(seconds: float) -> str:
@@ -129,6 +141,7 @@ class Worker:
     def __init__(self) -> None:
         self._speech = {}
         self._silero = {}
+        self._accentor = None
         self._transcribers = {}
         self._pyav = None
 
@@ -151,10 +164,12 @@ class Worker:
         output = Path(request["output"])
         output.parent.mkdir(parents=True, exist_ok=True)
         if request.get("language") == "ru":
-            model, load_s = self.silero()
+            voice = request["voice"]
+            cis = voice == SILERO_CIS_VOICE
+            model, load_s = self.silero(cis)
             start = time.monotonic()
-            chunks = [model.apply_tts(text=part, speaker=request["voice"], sample_rate=SAMPLE_RATE,
-                                      put_accent=True, put_yo=True)
+            chunks = [model.apply_tts(text=self.accent(part) if cis else part, speaker=voice,
+                                      sample_rate=SAMPLE_RATE, put_accent=not cis, put_yo=not cis)
                       for part in textwrap.wrap(russian_speech_text(text), width=700, break_long_words=False)]
         else:
             pipeline, load_s = self.speech(str(request.get("language", "a")))
@@ -167,17 +182,26 @@ class Worker:
         return {"seconds": len(audio) / SAMPLE_RATE, "chunks": len(chunks),
                 "load_s": load_s, "synthesis_s": time.monotonic() - start}
 
-    def silero(self):
-        if not self._silero:
+    def silero(self, cis=False):
+        if cis not in self._silero:
             import torch
 
             start = time.monotonic()
-            path = Path(os.environ["HF_HOME"]) / "silero" / "v5_ru.pt"
+            path = Path(os.environ["HF_HOME"]) / "silero" / (SILERO_CIS_FILE if cis else "v5_ru.pt")
+            if cis and not silero_cis_verified(path):
+                raise ValueError("Silero CIS: отсутствуют проверенные веса для ru_ekaterina")
             torch.set_num_threads(min(4, os.cpu_count() or 1))
             model = torch.package.PackageImporter(str(path)).load_pickle("tts_models", "model")
             model.to(torch.device("cpu"))
-            self._silero = (model, time.monotonic() - start)
-        return self._silero
+            self._silero[cis] = (model, time.monotonic() - start)
+        return self._silero[cis]
+
+    def accent(self, text):
+        if self._accentor is None:
+            from silero_stress import load_accentor
+
+            self._accentor = load_accentor()
+        return self._accentor(text)
 
     # ---------- распознавание ----------
 

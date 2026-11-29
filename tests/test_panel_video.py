@@ -1,10 +1,14 @@
 """Проверки видеоочереди и проектных границ панели."""
 
+import base64
+import json
+from io import BytesIO
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from agentos.config import Config
 from agentos.panel import create_app
@@ -73,7 +77,8 @@ def test_published_mp4_range_download_and_project_isolation(tmp_path, monkeypatc
     assert client.get(path.replace("video.mp4", "manifest.json") + "?project_id=one", headers=AUTH).status_code == 404
     assert client.get("/video/gallery?project_id=one", headers=AUTH).json()["items"][0]["id"] == task
     old_result = client.get(f"/tasks/{task}?project_id=one", headers=AUTH).json()["video"]
-    assert old_result["speech"] == {"language": "en", "provider": "kokoro", "voice": "af_heart"}
+    assert old_result["speech"]["voice"] == "af_heart"
+    assert old_result["speech"]["license"] == "Apache-2.0"
 
 
 def test_interruption_preserves_wan_identifier_and_does_not_requeue(tmp_path, monkeypatch):
@@ -135,7 +140,7 @@ def test_audio_and_subtitles_are_published_for_each_task(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("prompt", ["Красная лодка на волнах", "A red boat on the waves by озеро."])
 @pytest.mark.parametrize(("language", "text", "voice"), [
-    ("ru", "Ёж идёт домой. В 7 ч. зажгли свет.", "xenia"),
+    ("ru", "Ёж идёт домой. В 7 ч. зажгли свет.", "ru_ekaterina"),
     ("en", "Meet Оля at 7, please!", "af_heart"),
 ])
 def test_scene_language_is_independent_of_voice(tmp_path, monkeypatch, prompt, language, text, voice):
@@ -188,3 +193,61 @@ def test_prepare_keeps_english_scene_and_uses_local_translation_for_russian(tmp_
         "original_negative": "", "wan_negative": "", "translator": "test",
     }
     assert calls == [("fast", russian.prompt, 0)]
+
+
+def test_historical_russian_keeps_legacy_voice(tmp_path, monkeypatch):
+    worker, client = setup(tmp_path, monkeypatch)
+    task_id = worker.enqueue("scene", "", "one", "video", {"input": {"speech_language": "ru"}})
+    status = client.get(f"/tasks/{task_id}?project_id=one", headers=AUTH).json()["video"]
+    assert status["speech"]["voice"] == "xenia" and status["mode"] == "t2v"
+
+
+def test_russian_motion_translation_carries_scene_context(tmp_path, monkeypatch):
+    from agentos.panel_video import VideoInput
+
+    worker, _ = setup(tmp_path, monkeypatch)
+    worker.router.cfg.roles["fast"] = worker.router.cfg.roles["coder"]
+    item = VideoInput.model_validate({**INPUT, "prompt": "A ceramic cup.", "motion": "Пар поднимается."})
+
+    def translate(role, messages, **_):
+        assert "Translate only motion" in messages[0]["content"]
+        assert json.loads(messages[-1]["content"]) == {
+            "scene_context": item.prompt, "motion": item.motion,
+        }
+        return SimpleNamespace(content="Steam rises.")
+
+    monkeypatch.setattr(worker.router, "chat", translate, raising=False)
+    prompt = worker.video.prepare_prompt(item, None)
+    assert prompt["original_motion"] == item.motion
+    assert prompt["sent"] == "A ceramic cup.\nSteam rises."
+
+
+def test_i2v_snapshot_and_project_scope(tmp_path, monkeypatch):
+    worker, client = setup(tmp_path, monkeypatch)
+    body = {**INPUT, "project_id": "one", "motion": "The boat moves to the right."}
+    png = BytesIO()
+    Image.new("RGB", (32, 32), "blue").save(png, "PNG")
+    body["first_frame"] = {"data": base64.b64encode(png.getvalue()).decode(), "mime": "image/png"}
+    assert client.post("/video/tasks", json=body, headers=AUTH).status_code == 503
+    assert client.post("/video/tasks", json={**INPUT, "project_id": "one"}, headers=AUTH).status_code == 201
+    monkeypatch.setattr(worker.video, "capabilities", lambda _: {"i2v": {"status": "ready", "message": "Да"}})
+    invalid = body | {"first_frame": {"path": "../secret.png"}}
+    assert client.post("/video/tasks", json=invalid, headers=AUTH).status_code == 422
+    mismatch = body | {"first_frame": body["first_frame"] | {"mime": "image/jpeg"}}
+    assert client.post("/video/tasks", json=mismatch, headers=AUTH).status_code == 422
+    created = client.post("/video/tasks", json=body, headers=AUTH)
+    assert created.status_code == 201
+    tid = created.json()["id"]
+    assert client.get(f"/tasks/{tid}?project_id=two", headers=AUTH).status_code == 404
+    status = client.get(f"/tasks/{tid}?project_id=one", headers=AUTH).json()["video"]
+    assert status["mode"] == "i2v"
+    with worker.store.connection() as db:
+        options = json.loads(db.execute("SELECT options FROM panel_jobs WHERE task_id=?", (tid,)).fetchone()[0])
+    assert options["input"]["motion"] == body["motion"]
+    assert "first_frame" not in options["input"] and options["has_reference"]
+    assert worker.video.first_frame(tid, options).startswith(b"\x89PNG")
+    with worker.media.workspace(tid).open_file("reference.png", "wb") as stream:
+        stream.write(b"tampered")
+    from agentos.panel_video import PipelineFailure
+    with pytest.raises(PipelineFailure, match="отсутствует или изменился"):
+        worker.video.first_frame(tid, options)

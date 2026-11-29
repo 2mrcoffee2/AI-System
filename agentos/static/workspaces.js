@@ -115,6 +115,7 @@ export function refreshShell() {
   const videoCards = active === 'video' ? [
     card('Параметры ролика', params([
       ['Профиль', videoContext?.profile?.id],
+      ['Режим', videoContext?.mode === 'i2v' ? 'Из изображения' : 'Из текста'],
       ['Кадр Wan', videoContext?.profile ? videoContext.profile.width + '×' + videoContext.profile.height : null],
       ['Кадров', videoContext?.profile?.frames], ['Частота', videoContext?.profile?.fps],
       ['Шагов', videoContext?.profile?.steps],
@@ -122,6 +123,7 @@ export function refreshShell() {
       ['Озвучка', videoContext?.speech ? [
         videoContext.speech.language === 'ru' ? 'Русский' : 'English',
         videoContext.speech.provider, videoContext.speech.voice,
+        ...(videoContext.speech.license ? [videoContext.speech.license] : []),
       ].join(' · ') : null],
       ...([['Движение Wan', videoContext?.durations?.wan], ['Речь', videoContext?.durations?.speech],
         ['Итоговый MP4', videoContext?.durations?.export]]

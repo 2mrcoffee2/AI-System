@@ -389,7 +389,7 @@ class WanClips(ClipSource):
     synthetic = False
 
     def __init__(self, provider: WanVideoProvider, coordinator: GpuCoordinator, graphs: Path, *,
-                 cancel=None, on_wait=None, on_event=None, on_generation=None):
+                 cancel=None, on_wait=None, on_event=None, on_generation=None, reference=None):
         self.provider = provider
         self.coordinator = coordinator
         self.graphs = graphs
@@ -397,6 +397,7 @@ class WanClips(ClipSource):
         self.on_wait = on_wait
         self.on_event = on_event
         self.on_generation = on_generation
+        self.reference = reference
 
     def produce(self, job: JobSpec, scene: SceneSpec, index: int, target: Path) -> dict:
         options = VideoOptions(
@@ -416,6 +417,7 @@ class WanClips(ClipSource):
                 self.on_generation()
             data, clip, graph = self.provider.generate_clip(
                 scene.prompt, scene.negative, options, self.cancel, emit,
+                **({"reference": self.reference} if self.reference is not None else {}),
             )
         target.write_bytes(data)
         self.graphs.mkdir(parents=True, exist_ok=True)

@@ -10,7 +10,7 @@ from contextlib import ExitStack, contextmanager, suppress
 from .paths import ProjectPathError, ProjectPathMissing, to_windows_path, to_wsl_path
 
 VIDEO_FILES = frozenset({"wan-clip.mp4", "wan-clip.webm", "video.mp4", "voice.wav",
-                         "subtitles.srt", "ffprobe.json", "manifest.json"})
+                         "subtitles.srt", "ffprobe.json", "manifest.json", "first-frame.png"})
 
 
 class ManagedMedia:
@@ -54,7 +54,7 @@ class ManagedMedia:
 
     @staticmethod
     def info(directory, filename):
-        if not re.fullmatch(r"(?:\.)?agentos-[0-9a-f]{32}-[0-9a-f]{12}-(?:image\.png|preview\.png|"
+        if not re.fullmatch(r"(?:\.)?agentos-[0-9a-f]{32}-[0-9a-f]{12}-(?:image\.png|preview\.png|first-frame\.png|"
                             r"model\.(?:stl|scad)|wan-clip\.(?:mp4|webm)|video\.mp4|voice\.wav|"
                             r"subtitles\.srt|(?:ffprobe|manifest)\.json)"
                             r"(?:\.part)?", filename):

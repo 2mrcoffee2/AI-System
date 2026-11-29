@@ -85,7 +85,9 @@ def test_submit_is_blocked_until_server_confirms_environment():
     assert "ui.submit.disabled = submitting || !ready" in VIDEO
     assert "export function blockingChecks" in VIDEO
     assert "Отправка недоступна: сервер не подтвердил обязательные зависимости." in VIDEO
-    assert "ui.batchSubmit.disabled = batchSubmitting || !state.projectId || !languageReady('en')" in VIDEO
+    assert "ui.batchSubmit.disabled = batchSubmitting || !ready" in VIDEO
+    assert "languages.every(languageReady)" in VIDEO
+    assert "readReference(attachment)" in VIDEO
     assert "caps?.speech?.[language]?.ready" in VIDEO
 
 
