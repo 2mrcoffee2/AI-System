@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field, model_validator
 
 from .context import ContextBuilder
@@ -14,6 +16,7 @@ class PlanStep(BaseModel):
     depends_on: list[str] = Field(default_factory=list)
     files: list[str] = Field(default_factory=list)
     verify_cmd: str = Field(min_length=1)
+    complexity: Literal["routine", "ordinary", "complex"] = "ordinary"
 
 
 class Plan(BaseModel):
@@ -46,10 +49,10 @@ class Plan(BaseModel):
         return self
 
 
-def build_plan(spec: Spec, router, repo_map: str, recipes: str = "") -> Plan:
+def build_plan(spec: Spec, router, repo_map: str, recipes: str = "", *, role="heavy") -> Plan:
     """Запросить план у heavy с картой репозитория и проверить его граф."""
-    context = ContextBuilder(max(256, router.role("heavy").num_ctx // 2)).build(
+    context = ContextBuilder(max(256, router.role(role).num_ctx // 2)).build(
         spec=spec.model_dump_json(), repo_map=repo_map, recipes=recipes)
     messages = [{"role": "system", "content": "Разбей проект на модули и небольшие проверяемые шаги с зависимостями. Каждый шаг меняет один файл или функцию; дифф шага должен быть небольшим. Верни JSON."},
                 {"role": "user", "content": context}]
-    return router.chat("heavy", messages, schema=Plan, think=True).parsed
+    return router.chat(role, messages, schema=Plan, think=True if role == "heavy" else None).parsed

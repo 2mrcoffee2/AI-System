@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 STATES = frozenset(["queued", "running", "awaiting_approval", "pause_requested", "cancel_requested", "paused", "interrupted", "completed", "failed", "cancelled", "done", "gave_up", "verify_failed", "unverified", "stuck", "budget_steps", "budget_time", "context_exhausted", "error"])
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 _CHANGES: dict[str, int] = {}
 INDEXES = (
     "CREATE INDEX IF NOT EXISTS actions_task ON actions(task_id,status)",
@@ -146,6 +146,13 @@ class Store:
                 """CREATE TABLE IF NOT EXISTS image_trash(
               task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, deleted_at TEXT NOT NULL)""",
                 "CREATE INDEX IF NOT EXISTS image_trash_expiry ON image_trash(deleted_at)",
+                """CREATE TABLE IF NOT EXISTS scene_models(
+              id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
+              title TEXT, folder TEXT, UNIQUE(project_id,folder))""",
+                """CREATE TABLE IF NOT EXISTS scene_versions(
+              task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+              model_id TEXT NOT NULL REFERENCES scene_models(id), version INTEGER NOT NULL,
+              fingerprint TEXT NOT NULL, parent_task TEXT, UNIQUE(model_id,version))""",
                 """CREATE TABLE IF NOT EXISTS managed_media(
               task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, artifact TEXT NOT NULL,
               windows_path TEXT NOT NULL, folder TEXT NOT NULL, filename TEXT NOT NULL,

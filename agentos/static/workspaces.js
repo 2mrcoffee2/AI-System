@@ -1,5 +1,5 @@
 // Рабочие пространства v3. Серверные значения выводятся через textContent.
-import {api, el, icon, projectQuery, state, on, statusLabel, openTask} from './panel.js';
+import {api, el, icon, projectQuery, state, on, statusLabel, openTask, postJson} from './panel.js';
 import {openSettings, openSystem, refreshSystem} from './system.js';
 import {leaveVideo, openVideoTask, renderVideoTab, resetVideoProject} from './video.js';
 
@@ -30,7 +30,6 @@ const imageTools = {
 const sceneTools = {
   'Нейро-генерация 3D':'Требуется отдельный адаптер нейрогенерации.',
   'Подготовка товара':'Нужен профиль проверки и упаковки товара.',
-  'Корзина':'Требуется управляемое удаление и восстановление STL и превью.',
 };
 const tabsByScreen = {
   video, research:{
@@ -250,18 +249,29 @@ function drawTools(key, hooks) {
     $('main').scrollTop = 0;
   };
   const unavailable = (title, reason) => showPane(card(title, note(reason)));
-  async function sceneGallery() {
+  async function sceneGallery(archived = false) {
     const project = state.projectId, requested = ++mediaVersion;
-    showPane(card('Галерея 3D', note('Загрузка…')));
+    const title = archived ? 'Корзина 3D' : 'Галерея 3D';
+    showPane(card(title, note('Загрузка…')));
     const history = action('Все задачи 3D', hooks.sceneHistory);
     try {
-      const query = projectQuery(new URLSearchParams({kind:'scene', status:'done', limit:'30'}));
+      const query = projectQuery(new URLSearchParams({kind:'scene', status:'done', limit:'30', archived}));
       const tasks = await api('/tasks?' + query);
       if (requested !== mediaVersion || project !== state.projectId) return;
-      const tiles = tasks.map(task => card('Модель', action(task.request, () => openTask(task))));
-      showPane(card('Галерея 3D', history, tiles.length ? grid(...tiles) : note('Готовых моделей пока нет.')));
+      const tiles = tasks.map(task => card(task.model_version?.title
+          ? task.model_version.title + ' · v' + task.model_version.version : archived ? 'Модель из истории' : 'Модель',
+        archived ? note(task.request) : action(task.request, () => openTask(task)),
+        project ? action(archived ? 'Восстановить версию' : 'В корзину', async () => {
+          const params = new URLSearchParams({project_id:project, archived:!archived});
+          try {
+            await postJson('/scene/tasks/' + encodeURIComponent(task.id) + '/archive?' + params, {});
+            if (requested === mediaVersion && project === state.projectId) sceneGallery(archived);
+          } catch (error) { showError(error); }
+        }) : null));
+      showPane(card(title, archived ? null : history, tiles.length ? grid(...tiles) :
+        note(archived ? 'Корзина пуста.' : 'Готовых моделей пока нет.')));
     } catch (error) {
-      if (requested === mediaVersion && project === state.projectId) showPane(card('Галерея 3D', history, note(error.message)));
+      if (requested === mediaVersion && project === state.projectId) showPane(card(title, note(error.message)));
     }
   }
   const tabs = key === 'scene' ? [
@@ -270,12 +280,13 @@ function drawTools(key, hooks) {
     ['Обычные модели', hooks.ordinaryScene],
     ['Нейро-генерация 3D', () => unavailable('Нейро-генерация 3D', sceneTools['Нейро-генерация 3D'])],
     ['Подготовка товара', () => unavailable('Подготовка товара', sceneTools['Подготовка товара'])],
-    ['Галерея', sceneGallery],
-    ['Корзина', () => unavailable('Корзина 3D', sceneTools['Корзина'])],
+    ['Галерея', () => sceneGallery()],
+    ['Корзина', () => sceneGallery(true)],
   ] : [['Text-to-Image', hooks.imageForm],
     ...Object.entries(imageTools).map(([label, reason]) => [label, () => unavailable(label, reason)]),
     ['Пакетные задачи', hooks.imageBatch], ['Галерея', hooks.gallery], ['Корзина', hooks.trash, 'Корзина изображений']];
-  const initial = key === 'scene' ? ({blender:2, character:1, prop:1})[$('scene-backend').value] || 0 : 0;
+  const engineTab = engine => ({blender:2, character:1, prop:1})[engine] || 0;
+  const initial = key === 'scene' ? engineTab($('scene-backend').value) : 0;
   const buttons = tabs.map(([label, run, ariaLabel], index) =>
     el('button', {type:'button', class:'v3-tab', text:label, 'aria-label':ariaLabel, 'aria-pressed':String(index === initial), onclick:() => {
       mediaVersion++;
@@ -288,7 +299,7 @@ function drawTools(key, hooks) {
     sceneTabsSignal?.abort();
     sceneTabsSignal = new AbortController();
     $('scene-backend').addEventListener('change', event => {
-      buttons.forEach((button, index) => button.setAttribute('aria-pressed', String(index === (event.target.value === 'blender' ? 2 : 0))));
+      buttons.forEach((button, index) => button.setAttribute('aria-pressed', String(index === engineTab(event.target.value))));
     }, {signal:sceneTabsSignal.signal});
   }
   tools.append(el('nav', {class:'v3-tabs', 'aria-label':'Вкладки'}, buttons));

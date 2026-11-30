@@ -123,6 +123,7 @@ function buildForm(root) {
   ui.stack.setAttribute('aria-describedby', 'code-stack-hint');
   ui.stack.addEventListener('change', updateStackHint);
   ui.submit = el('button', {type: 'submit', class: 'btn btn-primary', text: 'Поставить в очередь'});
+  ui.repository = el('input', {id:'code-repository', placeholder:'/home/mrc/projects/my-app', maxlength:'1000'});
   ui.estimate = el('span', {class: 'hint', text: '≈ —', title: 'Оценка по последним завершённым задачам проекта'});
   const formNode = el('form', {class: 'card form-card', 'aria-labelledby': 'code-form-title', onsubmit: submit},
     el('h2', {class: 'card-title', id: 'code-form-title', text: 'Новая задача'}),
@@ -134,6 +135,8 @@ function buildForm(root) {
     el('label', {class: 'field', for: 'code-criteria'}, el('span', {text: 'Критерии приёмки'}), ui.criteria),
     el('details', {class: 'more'}, el('summary', {text: 'Дополнительно'}),
       el('div', {class: 'stack'},
+        el('label', {class:'field', for:'code-repository'},
+          el('span', {text:'Спринт в изолированной копии WSL-репозитория'}), ui.repository),
         el('div', {class: 'grid-2'},
           el('label', {class: 'field', for: 'code-role'}, el('span', {text: 'Роль модели'}), ui.role),
           el('label', {class: 'field', for: 'code-verify'}, el('span', {text: 'Проверка (auto или команда)'}), ui.verify)),
@@ -200,6 +203,7 @@ async function submit(event) {
       request, criteria: ui.criteria.value, mode: project ? currentProject()?.privacy || 'confidential' : ui.mode.value,
       role: ui.role.value, verify: ui.verify.value || 'auto', project_id: project, stack: ui.stack.value,
       autonomy: ui.autonomy.value, max_steps: Number(ui.steps.value) || 24,
+      repository: ui.repository.value.trim() || null,
       timeout_s: Number(ui.timeout.value) || 28800, chat_id: chatId,
       unity_version: ui.stack.value === 'unity' ? ui.unityVersion.value.trim() || null : null,
     });
@@ -414,6 +418,29 @@ function renderProgress() {
     cancel.replaceChildren(icon('stop'), el('span', {text: label}));
   }
   const nodes = [head, taskPipeline()];
+  if (task.sprint) {
+    const sprint = task.sprint;
+    const resume = ['failed','interrupted','cancelled'].includes(task.status);
+    const diagnosis = el('textarea',{id:'code-resume-diagnosis',rows:2,maxlength:2000,
+      value:sprint.resume_evidence || ''});
+    nodes.push(el('section', {class:'card'},
+      el('h3',{class:'card-title',text:'Спринт · ' + sprint.phase}),
+      el('p',{class:'hint',text:sprint.source.path + ' · ' + sprint.source.base}),
+      el('p',{class:'hint',text:'Рабочая копия · ' + (sprint.checkpoint || sprint.root)}),
+      ...(sprint.steps || []).map(row => el('p',{class:'hint', text:row.id + ' · ' + row.title + ' · ' + row.status
+        + (row.attempts?.length ? ' · ' + row.attempts.at(-1).model : '')})),
+      sprint.integration_repair ? el('p',{class:'hint',text:'Исправление интеграции · ' +
+        sprint.integration_repair.status + ' · ' + sprint.integration_repair.attempts.length + ' попыток'}) : null,
+      sprint.reason ? el('p',{role:'alert',text:sprint.reason}) : null,
+      sprint.patch ? el('p',{class:'hint',text:'Дифф · ' + sprint.patch}) : null,
+      resume ? el('label',{class:'field',for:'code-resume-diagnosis'},
+        el('span',{text:'Диагностика для возобновления (необязательно)'}),diagnosis) : null,
+      resume ?
+        el('button',{type:'button',class:'btn btn-outline',text:'Продолжить спринт',onclick:async () => {
+          try { await postJson('/tasks/' + encodeURIComponent(task.id) + '/sprint-resume', {evidence:diagnosis.value}); refreshQueue(); }
+          catch(error) { showError(error); }
+        }}) : null));
+  }
   const step = (task.steps || []).findLast(item => item.outcome === 'running' || item.outcome === 'waiting');
   if (step) nodes.push(el('div', {class: 'task-now'},
     el('span', {class: 'dot active'}), el('span', {text: [step.title, step.meta].filter(Boolean).join(' · ')})));

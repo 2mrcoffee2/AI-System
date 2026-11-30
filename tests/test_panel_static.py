@@ -99,6 +99,9 @@ def test_viewer_orbits_camera_and_keeps_model_transform():
     # Орбита, автовращение и клавиши меняют только ракурс камеры.
     assert "orbit.yaw" in viewer and "orbit.pitch" in viewer and "camera.lookAt(target)" in viewer
     assert "PITCH_LIMIT" in viewer
+    assert "sign: event.pointerType === 'mouse' ? -1 : 1" in viewer
+    assert "drag.sign * (event.clientX - drag.x)" in viewer
+    assert "drag.sign * (drag.y - event.clientY)" in viewer
 
 
 def test_viewer_publishes_camera_and_model_state():

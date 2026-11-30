@@ -21,6 +21,8 @@ class Builder:
         self.materials = {name: self.material(name, color) for name, color in {
             "Корпус": spec["primary"], "Ткань": spec["secondary"], "Отделка": spec["accent"],
             "Лицо": spec["face"], "Тёмные детали": "#17222C", "Блики": "#F1E8CA"}.items()}
+        if spec.get("boot_color"):
+            self.materials["Ботинки"] = self.material("Ботинки", spec["boot_color"])
 
     @staticmethod
     def material(name, hex_color):
@@ -131,18 +133,22 @@ class Builder:
         self.ball("Таз", (0, 0, 0.98), (0.204*w, 0.127, 0.126), 1, "pelvis")
         self.beam("Шея", (0, 0, 1.42), (0, 0, 1.60), 0.075, 3, bone="head")
         h = s["head_size"]
-        self.ball("Голова", (0, 0, 1.657), (0.132*h, 0.112*h, 0.163*h), 3, "head")
-        if s["mask"]:
-            self.ball("Маска", (0, -0.069*h, 1.62), (0.128*h, 0.064*h, 0.097*h), 4, "head")
-            self.box("Фильтр маски", (0, -0.136*h, 1.602), (0.089*h, 0.04, 0.044), 2, "head", .012)
+        fox = s.get("species") == "fox"
+        if fox:
+            self.fox_features(h)
         else:
-            self.ball("Нос", (0, -0.107*h, 1.635), (.029*h, .031, .032*h), 3, "head")
-            self.box("Рот", (0, -0.105*h, 1.592), (.065*h, .018, .009), 4, "head", .003)
-        for sign in (-1, 1):
-            x = sign * 0.059 * h
-            self.ball("Глаз", (x, -0.102*h, 1.701), (0.027*h, 0.017, 0.016*h), 5, "head")
-            self.ball("Зрачок", (x, -0.117*h, 1.702), (0.010*h, 0.006, 0.011*h), 4, "head")
-            self.ball("Ухо", (sign*.13*h, 0, 1.655), (.022, .036, .05*h), 3, "head")
+            self.ball("Голова", (0, 0, 1.657), (0.152*h, 0.129*h, 0.154*h), 3, "head")
+            if s["mask"]:
+                self.ball("Маска", (0, -0.069*h, 1.62), (0.128*h, 0.064*h, 0.097*h), 4, "head")
+                self.box("Фильтр маски", (0, -0.136*h, 1.602), (0.089*h, 0.04, 0.044), 2, "head", .012)
+            else:
+                self.ball("Нос", (0, -0.107*h, 1.635), (.029*h, .031, .032*h), 3, "head")
+                self.box("Рот", (0, -0.105*h, 1.592), (.065*h, .018, .009), 4, "head", .003)
+            for sign in (-1, 1):
+                x = sign * 0.059 * h
+                self.ball("Глаз", (x, -0.102*h, 1.701), (0.027*h, 0.017, 0.016*h), 5, "head")
+                self.ball("Зрачок", (x, -0.117*h, 1.702), (0.010*h, 0.006, 0.011*h), 4, "head")
+                self.ball("Ухо", (sign*.13*h, 0, 1.655), (.022, .036, .05*h), 3, "head")
         if jacket or s["outfit"] == "overalls":
             self.box("Молния", (0, -0.139, 1.22), (.018, .025, .365), 2, "chest", .008)
             for sign in (-1, 1):
@@ -150,8 +156,39 @@ class Builder:
         if s["backpack"]:
             self.box("Рюкзак", (0, .192, 1.225), (.37*w, .22, .43), 1, "chest", .056)
             self.box("Клапан рюкзака", (0, .309, 1.315), (.29*w, .042, .15), 2, "chest", .025)
+        if s["outfit"] == "armor":
+            for index in range(3):
+                self.box("Пластина нагрудника", (0,-.134,1.15 + index*.077), (.29*w + index*.039,.07,.073),
+                         2 if index == 2 else 0,"chest",.019)
+        if s.get("visor"):
+            self.box("Поднятое забрало", (0,-.098,1.784), (.26*h,.143,.067), 2, "head", .025)
+        if s.get("shoulder") in {"left","right"}:
+            sign = -1 if s["shoulder"] == "left" else 1
+            self.box("Асимметричный наплечник", (sign*.255*w,0,1.408), (.218,.23,.159), 2, "chest", .041)
+        if s.get("satchel"):
+            self.torso("Ремень", [(1.011,.20*w,.141),(1.064,.20*w,.141)],4,"pelvis")
+            self.box("Поясная сумка", (.154*w,-.147,1.03), (.14,.11,.16), 1, "pelvis", .025)
+            self.box("Клапан сумки", (.154*w,-.203,1.079), (.124,.028,.065), 2, "pelvis", .015)
         for sign, suffix in ((-1, ".L"), (1, ".R")):
             self.human_limbs(sign, suffix)
+
+    def fox_features(self, head_size):
+        h = .78 + .45 * head_size
+        self.ball("Лисья голова", (0, 0, 1.657), (.197*h, .146*h, .164*h), 0, "head")
+        self.ball("Лисья морда", (0, -.131*h, 1.657-.056*h), (.126*h, .116*h, .085*h), 5, "head")
+        self.ball("Нос", (0, -.239*h, 1.657-.043*h), (.049*h, .026*h, .03*h), 4, "head")
+        for sign in (-1, 1):
+            x = sign*.083*h
+            self.ball("Глаз", (x, -.119*h, 1.657+.044*h), (.035*h, .024*h, .026*h), 5, "head")
+            self.ball("Зрачок", (x, -.141*h, 1.657+.044*h), (.015*h, .012*h, .019*h), 4, "head")
+            # Anchor the ears inside the head, including at the smallest allowed head size.
+            self.beam("Лисье ухо", (sign*.103*h, .008*h, 1.657+.094*h),
+                      (sign*.175*h, .011*h, 1.657+.279*h), .087*h, 0, .02, "head")
+            self.beam("Внутреннее ухо", (sign*.106*h, -.051*h, 1.657+.117*h),
+                      (sign*.166*h, -.006*h, 1.657+.25*h), .053*h, 5, .04, "head")
+        tail = self.limb("Лисий хвост", ((0,.105,.99), (.10,.39,.83), (.29,.62,1.06)), (.063,.122,.041), 0)
+        tail.vertex_groups.new(name="pelvis").add(range(len(tail.data.vertices)), 1, "REPLACE")
+        self.ball("Светлый кончик хвоста", (.272,.595,1.045), (.087,.095,.08), 5, "pelvis")
 
     def human_limbs(self, sign, suffix):
         s, w = self.spec, self.width
@@ -160,6 +197,10 @@ class Builder:
         hand_z = 1.375 - .52*s["limb_length"]
         elbow = (sign*(.25*w + .113), -.015, (1.375 + hand_z)/2)
         hand = (sign*(.26*w + .146), -.025, hand_z)
+        if s["pose"] in {"a_pose", "t_pose"}:
+            drop = .0 if s["pose"] == "t_pose" else .265
+            elbow = (shoulder[0] + sign*.25, 0, shoulder[2] - drop*.48)
+            hand = (shoulder[0] + sign*.50*s["limb_length"], 0, shoulder[2] - drop)
         self.bones[arm[0]] = (shoulder, elbow, "chest")
         self.bones[arm[1]] = (elbow, hand, arm[0])
         self.limb("Сшитый рукав" + suffix, (shoulder, elbow, hand), (.093, .069, .046), 0, arm)
@@ -172,7 +213,7 @@ class Builder:
         self.bones[leg[1]] = (knee, ankle, leg[0])
         self.limb("Брюки" + suffix, (hip, knee, ankle), (.105, .08, .051), 1, leg)
         self.box(("Ботинок" if s["boots"] else "Туфля") + suffix, (ankle[0], -.041, .081),
-                 (.124, .252, .16 if s["boots"] else .092), 4, leg[1], .034)
+                 (.124, .252, .16 if s["boots"] else .092), 6 if s.get("boot_color") else 4, leg[1], .034)
         if s["boots"]:
             self.box("Подошва" + suffix, (ankle[0], -.046, .031), (.137, .256, .052), 2, leg[1], .015)
         if s["backpack"]:
@@ -293,7 +334,7 @@ class Builder:
             vertex.co.z -= ground
         mesh.data.update()
         rig = self.rig(mesh, ground) if self.spec["rigged"] or (
-            kind == "humanoid" and self.spec["pose"] != "neutral") else None
+            kind == "humanoid" and self.spec["pose"] in {"stride", "ready"}) else None
         if rig and not self.spec["rigged"]:
             bpy.context.view_layer.objects.active = mesh
             bpy.ops.object.modifier_apply(modifier="Деформация")
@@ -322,7 +363,7 @@ class Builder:
         modifier.use_deform_preserve_volume = True
         keys = {"forearm.L": .71, "forearm.R": -.47, "thigh.L": -.27, "thigh.R": .16,
                 "shin.L": .37, "shin.R": .30, "upper_arm.L": .20, "upper_arm.R": -.11}
-        baseline = {"neutral": 0, "stride": .38, "ready": .62}[self.spec["pose"]]
+        baseline = {"stride": .38, "ready": .62}.get(self.spec["pose"], 0)
         for name, angle in keys.items():
             bone = rig.pose.bones[name]
             bone.rotation_mode = "XYZ"
@@ -430,6 +471,8 @@ def build():
     metrics = {"triangles": mesh_metrics(mesh), "meshes": 1, "dimensions_m": list(mesh.dimensions),
                "materials": [m.name for m in mesh.data.materials], "rigged": data["spec"]["rigged"]}
     orient = camera(scene, mesh)
+    if data["spec"].get("white_background"):
+        scene.world.color = (1, 1, 1)
     orient((1.15, -2.45, .92))
     bpy.ops.object.select_all(action="DESELECT")
     mesh.select_set(True)
@@ -442,6 +485,8 @@ def build():
     render(scene, "preview.png")
     orient((0, -1, .02))
     render(scene, "front.png")
+    orient((1, 0, .03))
+    render(scene, "side.png")
     if data["spec"]["rigged"]:
         scene.frame_set(16)
         orient((1.25, -2.45, .7))

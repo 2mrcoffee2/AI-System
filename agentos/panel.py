@@ -33,13 +33,15 @@ from fastapi.responses import (
 )
 from pydantic import BaseModel, Field
 
-from . import stacks
+from . import coding_sprint, stacks
 from .art_review import ArtReviewDenied, ArtReviewUnavailable
 from .comfyui import ImageModeError
 from .conversations import History, fingerprint
 from .engine import HANDLED_ERRORS, ApprovalPending, TaskService
 from .gpu import GpuCoordinator
 from .model_planner import ModelPlanner
+from .model_versions import details as scene_version
+from .model_versions import reserve as reserve_scene_version
 from .panel_history import history_routes
 from .panel_media import (
     MediaSaveError,
@@ -165,6 +167,7 @@ class NewTask(BaseModel):
     timeout_s: int = Field(default=28800, ge=10, le=604800)
     autonomy: str = Field(default="autonomous-in-sandbox", pattern="^(ask-always|ask-risky|autonomous-in-sandbox)$")
     chat_id: str | None = None
+    repository: str | None = Field(default=None, max_length=1000)
 
 
 class NewProject(BaseModel):
@@ -268,7 +271,16 @@ class PanelWorker:
             raise ValueError("Панель требует Docker-песочницу без сети")
         if task.role not in self.router.cfg.roles:
             raise ValueError("Роль отсутствует в конфигурации Ollama")
-        return self.enqueue(task.request, task.criteria, task.project_id, "code", task.model_dump())
+        options = task.model_dump()
+        if task.repository:
+            if not local_ollama(self.router):
+                raise ValueError("Спринт использует локальную Ollama.")
+            try:
+                options["repository_snapshot"] = coding_sprint.source_snapshot(
+                    self.router.cfg, self.data_dir, task.repository)
+            except (ToolError, OSError, RuntimeError) as error:
+                raise ValueError(str(error)) from error
+        return self.enqueue(task.request, task.criteria, task.project_id, "code", options)
 
     def enqueue(self, request, criteria, project_id, kind, options, reference=None):
         return self.enqueue_many(project_id, kind, [(request, criteria, options, reference)])[0]
@@ -297,6 +309,8 @@ class PanelWorker:
 
     def _insert_job(self, db, request, criteria, project_id, kind, options, reference):
         task_id = self.store.insert_task(db, request, criteria, project_id, kind)
+        if kind == "scene" and project_id and options.get("windows_path"):
+            reserve_scene_version(db, task_id, project_id, request, options, reference)
         if options.get("chat_id"):
             History(self.store).attach(db, task_id, options["chat_id"], project_id, kind, request)
         if kind == "code" and project_id is None:
@@ -617,6 +631,11 @@ class PanelWorker:
         elif row["kind"] == "code":
             if self.router.cfg.sandbox.mode != "docker" or self.router.cfg.sandbox.allow_network:
                 raise ValueError("Панель требует Docker-песочницу без сети")
+            if options.get("repository_snapshot"):
+                outcome = coding_sprint.run(self, row, options, cancel)
+                self.store.transition(task_id, outcome, expected={"running", "cancel_requested"}
+                                      if outcome in {"cancelled", "interrupted"} else {"running"})
+                return
             image = (image_for_stack(options["stack"], self.router.cfg.sandbox.image)
                      if options.get("stack") else None)
             TaskService(self.router, self.data_dir).run(
@@ -1004,7 +1023,10 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             for row in rows:
                 event = db.execute(GPU_WAIT_SQL, (row["id"],)).fetchone() if row["status"] == "running" else None
                 stage = json.loads(event[0]).get("stage") if event else None
-                result.append({**dict(row), "ui_status": public_status(row["status"], stage)})
+                item = {**dict(row), "ui_status": public_status(row["status"], stage)}
+                if kind == "scene":
+                    item["model_version"] = scene_version(db, row["id"])
+                result.append(item)
             return result
 
     @app.get("/tasks/{task_id}", dependencies=[Depends(authorize)])
@@ -1077,7 +1099,28 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             except (ToolError, OSError, UnicodeError):
                 pass
         return {**task, "approvals": worker.approvals(task_id), "current_action": stage,
-                "report": report}
+                "report": report, "sprint": worker.media.latest(task_id, "coding_sprint")}
+
+    @app.post("/tasks/{task_id}/sprint-resume", dependencies=[Depends(authorize)])
+    def resume_sprint(task_id: str, body: dict | None = None):
+        detail = worker.media.latest(task_id, "coding_sprint")
+        if not detail:
+            raise HTTPException(409, "Нет остановленного спринта.")
+        note = (body or {}).get("evidence", "")
+        if not isinstance(note, str) or len(note) > 2000:
+            raise HTTPException(422, "Диагностика должна быть текстом до 2000 символов.")
+        with worker.store.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            result = db.execute("""UPDATE tasks SET status='queued',owner_pid=NULL,owner_start=NULL
+                WHERE id=? AND kind='code' AND (status IN ('interrupted','cancelled')
+                    OR (status='failed' AND ?='blocked'))""", (task_id, detail["phase"]))
+            if not result.rowcount:
+                raise HTTPException(409, "Задача уже запущена.")
+            if note.strip():
+                worker.store._event(db, task_id, "coding_sprint", {**detail, "resume_evidence":note.strip()})
+            worker.store._event(db, task_id, "state", {"status":"queued", "resume":True})
+        worker.wake.set()
+        return {"ok":True}
 
     @app.get("/tasks/{task_id}/changes", dependencies=[Depends(authorize)])
     def task_changes(task_id: str) -> dict:
@@ -1087,6 +1130,18 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
             raise HTTPException(404, "Задача не найдена") from error
         git_dir = worker.data_dir / "runs" / task_id / "snapshots.git"
         empty = {"diff": "", "report": None}
+        if task["kind"] == "code":
+            sprint = worker.media.latest(task_id, "coding_sprint")
+            if sprint and sprint["phase"] == "verified" and task["status"] == "done":
+                root = worker.data_dir / "runs" / task_id / "sprint"
+                try:
+                    with Workspace(root, create=False).open_file("integrated.diff") as stream:
+                        diff = stream.read(256_000)
+                except (OSError, ToolError, UnicodeError) as error:
+                    raise HTTPException(409, "Дифф спринта пока недоступен") from error
+                report = ["Рабочая копия: " + sprint["checkpoint"], "Проверки:"]
+                report.extend(item["command"] + "\n" + item["evidence"] for item in sprint["integration"])
+                return {"diff": diff, "report": "\n".join(report)}
         if task["kind"] != "code" or not git_dir.is_dir():
             return empty
         # Команды читают только Git-объекты задачи. Живая папка проекта не нужна.

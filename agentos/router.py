@@ -154,8 +154,8 @@ class Router:
     def ping(self) -> str:
         return self._request("GET", "/api/version").get("version", "?")
 
-    def installed_models(self) -> set[str]:
-        data = self._request("GET", "/api/tags")
+    def installed_models(self, *, timeout=30) -> set[str]:
+        data = self._request("GET", "/api/tags", timeout=timeout)
         return {m["name"] for m in data.get("models", [])}
 
     def running(self) -> list[dict]:
@@ -204,9 +204,15 @@ class Router:
                 res.parsed = schema.model_validate_json(res.content)
                 return res
             except ValidationError as e:
-                codes = {entry["type"] for entry in e.errors(include_input=False)}
+                issues = e.errors(include_input=False)
+                codes = {entry["type"] for entry in issues}
                 last_error = ("пустой ответ" if not res.content.strip() else
                               "невалидный JSON" if "json_invalid" in codes else "JSON не соответствует схеме")
+                if res.content.strip() and "json_invalid" not in codes:
+                    fields = schema.model_fields
+                    last_error += " (" + ", ".join(
+                        f"{entry['loc'][0] if entry['loc'] and entry['loc'][0] in fields else 'JSON'}: {entry['type']}"
+                        for entry in issues[:6]) + ")"
                 msgs = msgs + [
                     {"role": "assistant", "content": res.content},
                     {"role": "user", "content": (

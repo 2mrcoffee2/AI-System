@@ -79,6 +79,24 @@ def finish(app, client, task):
         worker.stop()
 
 
+def test_sprint_resume_claims_interrupted_checkpoint_once(panel):
+    app, client = panel()
+    worker = app.state.worker
+    task = worker.store.create("Analytics", "Independent test")
+    worker.store.transition(task, "running")
+    checkpoint = {"phase": "verifying", "checkpoint": "/isolated/sprint/p1-R02-1"}
+    worker.media.event(task, "coding_sprint", checkpoint)
+    assert client.post(f"/tasks/{task}/sprint-resume", headers=HEADERS, json={}).status_code == 409
+    worker.store.transition(task, "interrupted")
+    assert client.post(f"/tasks/{task}/sprint-resume", headers=HEADERS,
+                       json={"evidence": "The existing verification stopped."}).status_code == 200
+    assert client.post(f"/tasks/{task}/sprint-resume", headers=HEADERS, json={}).status_code == 409
+    assert worker.store.task(task)["status"] == "queued"
+    assert worker.media.latest(task, "coding_sprint") == {
+        **checkpoint, "resume_evidence": "The existing verification stopped.",
+    }
+
+
 @pytest.mark.parametrize(("method", "path"), [
     ("GET", "/scene/capabilities"), ("POST", "/scene/tasks"),
     ("GET", "/scene/templates"), ("POST", "/scene/template-tasks"), ("POST", "/scene/tasks/task/rebuild"),
@@ -206,6 +224,14 @@ def test_character_is_project_scoped_and_text_does_not_require_vision(panel, tmp
     response = client.get(url + "?project_id=project", headers=HEADERS)
     assert response.content == b"glTF"
     assert response.headers["content-type"] == "model/gltf-binary"
+    archive = f"/scene/tasks/{tid}/archive"
+    assert client.post(archive + "?project_id=another", headers=HEADERS).status_code == 404
+    assert client.post(archive + "?project_id=project", headers=HEADERS).json() == {"archived": True}
+    assert client.get(url + "?project_id=project", headers=HEADERS).status_code == 404
+    archived = client.get("/tasks?kind=scene&project_id=project&archived=true", headers=HEADERS).json()
+    assert [item["id"] for item in archived] == [tid]
+    assert client.post(archive + "?project_id=project&archived=false", headers=HEADERS).json() == {"archived": False}
+    assert client.get(url + "?project_id=project", headers=HEADERS).content == b"glTF"
 
 
 @pytest.mark.parametrize("changed", ["privacy", "destination"])
@@ -324,7 +350,7 @@ def test_openscad_source_is_published_with_scene_and_scoped_to_project(panel, tm
     result = finish(app, client, task)["media_result"]
     url = f"/media/{task}/model.scad"
     digest = sha256(source).hexdigest()
-    assert result["files"] == ["model.stl", "preview.png", "model.scad"]
+    assert result["files"] == ["model.stl", "preview.png", "scene-report.json", "model.scad"]
     assert result["source"] == {"status": "available", "name": "model.scad",
                                 "download_url": url + "?project_id=project", "sha256": digest}
     response = client.get(result["source"]["download_url"], headers=HEADERS)
@@ -349,7 +375,7 @@ def test_openscad_source_is_published_with_scene_and_scoped_to_project(panel, tm
     with Image.open(BytesIO(preview.content)) as image:
         assert image.size == (12, 10) and image.getpixel((0, 0))[:3] == (0, 0, 128)
     registered = worker.media.managed.entry(task, "model.scad")
-    copy = target / "3d" / registered["filename"]
+    copy = target / registered["folder"] / registered["filename"]
     assert copy.read_bytes() == source
     canonical = worker.media.workspace(task).root / "model.scad"
     canonical.unlink()

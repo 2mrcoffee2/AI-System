@@ -38,6 +38,9 @@ from .comfyui import (
 from .image_providers import provider_ready, require_provider
 from .image_trash import ImageTrash
 from .managed_media import ManagedMedia
+from .model_versions import assign as assign_scene_version
+from .model_versions import details as scene_version
+from .model_versions import proposal as scene_name
 from .paths import ProjectPathError
 from .photo_scene import describe_photo
 from .privacy import scan
@@ -77,7 +80,7 @@ EXPORT_LIMIT = 32_000_000
 ARTIFACT_TYPES = {
     "preview.png": "image/png", "image.png": "image/png", "model.stl": "application/octet-stream",
     "model.glb": "model/gltf-binary", "model.blend": "application/octet-stream",
-    "front.png": "image/png", "pose.png": "image/png", "scene-reference.png": "image/png",
+    "front.png": "image/png", "side.png": "image/png", "pose.png": "image/png", "scene-reference.png": "image/png",
     "scene-report.json": "application/json",
     SCAD_NAME: "application/octet-stream",
 }
@@ -101,6 +104,7 @@ class MediaInput(BaseModel):
 class SceneInput(MediaInput):
     backend: Literal["openscad", "blender", "auto"] = "openscad"
     asset: Literal["character", "prop"] | None = None
+    revision_of: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     features: list[str] = Field(default_factory=list, max_length=25)
     dimensions_mm: tuple[float, float, float] | None = None
     # T19.11: требования к отверстиям и стенкам; проверяются по сетке в контейнере.
@@ -487,6 +491,7 @@ class PanelMedia:
             result = self.image_frame(task_id, job, generated, mime)
         else:
             try:
+                self.prepare_version(task, job, artifacts, stage, cancel)
                 result = self.scene(task, job, reference, artifacts, stage, cancel)
             except InterruptedError:
                 raise
@@ -503,8 +508,33 @@ class PanelMedia:
                           "feedback": failure["reason"], "failure": failure}
             if "template" in job:
                 result["template"] = job["template"]
+            if (task["project_id"] and result["status"] in {"done", "geometry_only"}
+                    and "scene-report.json" not in result["files"]):
+                with artifacts.open_file("scene-report.json", "w") as stream:
+                    json.dump({"prompt":task["request"], "engine":job["backend"], "result":result}, stream,
+                              ensure_ascii=False)
+                result["files"].append("scene-report.json")
         self.event(task_id, "media_result", result)
         return self.finish_result(task, job, result, stage)
+
+    def prepare_version(self, task, job, artifacts, stage, cancel):
+        with self.worker.store.connection() as db:
+            version = scene_version(db, task["id"])
+        if not version or version["folder"]:
+            return
+        stage("scene_naming")
+        router = self.worker.router
+        if local_ollama(router):
+            with self.worker.gpu.model_work(cancel=cancel):
+                title = scene_name(router, task["request"])
+        else:
+            from .model_versions import safe_title
+            title = safe_title(" ".join(task["request"].split()[:5])) or "3D Model"
+        with self.managed.directory(job["windows_path"], "3d", create=True) as fd:
+            existing = os.listdir(fd)
+        with self.worker.store.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            assign_scene_version(db, task["id"], title, existing)
 
     def scene(self, task, job, reference, artifacts, stage, cancel):
         router = self.worker.router
@@ -777,9 +807,10 @@ class PanelMedia:
     def scene_status(self, task_id):
         with self.worker.store.connection() as db:
             job = db.execute("SELECT options FROM panel_jobs WHERE task_id=?", (task_id,)).fetchone()
+            version = scene_version(db, task_id)
         options = json.loads(job["options"]) if job else {}
         return {"backend": options.get("backend"), "has_reference": options.get("has_reference"),
-                "route": options.get("route"),
+                "route": options.get("route"), "version": version,
                 **({"template": options["template"]} if "template" in options else {}),
                 **{name: self.latest(task_id, "scene_" + name)
                    for name in ("photo", "geometry", "visual", "script")}}
@@ -793,6 +824,10 @@ class PanelMedia:
     def publish(self, task, result, windows_path):
         try:
             paths = {}
+            with self.worker.store.connection() as db:
+                version = scene_version(db, task["id"])
+            scene_folder = f'3d/{version["folder"]}/v{version["version"]}' if version and version["folder"] else None
+            storage = {"scene_folder":scene_folder} if scene_folder else {}
             for name in result.get("files", ()):
                 if name not in ARTIFACT_TYPES or (task["kind"] == "image") != (name == "image.png"):
                     continue
@@ -805,7 +840,7 @@ class PanelMedia:
                         continue
                     if hashlib.sha256(data).hexdigest() != result["source_sha256"]:
                         raise ValueError("Исходник не соответствует результату OpenSCAD")
-                    paths[name] = self.managed.publish(task["id"], windows_path, name, data)
+                    paths[name] = self.managed.publish(task["id"], windows_path, name, data, **storage)
                     continue
                 try:
                     with self.workspace(task["id"]).open_file(name, "rb") as stream:
@@ -817,7 +852,7 @@ class PanelMedia:
                     continue
                 if len(data) > EXPORT_LIMIT:
                     raise ValueError("Превышен лимит результата")
-                paths[name] = self.managed.publish(task["id"], windows_path, name, data)
+                paths[name] = self.managed.publish(task["id"], windows_path, name, data, **storage)
             if not paths:
                 raise ValueError("Нет файлов результата для записи")
             self.event(task["id"], "media_save", {"paths": paths})
@@ -952,6 +987,15 @@ def media_routes(worker, authorize):
 
         value, reference = await media_input(request, SceneInput)
         selected_project = project(value.project_id)
+        if value.revision_of:
+            try:
+                previous = worker.store.task(value.revision_of)
+            except KeyError as error:
+                raise HTTPException(404, "Исходная сцена не найдена.") from error
+            if not selected_project or previous["project_id"] != value.project_id or previous["kind"] != "scene":
+                raise HTTPException(404, "Исходная сцена не найдена.")
+            if previous["status"] != "done":
+                raise HTTPException(409, "Исходная сцена ещё не готова.")
         if (not value.prompt.strip() or value.dimensions_mm and not all(0 < size <= 100_000 for size in value.dimensions_mm)
                 or any(len(feature) > 200 for feature in value.features)):
             raise HTTPException(422, "Проверьте описание, габариты и список признаков")
@@ -960,7 +1004,7 @@ def media_routes(worker, authorize):
         requested = value.backend
         backend, mode, auto = scene_route(requested, value.asset, value.prompt, value.dimensions_mm, value.hole_count)
         route = {"requested": requested, "engine": backend, "mode": mode, "automatic": auto}
-        if (auto and backend == "openscad" and reference is None and not value.features
+        if (auto and not value.revision_of and backend == "openscad" and reference is None and not value.features
                 and value.min_wall_mm is None and not value.hole_diameters_mm):
             plate = plate_from_dimensions(value.prompt, value.dimensions_mm, value.hole_count, value.hole_diameter_mm)
             if plate:
@@ -1164,12 +1208,13 @@ def media_routes(worker, authorize):
         try:
             if name == SCAD_NAME:
                 task = worker.store.task(task_id)
-                content = media.read_scad(task, media.result(task_id)) if task["project_id"] == project_id else None
+                content = (media.read_scad(task, media.result(task_id))
+                           if task["project_id"] == project_id and not task["archived"] else None)
                 if not content:
                     raise KeyError(name)
             else:
                 task = media.artifact(task_id, name)
-                if task["kind"] == "scene" and task["project_id"] != project_id:
+                if task["kind"] == "scene" and (task["project_id"] != project_id or task["archived"]):
                     raise KeyError(name)
                 content = media.read_artifact(task_id, name, EXPORT_LIMIT)
         except (KeyError, OSError, ToolError, ProjectPathError) as error:
@@ -1180,6 +1225,17 @@ def media_routes(worker, authorize):
             "Content-Disposition": f'attachment; filename="{name}"',
             "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
         })
+
+    @routes.post("/scene/tasks/{task_id}/archive")
+    def archive_scene(task_id: str, project_id: str, archived: bool = True):
+        project(project_id)
+        with worker.store.connection() as db:
+            update = db.execute("""UPDATE tasks SET archived=? WHERE id=? AND project_id=?
+                AND kind='scene' AND status='done'""", (archived, task_id, project_id))
+            if not update.rowcount:
+                raise HTTPException(404, "Версия отсутствует в выбранном проекте")
+            worker.store._event(db, task_id, "scene_archive", {"archived":archived})
+        return {"archived":archived}
 
     @routes.get("/images/gallery")
     def active_gallery(project_id: str | None = None, limit: int = Query(24, ge=1, le=100)):

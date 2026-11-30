@@ -8,9 +8,9 @@ import re
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
-from .router import StructuredOutputError
+from .router import AgentOSError, StructuredOutputError
 from .scene_tools import ASSET_IMAGE, SceneTools
 from .tools.base import ToolError
 from .tools.sandbox import DockerExecutor
@@ -20,7 +20,7 @@ Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, ma
 Color = Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$")]
 ModelKind = Literal["humanoid", "robot", "quadruped", "lantern", "crate", "barrel", "tree", "unsupported"]
 CHARACTERS = {"humanoid", "robot", "quadruped"}
-ASSET_FILES = ("model.glb", "model.blend", "preview.png", "front.png", "scene-report.json")
+ASSET_FILES = ("model.glb", "model.blend", "preview.png", "front.png", "side.png", "scene-report.json")
 ASSET_SCRIPT = Path(__file__).with_name("blender_asset.py").read_text(encoding="utf-8")
 
 
@@ -35,10 +35,10 @@ class AssetSpec(BaseModel):
     face: Color
     height_m: float = Field(ge=0.08, le=12, description="Use the specified height in meters.")
     build: Literal["slim", "balanced", "stocky"]
-    head_size: float = Field(ge=0.75, le=1.35, description="1 is standard, 1.32 oversized, .8 small.")
+    head_size: float = Field(ge=0.6, le=1.45, description="1 is standard, 1.32 oversized, .8 small.")
     limb_length: float = Field(ge=0.8, le=1.2, description="1 is standard, .8 short, 1.2 long.")
     style: Literal["rounded", "low_poly", "blocky"]
-    pose: Literal["neutral", "stride", "ready"]
+    pose: Literal["neutral", "stride", "ready", "a_pose", "t_pose"]
     outfit: Literal["plain", "jacket", "armor", "overalls"]
     mask: bool
     boots: bool
@@ -50,6 +50,27 @@ class AssetSpec(BaseModel):
     rigged: bool
     inferred: list[Label] = Field(max_length=8)
     unsupported: list[Label] = Field(max_length=8)
+    species: Literal["human", "fox", "other"] = "other"
+    white_background: bool = False
+    visor: bool = False
+    shoulder: Literal["none", "left", "right"] = "none"
+    satchel: bool = False
+    boot_color: Color | None = None
+
+    @field_validator("pose", mode="before")
+    @classmethod
+    def pose_spelling(cls, value):
+        if isinstance(value, str):
+            return value.strip().casefold().replace("-", "_").replace(" ", "_")
+        return value
+
+    @field_validator("head_size", "limb_length", mode="before")
+    @classmethod
+    def supported_ratio(cls, value, info):
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < 4:
+            low, high = (0.6, 1.45) if info.field_name == "head_size" else (0.8, 1.2)
+            return min(high, max(low, value))
+        return value
 
 
 class ReferenceObservation(BaseModel):
@@ -93,9 +114,43 @@ def structured_scene(router, role, messages, schema, stage, phase, *, vision=Fal
         try:
             return router.chat(role, messages, schema=schema, think=vision and attempt == 2,
                                num_predict=budget, max_retries=0, keep_alive=0).parsed
-        except StructuredOutputError:
+        except StructuredOutputError as error:
             if attempt == 2:
                 raise
+            messages = [*messages, {"role": "user", "content":
+                        "Repair the JSON against the supplied schema. Validation: " + error.detail}]
+
+
+def explicit_design(prompt):
+    """Сохранить однозначные указания об анатомии, позе и экипировке."""
+    text = prompt.casefold()
+    design = {}
+    if re.search(r"\bfox\b|лис[ауы]", text):
+        design["species"] = "fox"
+        if re.search(r"two legs|biped|двух лап", text):
+            design.update(kind="humanoid", ears="pointed", tail="tufted")
+        elif re.search(r"four legs|four-legged|quadruped|четыр[её]х лап", text):
+            design["kind"] = "quadruped"
+    for letter, pose in (("a", "a_pose"), ("t", "t_pose")):
+        if re.search(rf"\b{letter}[-_ ]pose\b", text):
+            design["pose"] = pose
+    if "white background" in text:
+        design["white_background"] = True
+    if design.get("species") == "fox" and not re.search(r"#[0-9a-f]{6}|\b(?:white fox|black fox|blue fox)\b", text):
+        design.update(primary="#D97028", secondary="#CE6226", accent="#2D2427", face="#F2DFBA")
+    if "low poly" in text or "low-poly" in text:
+        design["style"] = "low_poly"
+    if "raised visor" in text:
+        design["visor"] = True
+    if "shoulder plate" in text:
+        design["shoulder"] = "right" if "right shoulder" in text else "left"
+    if "satchel" in text:
+        design["satchel"] = True
+    if "layered" in text and "armor" in text:
+        design["outfit"] = "armor"
+    if match := re.search(r"boots?\s+(#[0-9a-f]{6})|(#[0-9a-f]{6})\s+boots?", text):
+        design.update(boot_color=match[1] or match[2], boots=True)
+    return design
 
 
 def build_asset_spec(prompt, features, reference, mode, router, stage, on_observation=None):
@@ -111,7 +166,9 @@ def build_asset_spec(prompt, features, reference, mode, router, stage, on_observ
             ReferenceObservation, stage, "describe_photo", vision=True)
         if on_observation:
             on_observation(observation)
-    role = "fast" if "fast" in router.cfg.roles else "coder"
+    design = explicit_design(prompt)
+    complex_asset = bool({"visor", "shoulder", "satchel"} & design.keys())
+    role = "coder" if complex_asset and "coder" in router.cfg.roles else "fast" if "fast" in router.cfg.roles else "coder"
     constraint = ("Select humanoid, robot, quadruped, or unsupported. Set rigged true only for humanoids "
                   "whose prompt asks for rigging or animation." if mode == "character" else
                   "Select lantern, crate, barrel, or tree when that is the named object. "
@@ -121,19 +178,29 @@ def build_asset_spec(prompt, features, reference, mode, router, stage, on_observ
         request += "\nRequired features: " + "; ".join(features)
     if observation:
         request += "\nObserved reference: " + observation.model_dump_json()
+    if design:
+        request += "\nExplicit requirements already extracted: " + json.dumps(design, ensure_ascii=False)
     messages = [
         {"role": "system", "content": (
             "Return one JSON object with every field in the schema. Translate the requested design literally. "
             "Primary is body or jacket, secondary is limb/pants or secondary surface, accent is trim. "
             "Face is skin or muzzle, use #B88165 for unstated human skin. Copy explicitly requested hex colors. "
             "If the request asks to preserve reference colors, use the three hex colors in the observation. "
-            "Use the requested height, proportions, style and pose. For an omitted ratio, use 1. "
+            "Species and anatomy are separate. A fox on two legs is humanoid. "
+            "Use a_pose or t_pose as requested. For an omitted ratio, use 1. "
             "Mark mask, boots, backpack and horns true when requested or visible. Count antennae. "
             "Use tufted for a long tail with a tuft. Unsupported lists only details without a schema field, "
             "otherwise []. Inferred is [] for text-only or lists unseen surfaces for image references. " + constraint)},
         {"role": "user", "content": request},
     ]
-    spec = structured_scene(router, role, messages, AssetSpec, stage, "specify")
+    try:
+        spec = structured_scene(router, role, messages, AssetSpec, stage, "specify")
+    except (AgentOSError, OSError):
+        if role != "coder" or "fast" not in router.cfg.roles:
+            raise
+        role = "fast"
+        spec = structured_scene(router, role, messages, AssetSpec, stage, "specify")
+    spec = AssetSpec.model_validate(spec.model_dump() | design)
     if spec.kind == "unsupported":
         raise ToolError("Выбранный игровой режим не поддерживает этот тип объекта. Для произвольной сцены выберите Blender.")
     if (spec.kind in CHARACTERS) != (mode == "character") or (spec.rigged and spec.kind != "humanoid"):

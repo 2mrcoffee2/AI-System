@@ -34,7 +34,13 @@ class ManagedMedia:
         with ExitStack() as stack:
             fd = os.open(root.anchor, flags)
             stack.callback(os.close, fd)
-            parts = (*root.parts[1:], folder, *(("trash",) if trash else ()))
+            components = folder.split("/")
+            if not (components in (["3d"], ["img"], ["video"]) or
+                    (len(components) == 3 and components[0] == "3d"
+                     and re.fullmatch(r"[\w -]{1,52}(?: \([0-9]{1,8}\))?", components[1])
+                     and re.fullmatch(r"v[1-9][0-9]{0,8}", components[2]))):
+                raise OSError("Недопустимый каталог результата")
+            parts = (*root.parts[1:], *components, *(("trash",) if trash else ()))
             for index, part in enumerate(parts):
                 try:
                     child = os.open(part, flags, dir_fd=fd)
@@ -54,8 +60,8 @@ class ManagedMedia:
 
     @staticmethod
     def info(directory, filename):
-        if not re.fullmatch(r"(?:\.)?agentos-[0-9a-f]{32}-[0-9a-f]{12}-(?:image\.png|preview\.png|first-frame\.png|"
-                            r"(?:front|pose|scene-reference)\.png|model\.(?:stl|scad|glb|blend)|"
+        if not re.fullmatch(r"(?:\.)?(?:agentos-[0-9a-f]{32}-[0-9a-f]{12}-)?(?:image\.png|preview\.png|first-frame\.png|"
+                            r"(?:front|side|pose|scene-reference)\.png|model\.(?:stl|scad|glb|blend)|"
                             r"wan-clip\.(?:mp4|webm)|video\.mp4|voice\.wav|"
                             r"subtitles\.srt|(?:ffprobe|manifest|scene-report)\.json)"
                             r"(?:\.part)?", filename):
@@ -99,21 +105,24 @@ class ManagedMedia:
                 raise OSError("Зарегистрированный файл результата изменён или отсутствует")
         return to_windows_path(self.root(windows_path) / row["folder"] / row["filename"])
 
-    def publish(self, task_id, windows_path, artifact, data):
-        folder = "video" if artifact in VIDEO_FILES else "img" if artifact == "image.png" else "3d"
+    def publish(self, task_id, windows_path, artifact, data, *, scene_folder=None):
+        folder = scene_folder or ("video" if artifact in VIDEO_FILES else "img" if artifact == "image.png" else "3d")
+        filename = artifact if scene_folder else self.name(task_id, artifact)
         digest = hashlib.sha256(data).hexdigest()
         with self.store.connection() as db:
             db.execute("INSERT OR IGNORE INTO managed_media VALUES(?,?,?,?,?,?,0)",
-                       (task_id, artifact, windows_path, folder, self.name(task_id, artifact), digest))
+                       (task_id, artifact, windows_path, folder, filename, digest))
         with self.store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             if artifact == "image.png" and db.execute("SELECT 1 FROM image_trash WHERE task_id=?", (task_id,)).fetchone():
                 raise ValueError("Кадр находится в корзине")
             row = db.execute("SELECT * FROM managed_media WHERE task_id=? AND artifact=?", (task_id, artifact)).fetchone()
             filename = row["filename"]
-            if row["digest"] != digest or row["windows_path"] != windows_path:
+            if row["digest"] != digest or row["windows_path"] != windows_path or row["folder"] != folder:
                 raise ValueError("Зарегистрирован другой результат задачи")
             with self.directory(windows_path, folder, create=True) as directory:
+                if scene_folder:
+                    self.claim_scene_version(directory, task_id)
                 temporary = "." + filename + ".part"
                 final = self.info(directory, filename)
                 partial = self.info(directory, temporary)
@@ -137,6 +146,22 @@ class ManagedMedia:
         with self.directory(windows_path, folder) as directory, suppress(FileNotFoundError):
             os.unlink(temporary, dir_fd=directory)
         return to_windows_path(self.root(windows_path) / folder / filename)
+
+    @staticmethod
+    def claim_scene_version(directory, task_id):
+        name = ".agentos-version"
+        try:
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+        except FileExistsError:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            with os.fdopen(fd, "rb") as stream:
+                if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode) or stream.read(33) != task_id.encode("ascii"):
+                    raise OSError("Версия уже принадлежит другой задаче") from None
+        else:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(task_id.encode("ascii"))
+                stream.flush()
+                os.fsync(stream.fileno())
 
     def open_video(self, row):
         with self.directory(row["windows_path"], "video") as directory:

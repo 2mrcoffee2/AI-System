@@ -205,7 +205,7 @@ class TaskService:
             autonomy="autonomous-in-sandbox", confirm=None, workspace=None, think=None,
             use_memory=True, web_client=None, cancel_event=None, interrupt_event=None,
             sandbox_image=None, project_id=None, read_only_workspace=False, context_messages=None,
-            stack=stacks.DEFAULT, unity_version=None, on_verify=None):
+            stack=stacks.DEFAULT, unity_version=None, on_verify=None, local_workspace_only=False):
         if autonomy not in {"ask-always", "ask-risky", "autonomous-in-sandbox"}:
             raise ValueError("Неизвестный уровень автономности")
         stack_spec = stack if isinstance(stack, stacks.Stack) else stacks.require(stack)
@@ -249,15 +249,16 @@ class TaskService:
             project = Project(registered["name"], ws.root, registered["privacy"])
         else:
             project = load_project(ws.root, self.router.cfg)
-        web = web_client or WebClient(
-            self.router.cfg, project,
-            confirm=lambda text: bool(confirm and confirm("web_request", {"text": text})),
-        )
-        register_web_tools(reg, web)
-        if hasattr(self.router, "embed"):
-            project_key = hashlib.sha256(str(ws.root).encode("utf-8")).hexdigest()
-            register_docs_tools(reg, DocsResearch(self.root / "docs" / project_key / "index.sqlite",
-                                                  self.router, web))
+        if not local_workspace_only:
+            web = web_client or WebClient(
+                self.router.cfg, project,
+                confirm=lambda text: bool(confirm and confirm("web_request", {"text": text})),
+            )
+            register_web_tools(reg, web)
+            if hasattr(self.router, "embed"):
+                project_key = hashlib.sha256(str(ws.root).encode("utf-8")).hexdigest()
+                register_docs_tools(reg, DocsResearch(self.root / "docs" / project_key / "index.sqlite",
+                                                      self.router, web))
         indexer = None
         if use_memory and hasattr(self.router, "embed"):
             memory_path = (self.root / "projects" / project_id / "memory.sqlite"
@@ -273,7 +274,7 @@ class TaskService:
         generated = None
         active_generated = {}
         generated_dir = self.router.cfg.root / "tools" / "generated"
-        if generated_dir.is_dir():
+        if not local_workspace_only and generated_dir.is_dir():
             generated = GeneratedRegistry(generated_dir, self.root / "generated-index.sqlite", self.router,
                                           use_memory=use_memory and hasattr(self.router, "embed"))
             generated.load_all()
@@ -325,7 +326,10 @@ class TaskService:
                        "а отдельный этап проверит сетку и рендер. Не создавай тестовый проект и не запускай проверки сам."
                        if stack_spec.name == "openscad" else
                        "Выполни программную задачу инструментами. Создай файлы и тесты, исправь ошибки, вызови finish.")
-        system_text = (deliverable + " Для документации доступны защищённые веб-инструменты хоста; код выполняй только в песочнице."
+        resources = (" Используй только предоставленный снимок; код выполняй только в песочнице."
+                     if local_workspace_only else
+                     " Для документации доступны защищённые веб-инструменты хоста; код выполняй только в песочнице.")
+        system_text = (deliverable + resources
                        + (" Существующие файлы правь через edit_file (только изменяемый фрагмент), а не "
                           "пересылкой всего файла через write_file; структуру проекта смотри через repo_map."
                           if getattr(context_cfg, "edit_hint", True) else "")

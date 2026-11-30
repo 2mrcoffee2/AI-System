@@ -17,6 +17,7 @@ let caps = null, task = null, controller = null, poll = null, viewer = null, thr
 let geometryInfo = null, stlBlob = null, selected = null;
 let selectionVersion = 0;
 let submitting = false;
+let revisionOf = null;
 const viewOptions = {wire:false, grid:true, spin:false, background:'studio'};
 
 export function mount(form, work) {
@@ -52,12 +53,16 @@ export function focusPrompt() { ui.prompt.focus(); }
 
 export function draftSelection() { return {taskId: selected}; }
 export function resetDraft() {
-  stop(); task = selected = null;
+  stop(); task = selected = revisionOf = null;
   ui.reference.clear(); clearModel(); renderViewer();
 }
 export function restoreDraft(value) {
   selected = value.taskId || null;
   if (state.section === 'scene') latest();
+}
+
+export function draftField(field) {
+  if (field === ui.backend) field.dispatchEvent(new Event('change', {bubbles:true}));
 }
 
 /* ---------- Форма ---------- */
@@ -78,6 +83,17 @@ function buildForm() {
   ui.submit = el('button', {type: 'submit', class: 'btn btn-primary', text: 'Создать модель'});
   ui.copyPrompt = el('button', {type:'button', class:'btn btn-outline btn-small', text:'Изменить описание', disabled:true,
     onclick:() => { if (task) { ui.prompt.value = task.request; recordDraft('scene'); focusPrompt(); } }});
+  ui.revise = el('button', {type:'button', class:'btn btn-outline btn-small', text:'Новая версия', disabled:true,
+    onclick:() => {
+      revisionOf = revisionOf === task?.id ? null : task?.id;
+      if (revisionOf) {
+        ui.prompt.value = task.request;
+        ui.backend.value = task.scene_status?.route?.mode || task.media_result?.backend || 'blender';
+        ui.backend.dispatchEvent(new Event('change', {bubbles:true}));
+        focusPrompt();
+      }
+      renderViewer();
+    }});
   ui.notReady = el('div', {class: 'form-card'});
   ui.fields = el('section', {class: 'card scene-form-card', id:'options-scene'},
     el('h2', {class:'card-title', id:'scene-form-title', text:'Параметры модели'}),
@@ -89,7 +105,7 @@ function buildForm() {
       el('label', {class: 'field', for: 'scene-hole-tolerance'}, el('span', {text: 'Допуск диаметра, мм'}), ui.holeTolerance)),
     el('details', {class: 'more'}, el('summary', {text: 'Референс и обязательные признаки'}),
       ui.reference.node, el('label', {class: 'field', for: 'scene-features'}, el('span', {text: 'Обязательные признаки'}), ui.features)),
-    el('div', {class: 'submit-row'}, ui.submit, ui.copyPrompt));
+    el('div', {class: 'submit-row'}, ui.submit, ui.copyPrompt, ui.revise));
   ui.modelName = el('output', {class:'scene-model-name'});
   ui.form.append(el('form', {class: 'scene-form', 'aria-labelledby': 'scene-form-title', onsubmit: submit},
     ui.fields, el('section', {class:'card scene-form-card'}, el('h2', {class:'card-title', text:'Движок и модель'}),
@@ -162,9 +178,10 @@ async function submit(event) {
       hole_tolerance_mm: number(ui.holeTolerance)};
     const reference = await readReference(ui.reference);
     if (project !== state.projectId) return;
-    const created = await postJson('/scene/tasks', {prompt, backend, asset, dimensions_mm: sizes, features,
+    const created = await postJson('/scene/tasks', {prompt, backend, asset, revision_of:revisionOf, dimensions_mm: sizes, features,
       project_id: project, ...holes, ...reference});
     if (project === state.projectId) ui.reference.clear();
+    revisionOf = null;
     toast('3D-задача поставлена в очередь');
     showQueued(created.id);
     refreshQueue();
@@ -190,6 +207,7 @@ async function latest() {
 }
 
 async function selectTask(id) {
+  if (revisionOf !== id) revisionOf = null;
   stop(); task = null; clearModel(); renderViewer();
   selected = id;
   recordDraft('scene');
@@ -239,6 +257,9 @@ function syncTemplate() {
 function renderViewer(reloadModel = false) {
   const result = task?.media_result;
   ui.copyPrompt.disabled = !task;
+  ui.revise.disabled = task?.status !== 'done' || !task?.project_id || Boolean(task?.media_result?.template);
+  ui.revise.textContent = revisionOf ? 'Отменить новую версию' : 'Новая версия';
+  ui.submit.textContent = revisionOf ? 'Создать новую версию' : 'Создать модель';
   const files = result?.files || [];
   const hasStl = task && ['done', 'failed'].includes(task.status) && files.includes('model.stl');
   const hasGlb = task?.status === 'done' && files.includes('model.glb');
@@ -295,7 +316,7 @@ function renderViewer(reloadModel = false) {
       onclick: () => download('model.stl')}, icon('download'), 'Скачать STL'),
     ...(hasGlb ? [el('button', {type:'button', class:'btn btn-outline', text:'Скачать GLB',
       onclick:() => download('model.glb')}),
-    ...[['front.png','Вид спереди'], ['pose.png','Поза'], ['scene-reference.png','Референс']].filter(([name]) => files.includes(name))
+    ...[['front.png','Вид спереди'], ['side.png','Вид сбоку'], ['pose.png','Поза'], ['scene-reference.png','Референс']].filter(([name]) => files.includes(name))
       .map(([name, label]) => el('button', {type:'button', class:'btn btn-outline', text:label,
         onclick:() => openPreview(name, label)})),
     el('button', {type:'button', class:'btn btn-outline', text:'Скачать спецификацию', onclick:() => download('scene-report.json')})] : []),
@@ -560,12 +581,16 @@ function createViewer(area, positions, gltf) {
     state3d.frame = requestAnimationFrame(loop);
   };
   let drag = null;
-  canvas.addEventListener('pointerdown', event => { drag = {x: event.clientX, y: event.clientY}; canvas.setPointerCapture(event.pointerId); });
+  canvas.addEventListener('pointerdown', event => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    drag = {x: event.clientX, y: event.clientY, sign: event.pointerType === 'mouse' ? -1 : 1};
+    canvas.setPointerCapture(event.pointerId);
+  });
   canvas.addEventListener('pointermove', event => {
     if (!drag) return;
-    // Движение вверх поднимает камеру над моделью, как в согласованном макете.
-    turn((event.clientX - drag.x) * 0.008, (drag.y - event.clientY) * 0.006);
-    drag = {x: event.clientX, y: event.clientY};
+    turn(drag.sign * (event.clientX - drag.x) * 0.008, drag.sign * (drag.y - event.clientY) * 0.006);
+    drag.x = event.clientX;
+    drag.y = event.clientY;
   });
   canvas.addEventListener('pointerup', () => { drag = null; });
   canvas.addEventListener('pointercancel', () => { drag = null; });
@@ -655,6 +680,7 @@ function renderChecks() {
   }
   if (result) {
     const route = result.route || progress?.route;
+    if (progress?.version?.folder) row('ok', 'Версия модели', progress.version.folder + ' · v' + progress.version.version);
     if (route) row('ok', 'Маршрут', (route.automatic ? 'Авто → ' : '') + route.engine +
       (route.mode ? ' · ' + (route.mode === 'character' ? 'персонаж' : 'игровой объект') : ''));
     if (result.asset) {
