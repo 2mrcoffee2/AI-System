@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 STATES = frozenset(["queued", "running", "awaiting_approval", "pause_requested", "cancel_requested", "paused", "interrupted", "completed", "failed", "cancelled", "done", "gave_up", "verify_failed", "unverified", "stuck", "budget_steps", "budget_time", "context_exhausted", "error"])
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 _CHANGES: dict[str, int] = {}
 INDEXES = (
     "CREATE INDEX IF NOT EXISTS actions_task ON actions(task_id,status)",
@@ -127,6 +127,22 @@ class Store:
                 """CREATE TABLE IF NOT EXISTS panel_jobs(
               task_id TEXT PRIMARY KEY REFERENCES tasks(id),
               role TEXT NOT NULL, verify TEXT NOT NULL, options TEXT NOT NULL DEFAULT '{}')""",
+                """CREATE TABLE IF NOT EXISTS video_series(
+              id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+              created TEXT NOT NULL, fingerprint TEXT NOT NULL,
+              start_at TEXT, cutoff_at TEXT, zone TEXT, cancelled_at TEXT,
+              revision INTEGER NOT NULL DEFAULT 1)""",
+                """CREATE TABLE IF NOT EXISTS video_attempts(
+              task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+              series_id TEXT NOT NULL REFERENCES video_series(id) ON DELETE CASCADE,
+              item INTEGER NOT NULL, attempt INTEGER NOT NULL, reason TEXT, not_before TEXT,
+              review TEXT NOT NULL DEFAULT 'pending', reviewed_at TEXT,
+              UNIQUE(series_id,item,attempt))""",
+                """CREATE TABLE IF NOT EXISTS video_closed_windows(
+              series_id TEXT NOT NULL REFERENCES video_series(id) ON DELETE CASCADE,
+              revision INTEGER NOT NULL, start_at TEXT NOT NULL, cutoff_at TEXT NOT NULL,
+              zone TEXT NOT NULL, deferred INTEGER NOT NULL, resumed_at TEXT NOT NULL,
+              PRIMARY KEY(series_id,revision))""",
                 """CREATE TABLE IF NOT EXISTS image_trash(
               task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, deleted_at TEXT NOT NULL)""",
                 "CREATE INDEX IF NOT EXISTS image_trash_expiry ON image_trash(deleted_at)",
@@ -218,17 +234,26 @@ class Store:
         """
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
+            now = now or datetime.now(UTC)
             if panel_only:
                 candidates = db.execute("""SELECT tasks.*, panel_jobs.role AS job_role FROM tasks
                     JOIN panel_jobs ON panel_jobs.task_id=tasks.id
-                    WHERE tasks.status='queued' AND NOT EXISTS
+                    LEFT JOIN video_attempts AS va ON va.task_id=tasks.id
+                    LEFT JOIN video_series AS vs ON vs.id=va.series_id
+                    WHERE tasks.status='queued'
+                    AND (vs.id IS NULL OR (vs.cancelled_at IS NULL
+                         AND (vs.start_at IS NULL OR vs.start_at<=:now)
+                         AND (vs.cutoff_at IS NULL OR vs.cutoff_at>:now)
+                         AND (va.not_before IS NULL OR va.not_before<=:now)))
+                    AND NOT EXISTS
                     (SELECT 1 FROM tasks AS active WHERE active.project_id=tasks.project_id
                      AND active.id!=tasks.id AND (active.status IN
                        ('running','awaiting_approval','pause_requested','cancel_requested') OR
                        (active.status='queued' AND active.id IN
                         (SELECT task_id FROM approvals WHERE status IN ('approved','rejected','expired')))))
-                    ORDER BY tasks.created,tasks.id LIMIT 50""").fetchall()
-                row = pick_candidate(candidates, prefer_group, max_wait_s, now or datetime.now(UTC))
+                    ORDER BY tasks.created,tasks.id LIMIT 50""",
+                    {"now": now.astimezone(UTC).isoformat()}).fetchall()
+                row = pick_candidate(candidates, prefer_group, max_wait_s, now)
             else:
                 row = db.execute("""SELECT * FROM tasks AS candidate WHERE status='queued' AND kind='code'
                     AND id NOT IN (SELECT task_id FROM panel_jobs) AND NOT EXISTS
@@ -245,6 +270,17 @@ class Store:
                        (pid, _process_start(pid), row["id"]))
             self._event(db, row["id"], "state", {"status": "running"})
             return dict(row)
+
+    def finish_recovered_video(self, task_id):
+        """Закрыть прерванную задачу после повторной проверки опубликованных файлов."""
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            updated = db.execute("""UPDATE tasks SET status='done' WHERE id=? AND kind='video'
+                AND status='interrupted' AND EXISTS (SELECT 1 FROM events
+                WHERE task_id=tasks.id AND component='video_result')""", (task_id,))
+            if updated.rowcount:
+                self._event(db, task_id, "state", {"status": "done", "recovered": True})
+            return bool(updated.rowcount)
 
     def _event(self, db, task_id, component, payload):
         db.execute("INSERT INTO events(task_id,timestamp,component,payload) VALUES(?,?,?,?)",

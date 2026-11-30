@@ -273,15 +273,25 @@ class PanelWorker:
     def enqueue(self, request, criteria, project_id, kind, options, reference=None):
         return self.enqueue_many(project_id, kind, [(request, criteria, options, reference)])[0]
 
-    def enqueue_many(self, project_id, kind, jobs):
+    def enqueue_many(self, project_id, kind, jobs, *, series=None):
         with PANEL_PROJECT_LOCK, self.store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             if project_id and db.execute("SELECT 1 FROM projects WHERE id=? AND archived=1 UNION ALL "
                                          "SELECT 1 FROM project_audit WHERE project_id=? AND action='project_deleted'",
                                          (project_id, project_id)).fetchone():
                 raise ValueError("Проект недоступен")
-            ids = [self._insert_job(db, request, criteria, project_id, kind, options, reference)
-                   for request, criteria, options, reference in jobs]
+            if series is not None:
+                previous = self.video.series.existing(db, series)
+                if previous is not None:
+                    return previous
+                self.video.series.insert(db, series)
+            ids = []
+            for number, (request, criteria, options, reference) in enumerate(jobs, start=1):
+                task_id = self._insert_job(db, request, criteria, project_id, kind, options, reference)
+                ids.append(task_id)
+                if series is not None:
+                    db.execute("INSERT INTO video_attempts(task_id,series_id,item,attempt) VALUES(?,?,?,1)",
+                               (task_id, series["id"], number))
         self.wake.set()
         return ids
 
@@ -500,6 +510,8 @@ class PanelWorker:
 
     def _loop(self) -> None:
         with suppress(sqlite3.Error):
+            self.video.recover()
+        with suppress(sqlite3.Error):
             self.media.restore_legacy_frames()
         while not self.stop_event.is_set():
             self.last_poll_at = self.store.now()
@@ -620,7 +632,8 @@ class PanelWorker:
                 context_messages=self._context(row))
         elif row["kind"] == "video":
             final = self.video.run(row, options, cancel)
-            self.store.transition(task_id, final, expected={"running"})
+            if self.store.transition(task_id, final, expected={"running"}) and final == "failed":
+                self.video.series.retry_transient(row)
         else:
             try:
                 final = self.media.run(row, options, cancel)

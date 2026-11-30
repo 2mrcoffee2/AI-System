@@ -7,10 +7,12 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 import unicodedata
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlencode
@@ -40,12 +42,13 @@ from .paths import ProjectPathError, reject_redirects, to_wsl_path
 from .router import AgentOSError
 from .tools.base import ToolError
 from .tools.workspace import Workspace
+from .video_assembler import VideoAssemblyError, VideoExport, _verify
 from .video_pipeline import (
     EXPORT,
     INPUTS,
-    MAX_JOBS,
     BatchSpec,
     JobSpec,
+    MediaProbe,
     Pipeline,
     SceneSpec,
     SpeechWorker,
@@ -53,6 +56,14 @@ from .video_pipeline import (
     WanClips,
     WanSpec,
     random_seed,
+)
+from .video_series import (
+    MAX_SERIES_ITEMS,
+    SeriesResume,
+    SeriesReview,
+    SeriesWindow,
+    VideoSeries,
+    window_fields,
 )
 from .video_worker import SILERO_CIS_FILE, SILERO_CIS_VOICE, silero_cis_verified
 
@@ -72,6 +83,7 @@ PUBLISHING_RU = {"language": "ru", "provider": "silero", "voice": SILERO_CIS_VOI
 CYRILLIC = re.compile(r"[А-Яа-яЁё]")
 ASR_MODEL = "Systran/faster-whisper-small"
 ARTIFACT_LIMIT = 128_000_000
+MIN_DISK_BYTES = 1024**3
 
 
 def mostly_russian(text):
@@ -116,7 +128,9 @@ class VideoBatch(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     project_id: str = Field(min_length=1, max_length=80)
-    jobs: list[VideoInput] = Field(min_length=1, max_length=MAX_JOBS)
+    jobs: list[VideoInput] = Field(min_length=1, max_length=MAX_SERIES_ITEMS)
+    window: SeriesWindow | None = None
+    submission_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
 
 
 class StopVideo:
@@ -178,6 +192,7 @@ class PanelVideo:
         self.cfg = worker.router.cfg.video
         self.managed = self.media.managed
         self.staging = Path(self.cfg.staging_root or worker.data_dir / "video-work").expanduser().absolute()
+        self.series = VideoSeries(self)
 
     def project(self, project_id):
         try:
@@ -308,7 +323,7 @@ class PanelVideo:
                                   "Проверьте папку проекта и video.staging_root"),
         }
 
-    def enqueue(self, project_id, inputs, batch_id=None):
+    def enqueue(self, project_id, inputs, batch_id=None, *, series=None):
         project = self.project(project_id)
         checks = self.capabilities(project)
         blockers = dict.fromkeys(
@@ -338,7 +353,7 @@ class PanelVideo:
                 options["first_frame"] = {"sha256": hashlib.sha256(reference).hexdigest(), "bytes": len(reference)}
             jobs.append((item.prompt, "", options, reference))
         try:
-            return self.worker.enqueue_many(project_id, "video", jobs)
+            return self.worker.enqueue_many(project_id, "video", jobs, series=series)
         except ValueError as error:
             raise HTTPException(403, str(error)) from error
 
@@ -352,10 +367,13 @@ class PanelVideo:
                              (task_id,)).fetchone()
         options = json.loads(row[0]) if row else {}
         result = self.result(task)
+        reconciliation = self.media.latest(task_id, "video_reconciliation")
         if task["status"] == "interrupted":
-            detail = " Предыдущее задание может оставаться в ComfyUI." if progress["stage"] == "wan" else ""
+            detail = (reconciliation or {}).get("message", "")
+            if not detail and progress["stage"] == "wan":
+                detail = "Проверьте прежнее задание в истории ComfyUI."
             error = {"code": "interrupted", "message": "Панель остановилась на этом этапе. "
-                                                       "Автоматический повтор отключён." + detail}
+                                                       "Автоматический повтор отключён. " + detail}
         cancellation = self.media.latest(task_id, "comfy_cancel") or {}
         unconfirmed = cancellation.get("mode") in {"pending_only", "unknown"}
         if task["status"] == "cancelled" and progress["stage"] == "wan" and not cancellation:
@@ -369,10 +387,86 @@ class PanelVideo:
                 "prompt_id": submitted.get("prompt_id"), "result": result,
                 "profile": profile, "mode": "i2v" if options.get("first_frame") else "t2v",
                 "speech": (result or {}).get("speech") or options.get("speech") or speech_metadata(language),
-                "prompt": self.media.latest(task_id, "video_prompt")}
+                "prompt": self.media.latest(task_id, "video_prompt"), "reconciliation": reconciliation}
 
     def result(self, task):
         return self.media.latest(task["id"], "video_result") if task["status"] == "done" else None
+
+    def artifacts_ready(self, task, result):
+        if not result or not {"clip", "video", "voice", "subtitles", "manifest"} <= result["artifacts"].keys():
+            return False
+        try:
+            for artifact in result["artifacts"].values():
+                row = self.managed.entry(task["id"], artifact["name"])
+                if not row or not row["ready"] or not self.managed.exists(row):
+                    return False
+        except (OSError, ProjectPathError):
+            return False
+        return True
+
+    def recover(self):
+        with self.worker.store.connection() as db:
+            rows = db.execute("""SELECT t.* FROM tasks AS t JOIN video_attempts v ON v.task_id=t.id
+                WHERE t.status='interrupted' OR (t.status='failed' AND v.attempt=1)""").fetchall()
+        for row in rows:
+            try:
+                if row["status"] == "interrupted":
+                    self.reconcile(dict(row))
+                else:
+                    self.series.retry_transient(dict(row))
+            except (OSError, ToolError, PipelineFailure, ValueError):
+                continue
+
+    def reconcile(self, task):
+        tid = task["id"]
+        previous = self.media.latest(tid, "video_reconciliation")
+        result = self.media.latest(tid, "video_result")
+        if task["status"] == "interrupted" and self.artifacts_ready(task, result):
+            row = self.managed.entry(tid, result["artifacts"]["video"]["name"])
+            try:
+                with self.managed.open_video(row) as stream:
+                    report = MediaProbe(self.cfg.ffprobe).probe(Path(f"/proc/{os.getpid()}/fd/{stream.fileno()}"))
+                    _verify(report, result["speech"]["duration_s"], VideoExport(fps=24))
+                if self.worker.store.finish_recovered_video(tid):
+                    return
+            except (OSError, RuntimeError, VideoAssemblyError, KeyError, ValueError):
+                pass
+        submitted = self.media.latest(tid, "comfy_submission") or {}
+        external = "unknown"
+        message = "Проверьте историю ComfyUI. Повтор разрешён после подтверждения исхода."
+        try:
+            identifier = str(uuid.UUID(submitted.get("prompt_id", "")))
+        except (ValueError, TypeError, AttributeError):
+            identifier = None
+        if identifier:
+            try:
+                with self.provider().transport.client() as client:
+                    r = client.get("/history/" + identifier, timeout=3)
+                    r.raise_for_status()
+                    job = r.json().get(identifier, {})
+                    if job.get("status", {}).get("status_str") == "error":
+                        external = "failed"
+                        message = "История ComfyUI подтверждает ошибку. Можно создать новую попытку."
+                    elif job.get("status", {}).get("completed") is True:
+                        external = "done"
+                        message = "ComfyUI завершил граф. Проверенный экспорт AgentOS отсутствует. Можно создать новую попытку."
+                        if job.get("outputs") and self.media.latest(tid, "video_raw") is None:
+                            self.media.event(tid, "video_raw", {"prompt_id": identifier})
+                    else:
+                        q = client.get("/queue", timeout=3)
+                        q.raise_for_status()
+                        if any(len(row) > 1 and row[1] == identifier for key in ("queue_running", "queue_pending")
+                               for row in q.json().get(key, [])):
+                            external = "active"
+                            message = "Прежнее задание ещё в ComfyUI. После завершения нажмите «Сверить ComfyUI»."
+            except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+                pass
+        elif self.media.latest(tid, "wan_dispatch") is None:
+            external = "not_sent"
+            message = "Панель остановилась до отправки графа. Можно создать новую попытку."
+        state = {"external": external, "message": message}
+        if state != previous:
+            self.media.event(tid, "video_reconciliation", state)
 
     def run(self, task, options, cancel):
         task_id = task["id"]
@@ -388,6 +482,8 @@ class PanelVideo:
                 if progress is None or progress in {0, 1}:
                     self.media.event(task_id, "stage", {"stage": name})
                 self.media.event(task_id, "video_progress", {"stage": name, "progress": progress})
+                if name == "asr":
+                    self.media.event(task_id, "video_raw", {})
 
         def emit(name, payload):
             self.media.event(task_id, name, payload)
@@ -399,6 +495,10 @@ class PanelVideo:
                 raise PipelineFailure("storage", "Папка проекта изменилась или недоступна.")
             root = self.staging / task_id
             reject_redirects(root)
+            for label, path in (("проекта", self.managed.root(project["windows_path"])), ("временных файлов", self.staging)):
+                parent = next(candidate for candidate in (path, *path.parents) if candidate.exists())
+                if shutil.disk_usage(parent).free < MIN_DISK_BYTES:
+                    raise PipelineFailure("disk_space", f"В каталоге {label} требуется не менее 1 ГиБ свободного места.")
             root.mkdir(mode=0o700, parents=True, exist_ok=False)
             item = VideoInput.model_validate(options["input"])
             reference = self.first_frame(task_id, options)
@@ -583,6 +683,8 @@ class PipelineFailure(RuntimeError):
 
 
 def pipeline_failure(stage, error):
+    if error.startswith("WanBackendOffline:"):
+        return PipelineFailure("wan_unreachable", "ComfyUI не ответил до отправки графа.")
     if error.startswith("WanReferenceError:"):
         return PipelineFailure("wan_i2v_input", error.partition(": ")[2])
     if error.startswith("VoiceTooLong:"):
@@ -676,7 +778,7 @@ def video_routes(worker, authorize):
             for language in SPEECH
         }
         return {"ready": speech["en"]["ready"], "speech": speech, "i2v": checks.get("i2v"),
-                "max_batch": MAX_JOBS, "profiles": PROFILES, "checks": checks}
+                "max_batch": MAX_SERIES_ITEMS, "profiles": PROFILES, "checks": checks}
 
     @routes.post("/tasks", status_code=201)
     async def enqueue(request: Request):
@@ -687,10 +789,50 @@ def video_routes(worker, authorize):
 
     @routes.post("/batches", status_code=201)
     async def enqueue_batch(request: Request):
-        value = await video_body(request, VideoBatch, MAX_JOBS)
-        batch_id = uuid.uuid4().hex
-        ids = await run_in_threadpool(video.enqueue, value.project_id, value.jobs, batch_id)
+        value = await video_body(request, VideoBatch, MAX_SERIES_ITEMS)
+        batch_id = value.submission_id or uuid.uuid4().hex
+        now = datetime.now(UTC)
+        digest = hashlib.sha256(value.model_dump_json(exclude={"submission_id"}).encode()).hexdigest()
+        series = {"id": batch_id, "project_id": value.project_id, "created": now.isoformat(), "fingerprint": digest}
+        with worker.store.connection() as db:
+            ids = video.series.existing(db, series)
+        if ids is None:
+            start, cutoff, zone = window_fields(value.window, now)
+            series.update(start_at=start, cutoff_at=cutoff, zone=zone)
+            ids = await run_in_threadpool(video.enqueue, value.project_id, value.jobs, batch_id, series=series)
         return {"batch_id": batch_id, "ids": ids}
+
+    @routes.get("/batches")
+    def batches(project_id: str):
+        return {"items": video.series.list(project_id)}
+
+    @routes.get("/batches/{batch_id}")
+    def batch(batch_id: str, project_id: str):
+        return video.series.summary(batch_id, project_id)
+
+    @routes.post("/batches/{batch_id}/resume")
+    def resume(batch_id: str, project_id: str, value: SeriesResume):
+        return video.series.resume(batch_id, project_id, value)
+
+    @routes.post("/batches/{batch_id}/cancel")
+    def cancel_batch(batch_id: str, project_id: str):
+        return video.series.cancel(batch_id, project_id)
+
+    @routes.post("/batches/{batch_id}/items/{task_id}/review")
+    def review(batch_id: str, task_id: str, project_id: str, value: SeriesReview):
+        return video.series.review(batch_id, project_id, task_id, value)
+
+    @routes.post("/batches/{batch_id}/items/{task_id}/{operation}")
+    def attempt(batch_id: str, task_id: str, project_id: str, operation: Literal["rerun", "reconcile"]):
+        video.project(project_id)
+        if not video.series.contains(batch_id, project_id, task_id):
+            raise HTTPException(404, "Попытка не найдена.")
+        task = worker.store.task(task_id)
+        if operation == "rerun":
+            video.series.rerun(task)
+        elif task["status"] in {"interrupted", "failed", "cancelled"}:
+            video.reconcile(task)
+        return video.series.summary(batch_id, project_id)
 
     @routes.get("/gallery")
     def gallery(project_id: str, limit: int = Query(30, ge=1, le=100), offset: int = Query(0, ge=0)):

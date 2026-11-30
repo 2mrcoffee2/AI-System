@@ -1,4 +1,4 @@
-// Video Studio: сборка ролика, пакет до трёх заданий и галерея готовых MP4.
+// Video Studio: сборка ролика, видеосерии и галерея готовых MP4.
 // Контракт выдачи — docs/VIDEO_WEB.md. Серверные значения выводятся только через textContent.
 import {
   ACTIVE, FAILED, api, apiBlob, el, emit, fmtDateTime, fmtDuration, icon, postJson, projectQuery,
@@ -33,6 +33,7 @@ let projectVersion = 0, previewVersion = 0;
 let gallery = [], galleryError = '', galleryLoading = false;
 let selected = null, task = null, taskError = '';
 let batch = null, batchTasks = [], batchError = '';
+let seriesList = [], seriesBusy = false, seriesKey = null;
 let submitting = false, batchSubmitting = false, cancelling = false;
 let jobRows = [], nextRow = 0;
 let tab = 'Генерация видео';
@@ -167,7 +168,7 @@ function watch(id) {
 function schedulePoll() {
   clearInterval(poll);
   const tracked = [task, ...batchTasks].filter(Boolean);
-  if (!tracked.some(item => ACTIVE.includes(item.status))) return;
+  if (!tracked.some(item => ACTIVE.includes(item.status) || item.status === 'scheduled')) return;
   poll = setInterval(() => {
     if (document.hidden || !ui.body?.isConnected) return;
     if (task) refreshTask(task.id);
@@ -231,7 +232,8 @@ async function refreshTask(id) {
     if (id === selected) taskError = '';
     moved = changed(data);
     if (batch?.ids.includes(id)) {
-      batchTasks = batchTasks.map(item => (item.id === id ? data : item));
+      if (batch.items) void refreshBatch();
+      else batchTasks = batchTasks.map(item => (item.id === id ? data : item));
       if (selected === id) task = data;
     } else task = data;
     if (!ACTIVE.includes(data.status)) { watchers.get(id)?.abort(); watchers.delete(id); }
@@ -246,12 +248,30 @@ async function refreshTask(id) {
   schedulePoll();
   publishContext();
   if (tab === 'Генерация видео') renderStudio();
-  if (tab === 'Пакетное производство') renderBatch();
+  if (tab === 'Пакетное производство' && !batch?.items) renderBatch();
 }
 
 async function refreshBatch() {
   if (!batch) return;
   const project = state.projectId, version = ++batchVersion;
+  try {
+    const data = await api(batchPath());
+    if (version !== batchVersion || project !== state.projectId) return;
+    batch = data;
+    batchTasks = data.items;
+    batchError = '';
+    schedulePoll();
+    publishContext();
+    if (tab === 'Пакетное производство') ui.batchLive?.replaceChildren(batchResults());
+    return;
+  } catch (error) {
+    if (version !== batchVersion || project !== state.projectId) return;
+    if (error.status !== 404) {
+      batchError = error.message;
+      if (tab === 'Пакетное производство') ui.batchLive?.replaceChildren(batchResults());
+      return;
+    }
+  }
   const reads = batch.ids.map(id => {
     const readVersion = ++taskVersion;
     taskVersions.set(id, readVersion);
@@ -293,7 +313,7 @@ async function loadCapabilities() {
     if (version !== capsVersion || project !== state.projectId) return;
     caps = data;
     capsError = '';
-    maxBatch = Number.isInteger(data.max_batch) && data.max_batch > 0 ? Math.min(data.max_batch, 3) : 3;
+    maxBatch = Number.isInteger(data.max_batch) && data.max_batch > 0 ? Math.min(data.max_batch, 10) : 3;
     fillProfiles();
   } catch (error) {
     if (version !== capsVersion || project !== state.projectId) return;
@@ -621,6 +641,7 @@ function stateCard(item) {
   const failure = failureText(item);
   const result = item.result || item.video?.result || null;
   const interrupted = item.status === 'interrupted';
+  const prompt = item.video?.prompt;
   const rows = [['Задача', short(item.id)], ['Статус', statusLabel(item.ui_status || item.status)],
     ['Этап', stageText(item)],
     ...(item.video?.batch_id ? [['Пакет', short(item.video.batch_id)]] : []),
@@ -633,6 +654,9 @@ function stateCard(item) {
     ACTIVE.includes(item.status) ? progressBar(item) : null,
     failure ? el('p', {class: 'hint', role: 'alert', text: failure}) : null,
     interrupted ? note('Перед новым запуском проверьте очередь ComfyUI. «Собрать ролик» создаёт отдельную задачу.') : null,
+    prompt ? el('details', {class: 'more'}, el('summary', {text: 'Исходный и фактический запрос Wan'}),
+      note('Сцена: ' + prompt.original), prompt.original_motion ? note('Движение: ' + prompt.original_motion) : null,
+      note('В Wan: ' + (prompt.sent || prompt.wan))) : null,
     taskActions(item));
 }
 
@@ -715,8 +739,17 @@ async function submitBatch(event) {
       if (frame.reference) jobs[index].first_frame = {data: frame.reference, mime: frame.mime};
     }
     if (version !== projectVersion) return;
-    const created = await postJson('/video/batches', {project_id: project, jobs});
+    const window = readWindow();
+    if (window === undefined) return;
+    const payload = {project_id: project, jobs, ...(window ? {window} : {})};
+    const fingerprint = JSON.stringify(payload);
+    if (seriesKey?.fingerprint !== fingerprint) {
+      seriesKey = {fingerprint, id: crypto.randomUUID().replaceAll('-', '')};
+    }
+    const created = await postJson('/video/batches', {...payload, submission_id: seriesKey.id});
+    seriesKey = null;
     if (project !== state.projectId || version !== projectVersion) return;
+    ui.start.value = ''; ui.cutoff.value = '';
     for (const id of batch?.ids || []) {
       if (id !== selected) { watchers.get(id)?.abort(); watchers.delete(id); }
     }
@@ -725,8 +758,8 @@ async function submitBatch(event) {
     batchTasks = batch.ids.map(id => ({id, status: 'queued', request: ''}));
     remember('batch', batch.id);
     remember('batch-ids', batch.ids.join(','));
-    for (const id of batch.ids) watch(id);
     toast('Пакет из ' + batch.ids.length + ' заданий поставлен в очередь');
+    void loadSeries(false);
     await refreshBatch();
   } catch (error) { if (version === projectVersion) showError(error); }
   finally {
@@ -737,18 +770,145 @@ async function submitBatch(event) {
 
 function batchTaskCard(item, index) {
   const failure = item.missing || failureText(item);
+  const label = {deferred: 'Отложено до возобновления', scheduled: 'Ожидает начала окна'}[item.status];
+  const review = {approved: 'Одобрен', retry: 'Нужна новая попытка', pending: 'Ожидает проверки'};
+  const attemptPath = '/items/' + encodeURIComponent(item.id);
   return el('section', {class: 'card v3-batch-task'},
     el('h3', {class: 'card-title', text: 'Задание ' + (index + 1) + ' · задача ' + short(item.id)}),
-    el('p', {class: 'hint', text: stageText(item) + ' · ' + statusLabel(item.ui_status || item.status)}),
+    el('p', {class: 'hint', text: label || stageText(item) + ' · ' + statusLabel(item.ui_status || item.status)}),
     ACTIVE.includes(item.status) ? progressBar(item) : null,
     failure ? el('p', {class: 'hint', role: 'alert', text: failure}) : null,
+    item.video?.reconciliation ? note(item.video.reconciliation.message) : null,
+    item.valid ? note('Ручная проверка · ' + review[item.review]) : null,
+    item.attempts?.length > 1 ? el('details', {class: 'more'}, el('summary', {text: 'Попытки · ' + item.attempts.length}),
+      el('ul', {class: 'v3-rows'}, item.attempts.map(previous => el('li', {},
+        el('span', {text: short(previous.id) + ' · ' + statusLabel(previous.status) + ' · ' + (previous.reason || 'первая')}),
+        previous.status === 'done' && previous.id !== item.id ? action('Открыть', () => openAttempt(previous.id)) : null)))) : null,
+    item.valid ? el('div', {class: 'actions'},
+      ...Object.entries(review).filter(([value]) => value !== item.review).map(([value, text]) =>
+        action(text, () => seriesAction(attemptPath + '/review', {review: value})))) : null,
     el('div', {class: 'actions'},
       el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Открыть MP4',
         disabled: !hasVideo(item), onclick: () => { selectTask(item.id); task = item; select('Генерация видео'); }}),
       el('button', {type: 'button', class: 'btn btn-outline btn-small', disabled: !hasVideo(item),
         onclick: () => download(item)}, icon('download'), 'Скачать'),
       el('button', {type: 'button', class: 'btn btn-danger btn-small', text: 'Отменить',
-        disabled: !ACTIVE.includes(item.status), onclick: () => cancel(item)})));
+        disabled: !ACTIVE.includes(item.status) && !label,
+        onclick: () => cancel(item)}),
+      item.attempts && ['done', 'failed', 'cancelled', 'interrupted'].includes(item.status)
+        ? action('Повторить с тем же seed', () => seriesAction(attemptPath + '/rerun')) : null,
+      item.video?.prompt_id && ['interrupted', 'failed', 'cancelled'].includes(item.status)
+        ? action('Сверить ComfyUI', () => seriesAction(attemptPath + '/reconcile')) : null));
+}
+
+const action = (text, onclick) => el('button', {type: 'button', class: 'btn btn-outline btn-small', text, onclick});
+
+function batchPath(suffix = '') {
+  return '/video/batches/' + encodeURIComponent(batch.id) + suffix + '?' + projectQuery(new URLSearchParams());
+}
+
+async function openAttempt(id) {
+  selectTask(id);
+  select('Генерация видео');
+  await refreshTask(id);
+}
+
+async function seriesAction(suffix, payload = {}) {
+  if (!batch || seriesBusy) return;
+  const id = batch.id, project = state.projectId;
+  seriesBusy = true;
+  try {
+    const data = await postJson(batchPath(suffix), payload);
+    if (project !== state.projectId || id !== batch?.id) return;
+    batch = data;
+    batchTasks = data.items;
+    await refreshBatch();
+  } catch (error) { showError(error); }
+  finally { seriesBusy = false; }
+}
+
+async function loadSeries(selectLatest = true) {
+  const project = state.projectId, version = projectVersion;
+  if (!project || !state.connected) return;
+  try {
+    const data = await api('/video/batches?' + projectQuery(new URLSearchParams()));
+    if (version !== projectVersion || project !== state.projectId) return;
+    seriesList = data.items;
+    if (selectLatest && !batch && seriesList[0]) await chooseSeries(seriesList[0].id);
+    if (tab === 'Пакетное производство') ui.batchLive?.replaceChildren(batchResults());
+  } catch (error) {
+    if (![404, 405].includes(error.status) && project === state.projectId) showError(error);
+  }
+}
+
+async function chooseSeries(id) {
+  if (!id) return;
+  batch = {id, ids: []};
+  batchTasks = [];
+  remember('batch', id);
+  await refreshBatch();
+}
+
+function windowControls() {
+  if (ui.windowControls) return ui.windowControls;
+  const field = (id, label, type, value) => {
+    const input = el('input', {type, id, value, ...(type === 'datetime-local' ? {step: '1'} : {})});
+    return [input, el('label', {class: 'field', for: id}, el('span', {text: label}), input)];
+  };
+  const [start, startLabel] = field('video-window-start', 'Начало окна', 'datetime-local', '');
+  const [cutoff, cutoffLabel] = field('video-window-cutoff', 'Конец окна', 'datetime-local', '');
+  const zoneName = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const [zone, zoneLabel] = field('video-window-zone', 'Часовой пояс IANA', 'text', zoneName);
+  Object.assign(ui, {start, cutoff, zone});
+  ui.windowControls = el('details', {class: 'more'}, el('summary', {text: 'Окно запуска'}),
+    note('Пустое окно запускает серию сразу. После конца окна новые задачи откладываются.'),
+    note('Браузер можно закрыть. Для запуска нужна работающая панель, WSL и Windows.'),
+    el('div', {class: 'stack'}, startLabel, cutoffLabel, zoneLabel));
+  return ui.windowControls;
+}
+
+function readWindow() {
+  if (!ui.start.value && !ui.cutoff.value) return null;
+  if (!ui.start.value || !ui.cutoff.value || !ui.zone.value.trim()) {
+    toast('Укажите начало, конец и часовой пояс.', 'error');
+    return undefined;
+  }
+  return {start: ui.start.value, cutoff: ui.cutoff.value, zone: ui.zone.value.trim()};
+}
+
+function batchResults() {
+  const choices = seriesList.length ? el('label', {class: 'field'}, el('span', {text: 'Сохранённая серия'}),
+    el('select', {value: batch?.id || '', onchange: event => void chooseSeries(event.target.value)},
+      seriesList.map(row => el('option', {value: row.id, text: short(row.id) + ' · ' + fmtDateTime(row.created)})))) : null;
+  if (!batch) return card('Пакет', choices, note('Пакет ещё не запускался в этом проекте.'));
+  const c = batch.counts;
+  const dates = batch.start_at ? new Intl.DateTimeFormat('ru', {
+    timeZone: batch.zone, dateStyle: 'short', timeStyle: 'medium',
+  }) : null;
+  const windowLabel = dates ? note(dates.format(new Date(batch.start_at)) + ' – '
+    + dates.format(new Date(batch.cutoff_at)) + ' · ' + batch.zone) : null;
+  const summary = c ? [
+    note('Сгенерировано ' + c.generated + ' · Проверено ' + c.valid + ' · Просмотрено ' + c.reviewed + ' · Одобрено ' + c.approved),
+    note('Ошибки ' + c.failed + ' · Отменено ' + c.cancelled + ' · Отложено ' + c.deferred
+      + ' · Прервано ' + c.interrupted + ' · Повторы ' + c.retried + ' · Время ' + fmtDuration(batch.elapsed_s)),
+    batch.phase === 'expired' && c.deferred ? note('Окно закончилось. Отложенные задачи ждут явного возобновления.') : null,
+    c.scheduled ? note('Ожидает начала сохранённого окна.') : null,
+    ...(batch.closed_windows || []).map(previous => note('При завершении окна ' + previous.revision
+      + ' отложено задач: ' + previous.deferred)),
+    c.deferred || c.queued || c.running || c.scheduled ? el('div', {class: 'actions'},
+      c.deferred ? action('Возобновить серию', () => {
+        const window = readWindow();
+        if (window !== undefined) void seriesAction('/resume', {revision: batch.revision, window});
+      }) : null,
+      action('Отменить серию', async () => {
+        if (await confirmAction('Отмена серии', 'Отменить активную и ожидающие задачи этой серии?')) {
+          await seriesAction('/cancel');
+        }
+      })) : null,
+  ] : [note('Готово ' + batchTasks.filter(hasVideo).length + ' из ' + batch.ids.length)];
+  return card('Пакет ' + short(batch.id), choices, note('Идентификатор пакета: ' + batch.id), windowLabel, summary,
+    batchError ? el('p', {class: 'hint', role: 'alert', text: batchError}) : null,
+    el('div', {class: 'v3-batch-rows'}, batchTasks.map(batchTaskCard)));
 }
 
 function renderBatch() {
@@ -759,6 +919,7 @@ function renderBatch() {
     el('h2', {class: 'card-title', id: 'video-batch-title', text: 'Пакет заданий'}),
     note('От одного до ' + maxBatch + ' заданий. Каждое задание проходит штатную очередь отдельно: '
       + 'у пакета свой идентификатор, у каждого ролика — своя задача, свой статус и своя отмена.'),
+    windowControls(),
     el('div', {class: 'v3-batch-rows'}, jobRows.map(jobCard)),
     el('div', {class: 'actions'},
       el('button', {type: 'button', class: 'btn btn-outline btn-small', text: 'Добавить задание',
@@ -766,19 +927,8 @@ function renderBatch() {
         onclick: () => { jobRows.push(makeJobRow()); renderBatch(); }}),
       ui.batchSubmit),
     ui.batchReason);
-  const active = batchTasks.filter(item => ACTIVE.includes(item.status)).length;
-  const done = batchTasks.filter(hasVideo).length;
-  const failed = batchTasks.filter(item => FAILED.includes(item.status) || item.missing).length;
-  const cancelled = batchTasks.filter(item => item.status === 'cancelled').length;
-  const results = batch
-    ? card('Пакет ' + short(batch.id),
-      el('p', {class: 'hint', text: 'Идентификатор пакета: ' + batch.id}),
-      el('p', {class: 'hint', text: 'Пакет ' + (active ? 'в работе' : 'завершён')
-        + ' · Готово ' + done + ' из ' + batch.ids.length + ' · с ошибкой ' + failed + ' · отменено ' + cancelled}),
-      batchError ? el('p', {class: 'hint', role: 'alert', text: batchError}) : null,
-      el('div', {class: 'v3-batch-rows'}, batchTasks.map(batchTaskCard)))
-    : card('Пакет', note('Пакет ещё не запускался в этом проекте.'));
-  ui.body.replaceChildren(el('div', {class: 'v3-video'}, form, el('div', {class: 'v3-video-side'}, results)));
+  ui.batchLive = el('div', {class: 'v3-video-side'}, batchResults());
+  ui.body.replaceChildren(el('div', {class: 'v3-video'}, form, ui.batchLive));
 }
 
 /* ---------- Экран «Галерея» ---------- */
@@ -867,11 +1017,12 @@ function restore() {
   const storedTask = recall('task');
   if (storedTask && storedTask !== selected) { selectTask(storedTask); void refreshTask(storedTask); watch(storedTask); }
   const storedBatch = recall('batch'), storedIds = (recall('batch-ids') || '').split(',').filter(Boolean);
-  if (storedBatch && storedIds.length && batch?.id !== storedBatch) {
+  if (storedBatch && batch?.id !== storedBatch) {
     batch = {id: storedBatch, ids: storedIds};
     batchTasks = storedIds.map(id => ({id, status: 'queued', request: ''}));
     void refreshBatch();
   }
+  void loadSeries();
 }
 
 /** Смена проекта: ничего из прежнего проекта не показываем и не ждём. */
@@ -883,6 +1034,8 @@ export function resetVideoProject() {
   gallery = []; galleryError = ''; galleryLoading = false;
   task = null; taskError = ''; selected = null;
   batch = null; batchTasks = []; batchError = '';
+  seriesList = []; seriesKey = null;
+  if (ui.start) { ui.start.value = ''; ui.cutoff.value = ''; }
   for (const row of jobRows) row.fields.reference.clear();
   jobRows = [makeJobRow()];
   if (ui.form) {

@@ -35,7 +35,7 @@ def test_video_module_is_mounted_in_workspace():
 def test_routes_match_contract():
     """Фронтенд ходит только по маршрутам согласованного контракта."""
     routes = set(re.findall(r"'(/(?:video|tasks)[^'?]*)", VIDEO))
-    assert routes == {"/video/capabilities", "/video/tasks", "/video/batches", "/video/gallery", "/tasks/"}
+    assert routes == {"/video/capabilities", "/video/tasks", "/video/batches", "/video/batches/", "/video/gallery", "/tasks/"}
     for route in ("/video/capabilities", "/video/tasks", "/video/batches", "/video/gallery"):
         assert route in CONTRACT, route
 
@@ -92,8 +92,8 @@ def test_submit_is_blocked_until_server_confirms_environment():
 
 
 def test_batch_keeps_its_own_identifier_and_limit():
-    """Пакет ограничен тремя заданиями, его идентификатор не смешан с задачами."""
-    assert "Math.min(data.max_batch, 3)" in VIDEO
+    """Пакет ограничен десятью заданиями, его идентификатор не смешан с задачами."""
+    assert "Math.min(data.max_batch, 10)" in VIDEO
     assert "jobRows.length >= maxBatch" in VIDEO
     assert "batch = {id: created.batch_id, ids: created.ids || []}" in VIDEO
     assert "'Идентификатор пакета: '" in VIDEO

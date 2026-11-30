@@ -2,6 +2,8 @@
 
 import base64
 import json
+from contextlib import nullcontext
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from types import SimpleNamespace
 from uuid import uuid4
@@ -12,6 +14,7 @@ from PIL import Image
 
 from agentos.config import Config
 from agentos.panel import create_app
+from agentos.state import Store
 
 HOST = {"Host": "localhost"}
 AUTH = {**HOST, "Authorization": "Bearer video-test"}
@@ -36,7 +39,7 @@ def test_batch_is_validated_before_enqueue_and_cancelled_by_project(tmp_path, mo
     body = {"project_id": "one", "jobs": [INPUT, INPUT]}
     assert client.post(path, json=body, headers=HOST).status_code == 401
     assert client.post(path, json={**body, "jobs": [INPUT, {**INPUT, "graph": {}}]}, headers=AUTH).status_code == 422
-    assert client.post(path, json={**body, "jobs": [INPUT] * 4}, headers=AUTH).status_code == 422
+    assert client.post(path, json={**body, "jobs": [INPUT] * 11}, headers=AUTH).status_code == 422
     assert client.get("/tasks?kind=video&project_id=one", headers=AUTH).json() == []
     response = client.post(path, json=body, headers=AUTH)
     assert response.status_code == 201
@@ -251,3 +254,119 @@ def test_i2v_snapshot_and_project_scope(tmp_path, monkeypatch):
     from agentos.panel_video import PipelineFailure
     with pytest.raises(PipelineFailure, match="отсутствует или изменился"):
         worker.video.first_frame(tid, options)
+
+
+def test_series_window_restart_duplicate_and_resume(tmp_path, monkeypatch):
+    worker, client = setup(tmp_path, monkeypatch)
+    start = datetime.now(UTC) + timedelta(minutes=5)
+    end = start + timedelta(seconds=25)
+    window = {"zone": "UTC", "start": start.replace(tzinfo=None).isoformat(timespec="seconds"),
+              "cutoff": end.replace(tzinfo=None).isoformat(timespec="seconds")}
+    key = "a" * 32
+    body = {"project_id": "one", "jobs": [INPUT] * 10, "window": window, "submission_id": key}
+    created = client.post("/video/batches", json=body, headers=AUTH).json()
+    assert len(created["ids"]) == 10
+    assert client.post("/video/batches", json=body, headers=AUTH).json() == created
+    assert client.post("/video/batches", json={**body, "jobs": [INPUT]}, headers=AUTH).status_code == 409
+    detail = f"/video/batches/{key}?project_id=one"
+    assert client.get(detail, headers=AUTH).json()["counts"]["scheduled"] == 10
+    assert worker.store.claim_next(panel_only=True) is None
+    first = worker.store.claim_next(panel_only=True, now=start)["id"]
+    assert first == created["ids"][0]
+    worker.media.event(first, "wan_dispatch", {"prefix": "test"})
+    with worker.store.connection() as db:
+        db.execute("UPDATE tasks SET owner_pid=NULL,owner_start=NULL WHERE id=?", (first,))
+    restarted = Store(worker.store.path)
+    assert restarted.recover(panel_only=True) == 1
+    worker.video.recover()
+    assert restarted.task(first)["status"] == "interrupted"
+    assert worker.media.latest(first, "video_reconciliation")["external"] == "unknown"
+    assert restarted.claim_next(panel_only=True, now=end) is None
+    assert restarted.claim_next(panel_only=True, now=end + timedelta(hours=8)) is None
+    monkeypatch.setattr(worker.store, "now", lambda: (end + timedelta(seconds=1)).isoformat())
+    assert client.get(detail, headers=AUTH).json()["counts"]["deferred"] == 9
+    unsafe = f"/video/batches/{key}/items/{first}/rerun?project_id=one"
+    assert client.post(unsafe, json={}, headers=AUTH).status_code == 409
+    resume = f"/video/batches/{key}/resume?project_id=one"
+    result = client.post(resume, json={"revision": 1}, headers=AUTH).json()
+    assert result["ids"] == created["ids"] and result["revision"] == 2
+    assert result["closed_windows"][0]["deferred"] == 9
+    assert result["closed_windows"][0]["zone"] == "UTC"
+    assert client.post(resume, json={"revision": 1}, headers=AUTH).status_code == 409
+    assert restarted.claim_next(panel_only=True, now=end)["id"] == created["ids"][1]
+
+
+def test_series_retry_creates_one_attempt_with_same_snapshot(tmp_path, monkeypatch):
+    worker, client = setup(tmp_path, monkeypatch)
+    setup_response = client.post("/video/batches", json={"project_id": "one", "jobs": [INPUT]}, headers=AUTH).json()
+    key, original = setup_response["batch_id"], setup_response["ids"][0]
+    worker.store.transition(original, "running")
+    worker.store.transition(original, "failed")
+    worker.media.event(original, "video_error", {"code": "voice_too_long"})
+    worker.video.series.retry_transient(worker.store.task(original))
+    summary = f"/video/batches/{key}?project_id=one"
+    assert client.get(summary, headers=AUTH).json()["ids"] == [original]
+    worker.media.event(original, "video_error", {"code": "wan_unreachable"})
+    worker.video.series.retry_transient(worker.store.task(original))
+    worker.video.series.retry_transient(worker.store.task(original))
+    result = client.get(summary, headers=AUTH).json()
+    retry = result["ids"][0]
+    assert retry != original and result["counts"]["retried"] == 1
+    assert len(result["items"][0]["attempts"]) == 2
+    with worker.store.connection() as db:
+        options = [db.execute("SELECT options FROM panel_jobs WHERE task_id=?", (tid,)).fetchone()[0]
+                   for tid in (retry, original)]
+    assert options[0] == options[1]
+    assert worker.store.claim_next(panel_only=True) is None
+    assert worker.store.claim_next(panel_only=True, now=datetime.now(UTC) + timedelta(minutes=1))["id"] == retry
+    worker.store.transition(retry, "failed")
+    worker.media.event(retry, "video_error", {"code": "wan_unreachable"})
+    worker.video.series.retry_transient(worker.store.task(retry))
+    assert client.get(summary, headers=AUTH).json()["ids"] == [retry]
+
+
+def test_interrupted_series_reconciles_known_comfy_job_without_submission(tmp_path, monkeypatch):
+    worker, client = setup(tmp_path, monkeypatch)
+    created = client.post("/video/batches", json={"project_id": "one", "jobs": [INPUT]}, headers=AUTH).json()
+    tid = created["ids"][0]
+    prompt_id = str(uuid4())
+    assert worker.store.claim_next(panel_only=True)["id"] == tid
+    worker.media.event(tid, "wan_dispatch", {})
+    worker.media.event(tid, "comfy_submission", {"prompt_id": prompt_id})
+    with worker.store.connection() as db:
+        db.execute("UPDATE tasks SET owner_pid=NULL,owner_start=NULL WHERE id=?", (tid,))
+    assert Store(worker.store.path).recover(panel_only=True) == 1
+    completed = False
+    calls = []
+
+    def external(path, *, timeout):
+        calls.append(path)
+        data = {"queue_running": [[0, prompt_id]]}
+        if path == f"/history/{prompt_id}":
+            data = {prompt_id: {"status": {"completed": True}, "outputs": {"video": []}}} if completed else {}
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: data)
+
+    transport = SimpleNamespace(client=lambda: nullcontext(SimpleNamespace(get=external)))
+    monkeypatch.setattr(worker.video, "provider", lambda: SimpleNamespace(transport=transport))
+    worker.video.recover()
+    assert worker.media.latest(tid, "video_reconciliation")["external"] == "active"
+    assert calls == [f"/history/{prompt_id}", "/queue"]
+    path = f"/video/batches/{created['batch_id']}/items/{tid}"
+    assert client.post(path + "/rerun?project_id=one", json={}, headers=AUTH).status_code == 409
+    completed = True
+    worker.video.recover()
+    worker.video.recover()
+    assert worker.media.latest(tid, "video_reconciliation")["external"] == "done"
+    assert worker.store.task(tid)["status"] == "interrupted"
+    assert calls[2:] == [f"/history/{prompt_id}"] * 2
+    with worker.store.connection() as db:
+        assert db.execute("SELECT count(*) FROM events WHERE task_id=? AND component='video_raw'", (tid,)).fetchone()[0] == 1
+
+
+def test_cancel_series_leaves_unrelated_task_claimable(tmp_path, monkeypatch):
+    worker, client = setup(tmp_path, monkeypatch)
+    created = client.post("/video/batches", json={"project_id": "one", "jobs": [INPUT] * 3}, headers=AUTH).json()
+    unrelated = client.post("/video/tasks", json={**INPUT, "project_id": "one"}, headers=AUTH).json()["id"]
+    cancel = f"/video/batches/{created['batch_id']}/cancel?project_id=one"
+    assert client.post(cancel, headers=AUTH).json()["counts"]["cancelled"] == 3
+    assert worker.store.claim_next(panel_only=True)["id"] == unrelated

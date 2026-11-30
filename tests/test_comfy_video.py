@@ -210,7 +210,7 @@ def test_missing_save_node_rejected():
 def test_offline_comfyui_reported():
     with server() as state:
         state.offline = True
-        with pytest.raises(LookupError, match="Запустите ComfyUI"):
+        with pytest.raises(LookupError, match="недоступен до отправки графа"):
             provider(state).generate_clip("сцена", "", VideoOptions(), threading.Event(),
                                           lambda *_: None)
 

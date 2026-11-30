@@ -62,6 +62,10 @@ class WanSubmissionUnknown(RuntimeError):
     """ComfyUI мог принять граф, поэтому его нельзя отправить повторно."""
 
 
+class WanBackendOffline(LookupError):
+    """ComfyUI не ответил до отправки графа."""
+
+
 class WanReferenceError(RuntimeError):
     """ComfyUI не подтвердил первый кадр."""
 
@@ -117,7 +121,7 @@ class WanVideoProvider:
         """Отказать до отправки, если весов или узлов нет."""
         capabilities = self.capabilities()
         if not capabilities["online"]:
-            raise LookupError("Запустите ComfyUI: узлы видео недоступны")
+            raise WanBackendOffline("ComfyUI недоступен до отправки графа")
         missing = [
             name for name, pool in (
                 (options.diffusion_model, capabilities["diffusion_models"]),
@@ -289,6 +293,7 @@ class WanVideoProvider:
             if cancel.is_set():
                 raise ImageCancelled()
             # Запрос не повторяется после неоднозначного HTTP-результата.
+            emit("wan_dispatch", {"prefix": prefix})
             try:
                 result = self.transport.json(
                     client, "POST", "/prompt", json={"prompt": graph, "client_id": client_id},
