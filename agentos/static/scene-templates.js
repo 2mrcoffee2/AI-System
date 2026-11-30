@@ -53,7 +53,7 @@ export function mountSceneTemplates(root, onQueued, openScene, onControlsChanged
     const key = JSON.stringify([state.projectId, task?.id, record, engine]);
     const changed = key !== context.key;
     context = {key, task, project:state.projectId, record, engine, ready};
-    form.hidden = !templates.length || engine === 'blender' || task?.media_result?.backend === 'blender';
+    form.hidden = !templates.length || !['openscad', 'auto'].includes(engine);
     if (changed) {
       asNew = pending = false;
       picked = match(record);

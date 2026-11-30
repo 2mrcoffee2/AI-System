@@ -28,7 +28,6 @@ const imageTools = {
   'Текстуры':'Требуется workflow карт материалов.',
 };
 const sceneTools = {
-  'Игровые ассеты':'Нужны профили проверки и экспорта игровых ассетов.',
   'Нейро-генерация 3D':'Требуется отдельный адаптер нейрогенерации.',
   'Подготовка товара':'Нужен профиль проверки и упаковки товара.',
   'Корзина':'Требуется управляемое удаление и восстановление STL и превью.',
@@ -101,7 +100,8 @@ export function refreshShell() {
     [el('dt', {text:label}), el('dd', {text:value ?? 'Нет данных'})]));
   const selected = active === 'scene' ? card('Активный объект', params([
     ['Задача', context?.id?.slice(0, 8)], ['Статус', context?.status], ['Движок', context?.backend],
-    ['Файлы', context?.files || null], ['Треугольники', context?.triangles], ['Габариты, мм', context?.dimensions],
+    ['Файлы', context?.files || null], ['Треугольники', context?.triangles],
+    ['Габариты, ' + (context?.dimensionUnit || 'мм'), context?.dimensions],
     ...(context?.stage ? [['Этап', context.stage]] : []),
   ])) : active === 'code' ? card('Контекст задачи', params([
     ['Проект', project?.name || 'Без проекта'], ['Задача', context?.id?.slice(0, 8)], ['Режим', context?.mode],
@@ -266,7 +266,7 @@ function drawTools(key, hooks) {
   }
   const tabs = key === 'scene' ? [
     ['Параметрика', hooks.parametric],
-    ['Игровые ассеты', () => unavailable('Игровые ассеты', sceneTools['Игровые ассеты'])],
+    ['Игровые ассеты', hooks.gameAssets],
     ['Обычные модели', hooks.ordinaryScene],
     ['Нейро-генерация 3D', () => unavailable('Нейро-генерация 3D', sceneTools['Нейро-генерация 3D'])],
     ['Подготовка товара', () => unavailable('Подготовка товара', sceneTools['Подготовка товара'])],
@@ -275,7 +275,7 @@ function drawTools(key, hooks) {
   ] : [['Text-to-Image', hooks.imageForm],
     ...Object.entries(imageTools).map(([label, reason]) => [label, () => unavailable(label, reason)]),
     ['Пакетные задачи', hooks.imageBatch], ['Галерея', hooks.gallery], ['Корзина', hooks.trash, 'Корзина изображений']];
-  const initial = key === 'scene' && $('scene-backend').value === 'blender' ? 2 : 0;
+  const initial = key === 'scene' ? ({blender:2, character:1, prop:1})[$('scene-backend').value] || 0 : 0;
   const buttons = tabs.map(([label, run, ariaLabel], index) =>
     el('button', {type:'button', class:'v3-tab', text:label, 'aria-label':ariaLabel, 'aria-pressed':String(index === initial), onclick:() => {
       mediaVersion++;

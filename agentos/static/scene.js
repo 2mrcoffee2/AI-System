@@ -9,7 +9,7 @@ import {readReference, referenceZone} from './image.js';
 import {mountSceneSource} from './scene-source.js';
 import {mountSceneTemplates} from './scene-templates.js';
 
-const STAGES = {model: 'Модель пишет сцену', render: 'Рендер', reframe: 'Объект неразличим на превью · контрольный рендер STL', geometry: 'Проверка геометрии', review: 'Проверка сцены', vision: 'Визуальная проверка',
+const STAGES = {model: 'Модель пишет сцену', specify: 'Проверка спецификации объекта', render: 'Рендер', reframe: 'Объект неразличим на превью · контрольный рендер STL', geometry: 'Проверка геометрии', review: 'Проверка сцены', vision: 'Визуальная проверка',
   describe_photo: 'Описание фото', prepare_result: 'Подготовка результата', blender_verify: 'Проверка сценария в Blender',
   openscad_verify: 'Компиляция OpenSCAD', switch_model: 'Переключение модели', save_result: 'Запись в папку Windows'};
 const ui = {};
@@ -37,7 +37,7 @@ export function mount(form, work) {
     refreshQueue();
     selectTask(id);
   }, selectTask, syncTemplate);
-  ui.backend.addEventListener('change', syncTemplate);
+  ui.backend.addEventListener('change', renderFormState);
   renderViewer();
   on('section', name => { if (name === 'scene') { loadCaps(); latest(); } else stop(); });
   on('project', () => { if (state.section === 'scene') renderFormState(); });
@@ -64,7 +64,9 @@ export function restoreDraft(value) {
 
 function buildForm() {
   ui.prompt = el('textarea', {id: 'scene-prompt', maxlength: '4000', placeholder: 'Кронштейн для полки, два отверстия под винт M4'});
-  ui.backend = el('select', {id: 'scene-backend'}, el('option', {value: 'openscad', text: 'OpenSCAD'}), el('option', {value: 'blender', text: 'Blender'}));
+  ui.backend = el('select', {id: 'scene-backend'}, ...Object.entries({
+    openscad: 'OpenSCAD', blender: 'Blender', auto: 'Авто', character: 'Blender · Персонаж', prop: 'Blender · Игровой объект',
+  }).map(([value, text]) => el('option', {value, text})));
   ui.dims = el('input', {id: 'scene-dims', placeholder: '60 40 20', inputmode: 'decimal', autocomplete: 'off'});
   ui.features = el('textarea', {id: 'scene-features', class: 'short', placeholder: 'по одному на строку'});
   ui.reference = referenceZone('scene', 'Перетащите фото-референс сюда (PNG/JPEG)');
@@ -92,7 +94,7 @@ function buildForm() {
   ui.form.append(el('form', {class: 'scene-form', 'aria-labelledby': 'scene-form-title', onsubmit: submit},
     ui.fields, el('section', {class:'card scene-form-card'}, el('h2', {class:'card-title', text:'Движок и модель'}),
       el('label', {class:'field', for:'scene-backend'}, el('span', {text:'Геометрический движок'}), ui.backend),
-      el('div', {class:'field'}, el('span', {text:'Модель генерации кода · роль coder'}), ui.modelName), ui.notReady)));
+      el('div', {class:'field'}, el('span', {text:'Локальная модель'}), ui.modelName), ui.notReady)));
   ui.prompt.addEventListener('keydown', event => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
       event.preventDefault();
@@ -112,12 +114,17 @@ async function loadCaps() {
 }
 
 function renderFormState() {
-  const ready = caps && !caps.error && caps.image_available && caps.coder;
+  const selectedEngine = ui.backend.value;
+  const assetMode = ['character', 'prop'].includes(selectedEngine);
+  const assetReady = caps?.asset_image && caps?.asset_model;
+  const ready = caps && !caps.error && caps.image_available && (
+    assetMode ? assetReady : selectedEngine === 'blender' ? caps.coder && caps.critic : selectedEngine === 'auto'
+      ? caps.coder || assetReady : caps.coder);
   const blender = ui.backend.querySelector('[value="blender"]');
   blender.disabled = !caps?.critic;
   blender.textContent = blender.disabled ? 'Blender (требуется heavy)' : 'Blender';
-  if (blender.disabled && ui.backend.value === 'blender') ui.backend.value = 'openscad';
-  ui.modelName.textContent = state.preferences?.roles?.coder?.model || 'Нет данных';
+  ui.modelName.textContent = (assetMode ? state.preferences?.roles?.fast?.model : null)
+    || state.preferences?.roles?.coder?.model || 'Нет данных';
   ui.submit.disabled = !ready || submitting;
   ui.notReady.hidden = Boolean(ready);
   ui.reference.setEnabled(Boolean(caps?.vision), 'Фото недоступно: нужна vision-модель (см. «Система»)');
@@ -126,6 +133,7 @@ function renderFormState() {
   const reasons = !caps ? [el('p', {class: 'empty', text: 'Проверка Docker и моделей…'})]
     : caps.error ? [el('p', {class: 'empty', text: '3D недоступно: ' + caps.error})]
       : [el('p', {text: !caps.image_available ? 'Не собран Docker-образ agentos-sandbox:3d.'
+        : assetMode ? 'Для GLB требуется Docker-образ agentos-sandbox:3d-assets и локальная модель fast или coder.'
         : 'Для генерации нужна роль Ollama coder, для проверки Blender — heavy.'}),
         ...fixBlock(caps.image_available ? ['ollama'] : ['image_3d', 'docker'])];
   ui.notReady.replaceChildren(...reasons, el('div', {class: 'actions'},
@@ -146,13 +154,15 @@ async function submit(event) {
   submitting = ui.submit.disabled = true;
   const project = state.projectId;
   try {
-    const backend = ui.backend.value, features = ui.features.value.split('\n').map(line => line.trim()).filter(Boolean);
+    const mode = ui.backend.value, features = ui.features.value.split('\n').map(line => line.trim()).filter(Boolean);
+    const asset = ['character', 'prop'].includes(mode) ? mode : null;
+    const backend = asset ? 'blender' : mode;
     const number = input => input.value === '' ? null : Number(input.value);
     const holes = {hole_count: number(ui.holeCount), hole_diameter_mm: number(ui.holeDiameter),
       hole_tolerance_mm: number(ui.holeTolerance)};
     const reference = await readReference(ui.reference);
     if (project !== state.projectId) return;
-    const created = await postJson('/scene/tasks', {prompt, backend, dimensions_mm: sizes, features,
+    const created = await postJson('/scene/tasks', {prompt, backend, asset, dimensions_mm: sizes, features,
       project_id: project, ...holes, ...reference});
     if (project === state.projectId) ui.reference.clear();
     toast('3D-задача поставлена в очередь');
@@ -231,6 +241,9 @@ function renderViewer(reloadModel = false) {
   ui.copyPrompt.disabled = !task;
   const files = result?.files || [];
   const hasStl = task && ['done', 'failed'].includes(task.status) && files.includes('model.stl');
+  const hasGlb = task?.status === 'done' && files.includes('model.glb');
+  const meshName = hasGlb ? 'model.glb' : 'model.stl';
+  const hasMesh = hasGlb || hasStl;
   if (reloadModel) clearModel();
   if (!ui.area) ui.area = el('div', {class: 'viewer', role: 'img', 'aria-label': 'Просмотр 3D-модели'});
   const area = ui.area;
@@ -241,9 +254,9 @@ function renderViewer(reloadModel = false) {
       : (STAGES[stage] || 'Выполняется') + (task.current_action?.attempt ? ' · попытка ' + task.current_action.attempt : ''), true));
   } else if (modelFor !== task.id) {
     modelFor = task.id;
-    if (hasStl) {
+    if (hasMesh) {
       area.replaceChildren(placeholder('Загрузка модели…', true));
-      loadModel(task.id, area);
+      loadModel(task.id, area, meshName);
     } else if (files.includes('preview.png')) showPreview(task.id, area);
     else area.replaceChildren(placeholder(FAILED.includes(task.status) ? 'Модель не создана: ' + statusLabel(task.status) : 'Модель ещё не создана'));
   }
@@ -260,31 +273,39 @@ function renderViewer(reloadModel = false) {
     el('button', {type:'button', class:'btn btn-outline icon-btn', 'aria-label':'Вписать в кадр', title:'Вписать в кадр',
       disabled:!viewer, onclick:() => viewer?.fit()}, icon('target', 13)),
     viewToggle('grid', 'Оси и сетка', 'grid'),
+    ...(viewer?.animate ? [el('button', {type:'button', class:'btn btn-outline btn-small', text:'Анимация',
+      onclick:() => viewer.animate()})] : []),
     el('button', {type:'button', class:'btn btn-outline icon-btn scene-export-shortcut', 'aria-label':'Открыть экспорт',
       title:'Открыть экспорт', onclick:expandExport}, icon('download', 13)));
   ui.viewerCard.dataset.background = viewOptions.background;
   ui.viewerCard.replaceChildren(area, toolbar,
     el('span', {class:'scene-view-badge mono', role:'status', text:task
       ? statusLabel(task.ui_status || task.status) + ' · ' + fmtDateTime(task.created) : 'Просмотр модели'}),
-    ...(hasStl ? [el('div', {class:'scene-view-info mono'},
-      el('span', {text:'model.stl' + (geometryInfo ? ' · ' + geometryInfo.triangles.toLocaleString('ru-RU') + ' треугольников' : '')}),
+    ...(hasMesh ? [el('div', {class:'scene-view-info mono'},
+      el('span', {text:meshName + (geometryInfo ? ' · ' + geometryInfo.triangles.toLocaleString('ru-RU') + ' треугольников' : '')}),
       el('span', {text:'камера: орбита · перетаскивание — вращение, колесо — зум'}))] : []),
     el('span', {class:'scene-view-axes mono', hidden:!viewer || !viewOptions.grid, 'aria-hidden':'true', text:'X · Y · Z'}));
   syncTemplate();
   ui.view.replaceChildren(el('summary', {text:'Просмотр'}), viewSettings());
   ui.export.replaceChildren(el('summary', {text:'Экспорт'}), el('div', {class:'v3-inspector-body'},
     el('div', {class:'scene-format-list'}, ['STL','PNG','3MF','STEP','OBJ','GLB','FBX'].map(format =>
-      el('span', {class:'scene-format', dataset:{supported:String(format === 'STL' || format === 'PNG')}, text:format}))),
+      el('span', {class:'scene-format', dataset:{supported:String(format === 'GLB' ? hasGlb : format === 'STL' || format === 'PNG')}, text:format}))),
     el('div', {class: 'actions'},
     el('button', {type: 'button', class: 'btn btn-outline', disabled: !hasStl,
       onclick: () => download('model.stl')}, icon('download'), 'Скачать STL'),
+    ...(hasGlb ? [el('button', {type:'button', class:'btn btn-outline', text:'Скачать GLB',
+      onclick:() => download('model.glb')}),
+    ...[['front.png','Вид спереди'], ['pose.png','Поза'], ['scene-reference.png','Референс']].filter(([name]) => files.includes(name))
+      .map(([name, label]) => el('button', {type:'button', class:'btn btn-outline', text:label,
+        onclick:() => openPreview(name, label)})),
+    el('button', {type:'button', class:'btn btn-outline', text:'Скачать спецификацию', onclick:() => download('scene-report.json')})] : []),
     el('button', {type: 'button', class: 'btn btn-outline', text: 'Показать PNG', disabled: !files.includes('preview.png'),
       onclick: openPreview}),
     el('button', {type: 'button', class: 'btn btn-outline', text: 'Скачать PNG', disabled: !files.includes('preview.png'),
       onclick: () => download('preview.png')}),
-    el('button', {type: 'button', class: 'btn btn-primary', text: task?.media_save?.error ? 'Повторить сохранение' : 'Сохранить в Windows', disabled: !hasStl || !canSave,
+    el('button', {type: 'button', class: 'btn btn-primary', text: task?.media_save?.error ? 'Повторить сохранение' : 'Сохранить в Windows', disabled: !canSave,
       onclick: saveToProject})),
-    el('p', {class:'hint', text:'3MF, STEP, OBJ, GLB и FBX пока не экспортируются.'}),
+    el('p', {class:'hint', text:'OpenSCAD экспортирует STL, игровой Blender — GLB и .blend.'}),
     ...(task?.media_save?.error ? [el('p', {class:'hint', role:'alert', text:task.media_save.error})] : []),
     ...Object.values(task?.media_save?.paths || {}).map(path => el('p', {class:'hint mono', text:path}))));
   renderChecks();
@@ -314,6 +335,7 @@ function setViewOption(key, value) {
 }
 
 function viewSettings() {
+  const material = task?.media_result?.files?.includes('model.glb');
   const mode = (key, text, wire) => el('button', {type:'button', class:'btn btn-outline btn-small', text,
     'aria-pressed':String(viewOptions.wire === wire), dataset:{viewOption:key}, disabled:!viewer,
     onclick:() => setViewOption('wire', wire)});
@@ -326,16 +348,19 @@ function viewSettings() {
       onchange:event => setViewOption(key, event.target.checked)}));
   return el('div', {class:'v3-inspector-body'},
     el('div', {class:'field'}, el('span', {text:'Режим отображения'}),
-      el('div', {class:'scene-display-mode'}, mode('solid','Твёрдый',false), mode('wire','Каркас',true),
-        el('button', {type:'button', class:'btn btn-outline btn-small', disabled:true, text:'Материал', title:'STL не хранит материалы'}))),
+      el('div', {class:'scene-display-mode'}, mode('solid',material ? 'Материал' : 'Твёрдый',false), mode('wire','Каркас',true),
+        !material ? el('button', {type:'button', class:'btn btn-outline btn-small', disabled:true, text:'Материал',
+          title:'STL не хранит материалы'}) : null)),
     el('label', {class:'field', for:background.id}, el('span', {text:'Фон'}), background),
     toggle('grid','Показывать сетку'), toggle('spin','Автовращение'),
-    el('p', {class:'hint', text:'Формат STL не хранит материалы.'}));
+    !material ? el('p', {class:'hint', text:'Формат STL не хранит материалы.'}) : null);
 }
+
+const sceneFile = (taskId, name) => '/media/' + encodeURIComponent(taskId) + '/' + name + '?' + projectQuery();
 
 async function showPreview(taskId, area) {
   try {
-    const url = URL.createObjectURL(await apiBlob('/media/' + encodeURIComponent(taskId) + '/preview.png'));
+    const url = URL.createObjectURL(await apiBlob(sceneFile(taskId, 'preview.png')));
     if (task?.id !== taskId) return URL.revokeObjectURL(url);
     const image = el('img', {alt: 'Предпросмотр сцены (PNG)', src: url});
     image.addEventListener('load', () => URL.revokeObjectURL(url), {once: true});
@@ -343,25 +368,39 @@ async function showPreview(taskId, area) {
   } catch (error) { area.replaceChildren(placeholder('Предпросмотр недоступен: ' + error.message)); }
 }
 
-async function loadModel(taskId, area) {
+async function loadModel(taskId, area, name) {
   try {
-    const blob = await apiBlob('/media/' + encodeURIComponent(taskId) + '/model.stl');
-    const positions = parseStl(await blob.arrayBuffer());
-    if (ui.area !== area) return;
-    geometryInfo = analyze(positions);
+    const blob = await apiBlob(sceneFile(taskId, name));
+    const data = await blob.arrayBuffer();
+    if (task?.id !== taskId) return;
     try {
       three = three || await import('./vendor/three.module.min.js');
-      if (ui.area !== area) return;
-      viewer = createViewer(area, positions);
+      let positions = null, gltf = null;
+      if (name === 'model.glb') {
+        const {GLTFLoader} = await import('./vendor/gltf-loader.js');
+        const manager = new three.LoadingManager();
+        manager.setURLModifier(url => {
+          if (!/^(blob:|data:)/.test(url)) throw new Error('GLB должен содержать все ресурсы внутри файла.');
+          return url;
+        });
+        gltf = await new GLTFLoader(manager).parseAsync(data, '');
+        const report = task?.media_result?.asset;
+        geometryInfo = {triangles: report?.triangles || 0, size: report?.dimensions_m || [], openEdges:null};
+      } else {
+        positions = parseStl(data);
+        geometryInfo = analyze(positions);
+        stlBlob = blob;
+      }
+      if (task?.id !== taskId) return;
+      viewer = createViewer(area, positions, gltf);
       viewer.spinning = viewOptions.spin;
     } catch (error) {
       area.replaceChildren(placeholder('Просмотр недоступен (WebGL или Three.js): ' + error.message));
     }
-    stlBlob = blob;
     renderViewer(false);
   } catch (error) {
-    if (ui.area !== area) return;
-    area.replaceChildren(placeholder('Не удалось открыть STL: ' + error.message));
+    if (task?.id !== taskId) return;
+    area.replaceChildren(placeholder('Не удалось открыть ' + name + ': ' + error.message));
     geometryInfo = null;
     renderChecks();
   }
@@ -423,41 +462,51 @@ const PITCH_LIMIT = Math.PI / 2 - 0.05;
 /** Предел вращения моделей с рёбрами: на больших сетках рёбра не строятся. */
 const EDGE_TRIANGLE_LIMIT = 60000;
 
-function createViewer(area, positions) {
+function createViewer(area, positions, gltf) {
   const T = three;
   const renderer = new T.WebGLRenderer({antialias: true, alpha: true});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   const scene = new T.Scene();
   const camera = new T.PerspectiveCamera(40, 1, 0.1, 100000);
-  const geometry = new T.BufferGeometry();
-  geometry.setAttribute('position', new T.BufferAttribute(positions, 3));
-  geometry.computeVertexNormals();
-  geometry.center();
-  geometry.computeBoundingSphere();
-  const radius = geometry.boundingSphere?.radius || 1;
-  const material = new T.MeshStandardMaterial({color:0x17535a, roughness:0.62, metalness:0.04,
-    side:T.DoubleSide, wireframe:viewOptions.wire});
-  const model = new T.Mesh(geometry, material);
-  // Локальный поворот переводит STL (ось Z вверх) в мир three.js (ось Y вверх).
-  // Перетаскивание его не меняет: двигается только камера.
   const group = new T.Group();
-  group.add(model);
-  group.rotation.x = -Math.PI / 2;
-  scene.add(group);
+  let geometry = null;
+  const materials = new Set();
   let edges = null;
-  if (positions.length / 9 <= EDGE_TRIANGLE_LIMIT) {
-    edges = new T.LineSegments(new T.EdgesGeometry(geometry, 18),
-      new T.LineBasicMaterial({color:0x5fe3d0, transparent:true, opacity:0.5}));
-    edges.visible = !viewOptions.wire;
-    group.add(edges);
+  if (gltf) {
+    group.add(gltf.scene);
+    gltf.scene.traverse(object => {
+      if (object.isMesh) [].concat(object.material).forEach(material => materials.add(material));
+    });
+    const world = new T.Box3().setFromObject(group, true);
+    group.position.sub(world.getCenter(new T.Vector3()));
+  } else {
+    geometry = new T.BufferGeometry();
+    geometry.setAttribute('position', new T.BufferAttribute(positions, 3));
+    geometry.computeVertexNormals();
+    geometry.center();
+    const material = new T.MeshStandardMaterial({color:0x17535a, roughness:0.62, metalness:0.04, side:T.DoubleSide});
+    materials.add(material);
+    group.add(new T.Mesh(geometry, material));
+    // STL использует Z вверх. GLB уже использует Y вверх.
+    group.rotation.x = -Math.PI / 2;
+    if (positions.length / 9 <= EDGE_TRIANGLE_LIMIT) {
+      edges = new T.LineSegments(new T.EdgesGeometry(geometry, 18),
+        new T.LineBasicMaterial({color:0x5fe3d0, transparent:true, opacity:0.5}));
+      edges.visible = !viewOptions.wire;
+      group.add(edges);
+    }
   }
-  // Сетка лежит на плоскости мира под моделью и проецируется той же камерой, что и STL.
-  const box = geometry.boundingBox;
-  const span = Math.max(box.max.x - box.min.x, box.max.y - box.min.y) || radius * 2;
+  for (const material of materials) material.wireframe = viewOptions.wire;
+  scene.add(group);
+  const box = new T.Box3().setFromObject(group);
+  const radius = box.getBoundingSphere(new T.Sphere()).radius || 1;
+  camera.near = radius * .015;
+  camera.far = radius * 60;
+  const span = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) || radius * 2;
   const grid = new T.GridHelper(span * 2.6, 12, 0x2e3d45, 0x2e3d45);
   grid.material.transparent = true;
   grid.material.opacity = 0.55;
-  grid.position.y = box.min.z - radius * 0.015;
+  grid.position.y = box.min.y - radius * 0.015;
   grid.visible = viewOptions.grid;
   scene.add(grid);
   scene.add(new T.HemisphereLight(0xdff2f0, 0x16222a, 1.25));
@@ -477,6 +526,7 @@ function createViewer(area, positions) {
   place();
   area.replaceChildren(renderer.domElement);
   const canvas = renderer.domElement;
+  canvas.dataset.format = gltf ? 'glb' : 'stl';
   canvas.setAttribute('tabindex', '0');
   canvas.setAttribute('aria-label', 'Модель: перетаскивайте для вращения камеры, стрелки поворачивают, колесо меняет масштаб');
   const size = () => {
@@ -484,12 +534,15 @@ function createViewer(area, positions) {
     renderer.setSize(width, height, false);
     camera.aspect = width / height; camera.updateProjectionMatrix();
   };
-  const state3d = {spinning: false, frame: 0};
+  const mixer = gltf?.animations.length ? new T.AnimationMixer(gltf.scene) : null;
+  const animation = mixer?.clipAction(gltf.animations[0]);
+  const state3d = {spinning: false, playing: false, frame: 0, lastTime: 0};
   const round = value => value.toFixed(3);
   const render = () => {
     // Состояние для проверок: ракурс камеры меняется, собственный поворот модели — нет.
     canvas.dataset.camera = [orbit.yaw, orbit.pitch, orbit.distance].map(round).join(',');
     canvas.dataset.model = [group.rotation.x, group.rotation.y, group.rotation.z].map(round).join(',');
+    if (mixer) canvas.dataset.animationTime = round(mixer.time);
     renderer.render(scene, camera);
   };
   const turn = (dyaw, dpitch) => {
@@ -497,10 +550,13 @@ function createViewer(area, positions) {
     orbit.pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, orbit.pitch + dpitch));
     place(); render();
   };
-  const loop = () => {
+  const loop = time => {
     state3d.frame = 0;
-    if (!state3d.spinning) return;
-    turn(0.008, 0);
+    if (!state3d.spinning && !state3d.playing) { state3d.lastTime = 0; return; }
+    if (state3d.playing && state3d.lastTime) mixer.update(Math.min(.05, (time - state3d.lastTime) / 1000));
+    state3d.lastTime = time;
+    if (state3d.spinning) turn(0.008, 0);
+    else render();
     state3d.frame = requestAnimationFrame(loop);
   };
   let drag = null;
@@ -534,7 +590,7 @@ function createViewer(area, positions) {
       if (state3d.spinning && !state3d.frame) state3d.frame = requestAnimationFrame(loop);
     },
     display(options) {
-      material.wireframe = options.wire;
+      for (const material of materials) material.wireframe = options.wire;
       if (edges) edges.visible = !options.wire;
       grid.visible = options.grid;
       render();
@@ -544,10 +600,24 @@ function createViewer(area, positions) {
       orbit.distance = radius * ORBIT_START.distance / Math.min(1, camera.aspect);
       place(); render();
     },
+    animate: animation ? () => {
+      state3d.playing = !state3d.playing;
+      animation.paused = !state3d.playing;
+      if (state3d.playing) {
+        animation.play();
+        if (!state3d.frame) state3d.frame = requestAnimationFrame(loop);
+      }
+    } : null,
     dispose() {
       cancelAnimationFrame(state3d.frame); observer.disconnect();
       if (edges) { edges.geometry.dispose(); edges.material.dispose(); }
-      geometry.dispose(); material.dispose(); grid.geometry.dispose(); grid.material.dispose(); renderer.dispose();
+      mixer?.stopAllAction();
+      group.traverse(object => { if (object.isMesh) object.geometry.dispose(); });
+      for (const material of materials) {
+        for (const value of Object.values(material)) if (value?.isTexture) value.dispose();
+        material.dispose();
+      }
+      grid.geometry.dispose(); grid.material.dispose(); renderer.dispose();
     },
   };
 }
@@ -564,7 +634,9 @@ function renderChecks() {
   row(visionReady ? 'ok' : 'warn', 'Доступность vision', visionAvailability);
   if (progress?.has_reference) {
     const photo = progress.photo;
-    row(photo?.status === 'ok' ? 'ok' : 'idle', 'Анализ фото', photo
+    const observation = result?.asset?.reference;
+    row(observation || photo?.status === 'ok' ? 'ok' : 'idle', 'Анализ фото', observation
+      ? observation.silhouette + ' · ' + observation.proportions : photo
       ? photo.description + (photo.scale_confirmed ? '' : ' · масштаб не подтверждён')
       : (task.current_action?.stage === 'describe_photo' ? 'выполняется' : 'результат отсутствует'));
   }
@@ -575,12 +647,25 @@ function renderChecks() {
   }
   if (geometryInfo) {
     const closed = geometryInfo.openEdges;
-    row(closed === null ? 'idle' : closed === 0 ? 'ok' : 'error', 'Замкнутость',
+    if (!result?.asset) row(closed === null ? 'idle' : closed === 0 ? 'ok' : 'error', 'Замкнутость',
       closed === null ? 'не проверялась (> 300 тыс.)' : closed === 0 ? 'замкнута' : closed + ' открытых рёбер');
-    row('ok', 'Габариты', geometryInfo.size.map(value => value.toFixed(1)).join(' × ') + ' мм');
+    row('ok', 'Габариты', geometryInfo.size.map(value => value.toFixed(result?.asset ? 3 : 1)).join(' × ')
+      + (result?.asset ? ' м' : ' мм'));
     row('ok', 'Треугольники', geometryInfo.triangles.toLocaleString('ru-RU'));
   }
   if (result) {
+    const route = result.route || progress?.route;
+    if (route) row('ok', 'Маршрут', (route.automatic ? 'Авто → ' : '') + route.engine +
+      (route.mode ? ' · ' + (route.mode === 'character' ? 'персонаж' : 'игровой объект') : ''));
+    if (result.asset) {
+      const {spec, roundtrip, reference} = result.asset;
+      row('ok', 'Провайдер', reference ? 'Blender · процедурное приближение по референсу' : 'Blender · процедурная сборка');
+      row('ok', 'Импорт GLB', roundtrip.animated ? roundtrip.bones + ' костей · веса и анимация'
+        : roundtrip.triangles.toLocaleString('ru-RU') + ' треугольников · материалы');
+      if (spec.unsupported.length) row('warn', 'Не смоделировано', spec.unsupported.join(' · '));
+      const inferred = [...new Set([...(reference?.inferred || []), ...spec.inferred])];
+      if (inferred.length) row('idle', 'Допущения', inferred.join(' · '));
+    }
     if (result.status === 'geometry_only') row('warn', 'Результат', 'Только геометрическая проверка');
     const failure = result.failure;
     if (failure) {
@@ -618,14 +703,15 @@ function renderChecks() {
   document.dispatchEvent(new CustomEvent('agentos-scene-context', {detail: task ? {
     id:task.id, status:statusLabel(task.status), backend:result?.backend || progress?.backend,
     files:files.join(' · '), triangles:geometryInfo?.triangles,
-    dimensions:geometryInfo?.size.map(value => value.toFixed(1)).join(' × ') || null,
+    dimensions:geometryInfo?.size.map(value => value.toFixed(result?.asset ? 3 : 1)).join(' × ') || null,
+    dimensionUnit:result?.asset ? 'м' : 'мм',
     stage:STAGES[task.current_action?.stage],
   } : null}));
 }
 
 async function download(name) {
   try {
-    const blob = (name === 'model.stl' && stlBlob) || await apiBlob('/media/' + encodeURIComponent(task.id) + '/' + name);
+    const blob = (name === 'model.stl' && stlBlob) || await apiBlob(sceneFile(task.id, name));
     saveBlob(blob, name);
   } catch (error) { showError(error); }
 }
@@ -637,16 +723,16 @@ function saveBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function openPreview() {
+async function openPreview(name = 'preview.png', label = 'Предпросмотр PNG') {
   const id = task.id;
   try {
-    const blob = await apiBlob('/media/' + encodeURIComponent(id) + '/preview.png');
+    const blob = await apiBlob(sceneFile(id, name));
     if (task?.id !== id) return;
     const url = URL.createObjectURL(blob);
     const dialog = el('dialog', {class: 'dialog dialog-wide preview-dialog', 'aria-labelledby': 'png-title'});
     const close = el('button', {class: 'icon-btn', type: 'button', 'aria-label': 'Закрыть превью',
       onclick: () => dialog.close()}, icon('close'));
-    dialog.append(el('div', {class: 'dialog-head'}, el('h2', {id: 'png-title', class: 'card-title', text: 'Предпросмотр PNG'}), close),
+    dialog.append(el('div', {class: 'dialog-head'}, el('h2', {id: 'png-title', class: 'card-title', text: label}), close),
       el('img', {src: url, alt: 'Предпросмотр сцены (PNG)'}));
     dialog.addEventListener('close', () => { URL.revokeObjectURL(url); dialog.remove(); }, {once: true});
     document.body.append(dialog);
@@ -659,6 +745,6 @@ async function saveToProject() {
   try {
     await postJson('/media/' + encodeURIComponent(id) + '/publish', {});
     if (task?.id === id) await selectTask(id);
-    toast('STL и превью сохранены в папку Windows.');
+    toast('Файлы сохранены в папку проекта Windows.');
   } catch (error) { showError(error); }
 }

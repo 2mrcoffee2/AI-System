@@ -42,6 +42,7 @@ from .paths import ProjectPathError
 from .photo_scene import describe_photo
 from .privacy import scan
 from .router import AgentOSError, ModelNotInstalled, Router
+from .scene_asset import ASSET_FILES, build_asset_spec, render_asset, scene_route
 from .scene_diagnostics import (
     archived_model_failure,
     recorded_blender_failure,
@@ -56,17 +57,18 @@ from .scene_pipeline import (
 )
 from .scene_source import SCAD_NAME, legacy_scad, source_files
 from .scene_templates import (
-    TEMPLATE_ID,
-    TEMPLATE_TITLE,
+    PLATE_ID,
     TEMPLATE_VERSION,
-    OrganizerParameters,
+    VERSIONS,
     TemplateChanges,
     TemplateStart,
     catalog,
+    plate_from_dimensions,
     render_organizer,
     supported,
     template_record,
 )
+from .scene_tools import ASSET_IMAGE
 from .tools.base import ToolError
 from .tools.workspace import Workspace
 
@@ -74,6 +76,9 @@ SCENE_IMAGE = stack_registry.get("3d").image
 EXPORT_LIMIT = 32_000_000
 ARTIFACT_TYPES = {
     "preview.png": "image/png", "image.png": "image/png", "model.stl": "application/octet-stream",
+    "model.glb": "model/gltf-binary", "model.blend": "application/octet-stream",
+    "front.png": "image/png", "pose.png": "image/png", "scene-reference.png": "image/png",
+    "scene-report.json": "application/json",
     SCAD_NAME: "application/octet-stream",
 }
 # T19.10: параметры, которые подставляются из истории (seed — нет: история даёт новый кадр).
@@ -94,7 +99,8 @@ class MediaInput(BaseModel):
 
 
 class SceneInput(MediaInput):
-    backend: Literal["openscad", "blender"] = "openscad"
+    backend: Literal["openscad", "blender", "auto"] = "openscad"
+    asset: Literal["character", "prop"] | None = None
     features: list[str] = Field(default_factory=list, max_length=25)
     dimensions_mm: tuple[float, float, float] | None = None
     # T19.11: требования к отверстиям и стенкам; проверяются по сетке в контейнере.
@@ -156,13 +162,17 @@ def installed_roles(router, *, timeout=2) -> dict[str, bool]:
             for role, spec in router.cfg.roles.items()}
 
 
-def scene_image_available() -> bool:
+def docker_image_available(image) -> bool:
     try:
-        return subprocess.run(["docker", "image", "inspect", SCENE_IMAGE], timeout=4,
+        return subprocess.run(["docker", "image", "inspect", image], timeout=4,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                               check=False).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
+
+
+def scene_image_available() -> bool:
+    return docker_image_available(SCENE_IMAGE)
 
 
 async def media_input(request, schema):
@@ -413,7 +423,7 @@ class PanelMedia:
 
         artifacts = self.workspace(task_id)
         reference = None
-        if job["has_reference"]:
+        if job.get("has_reference"):
             with artifacts.open_file("reference.png", "rb") as stream:
                 reference = stream.read(MAX_UPLOAD)
         project = self.project(task["project_id"])
@@ -480,9 +490,14 @@ class PanelMedia:
                 result = self.scene(task, job, reference, artifacts, stage, cancel)
             except InterruptedError:
                 raise
-            except (AgentOSError, ToolError, ValueError, OSError, RuntimeError) as error:
+            except (AgentOSError, ToolError, ValueError, OSError, RuntimeError, httpx.HTTPError) as error:
                 latest = self.latest(task_id, "stage") or {}
+                safe_detail = getattr(error, "detail", "")
                 failure = scene_failure(latest.get("stage"), latest.get("attempt"), type(error).__name__)
+                if safe_detail:
+                    failure["reason"] += " " + safe_detail + "."
+                if job.get("asset") and isinstance(error, ToolError):
+                    failure["reason"] = str(error)
                 self.event(task_id, "error", {"type": type(error).__name__})
                 result = {"status": "failed", "backend": job["backend"], "files": [],
                           "feedback": failure["reason"], "failure": failure}
@@ -496,7 +511,7 @@ class PanelMedia:
         if "template" in job:
             result = render_organizer(job["template"], artifacts.root.parent / "scene-work", router.cfg.sandbox, stage)
             self.event(task["id"], "scene_geometry", {"status": "ok", "attempt": 1})
-            return self.prepare_scene_result(result, artifacts, stage, "openscad")
+            return {**self.prepare_scene_result(result, artifacts, stage, "openscad"), "route": job.get("route")}
         if not local_ollama(router) or not scene_image_available():
             raise RuntimeError("Требуются локальная Ollama и Docker-образ 3D")
         cfg = router.cfg.model_copy(deep=True)
@@ -505,7 +520,36 @@ class PanelMedia:
             self.event(task["id"], "stage", {"stage": "gpu_wait", "reason": reason})
 
         with self.worker.gpu.model_work(on_wait=on_wait, cancel=cancel), httpx.Client(trust_env=False) as client:
-            return self.render_scene(task, job, reference, artifacts, stage, cancel, Router(cfg, client))
+            routed = Router(cfg, client)
+            if not job.get("asset"):
+                return self.render_scene(task, job, reference, artifacts, stage, cancel, routed)
+            spec, observation, model = build_asset_spec(
+                task["request"], job["features"], reference, job["asset"], routed, stage,
+                lambda photo: self.event(task["id"], "scene_photo", {
+                    "status": "ok", "description": photo.silhouette, "observation": photo.model_dump()}))
+        data = {"spec": spec.model_dump(), "prompt": task["request"], "features": job["features"], "provider": "blender-procedural",
+                "interpreter": model, "reference": observation.model_dump() if observation else None,
+                "reference_sha256": hashlib.sha256(reference).hexdigest() if reference else None}
+        self.event(task["id"], "scene_spec", data)
+        work, report = render_asset(artifacts.root.parent / "scene-work", cfg.sandbox, stage, data)
+        files = [*ASSET_FILES, *(["pose.png"] if spec.rigged else [])]
+        stage("prepare_result", 1)
+        for name in files:
+            with work.open_file(name, "rb") as stream:
+                content = stream.read(EXPORT_LIMIT + 1)
+            if not content or len(content) > EXPORT_LIMIT:
+                raise ToolError("Файл Blender пуст или превышает лимит экспорта.")
+            if name.endswith(".png"):
+                content = decode_bitmap(content, "image/png")
+            with artifacts.open_file(name, "wb") as stream:
+                stream.write(content)
+        if reference:
+            with artifacts.open_file("scene-reference.png", "wb") as stream:
+                stream.write(reference)
+            files.append("scene-reference.png")
+        self.event(task["id"], "scene_geometry", {"status": "ok", "attempt": 1})
+        return {"status": "done", "backend": "blender", "files": files, "attempts": 1, "asset": report,
+                "route": job.get("route"), "visual_review": False}
 
     def render_scene(self, task, job, reference, artifacts, stage, cancel, router):
         requirements = SceneRequirements(description=task["request"], features=job["features"],
@@ -594,6 +638,11 @@ class PanelMedia:
                 files.append(SCAD_NAME)
                 source = {"status": "available", "name": SCAD_NAME, "download_url": url,
                           "sha256": hashlib.sha256(data).hexdigest()}
+        if result.get("asset") and task["status"] == "done" and "model.blend" in files:
+            url = f'/media/{task["id"]}/model.blend'
+            if task["project_id"] is not None:
+                url += "?" + urlencode({"project_id": task["project_id"]})
+            source = {"status": "available", "name": "model.blend", "download_url": url}
         return {**result, "files": files, "source": source}
 
     @staticmethod
@@ -730,6 +779,7 @@ class PanelMedia:
             job = db.execute("SELECT options FROM panel_jobs WHERE task_id=?", (task_id,)).fetchone()
         options = json.loads(job["options"]) if job else {}
         return {"backend": options.get("backend"), "has_reference": options.get("has_reference"),
+                "route": options.get("route"),
                 **({"template": options["template"]} if "template" in options else {}),
                 **{name: self.latest(task_id, "scene_" + name)
                    for name in ("photo", "geometry", "visual", "script")}}
@@ -791,6 +841,8 @@ class PanelMedia:
         result = self.image_result(task_id) if name == "image.png" else self.result(task_id)
         if task["status"] not in {"done", "failed"} or not result or name not in result["files"]:
             raise KeyError(name)
+        if result.get("asset") and task["status"] != "done":
+            raise KeyError(name)
         return task
 
 
@@ -805,6 +857,8 @@ def media_routes(worker, authorize):
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             roles = {}
         return {"docker_image": SCENE_IMAGE, "image_available": scene_image_available(),
+                "asset_image": docker_image_available(ASSET_IMAGE),
+                "asset_model": roles.get("fast", roles.get("coder", False)),
                 "coder": roles.get("coder", False), "critic": roles.get("heavy", False),
                 "vision": roles.get("vision", False)}
 
@@ -852,10 +906,11 @@ def media_routes(worker, authorize):
     def scene_templates():
         return catalog()
 
-    def enqueue_template(project_id, parameters, parent=None):
+    def enqueue_template(project_id, parameters, template_id, parent=None, *, route=None, prompt=None):
         selected_project = project(project_id)
         try:
-            validated = OrganizerParameters.model_validate(parameters)
+            schema, template_title, _ = VERSIONS[template_id]
+            validated = schema.model_validate(parameters)
         except ValidationError as error:
             issue = error.errors(include_input=False)[0]
             field = ".".join(map(str, issue["loc"]))
@@ -863,17 +918,19 @@ def media_routes(worker, authorize):
             raise HTTPException(422, message) from error
         if not scene_image_available():
             raise HTTPException(503, f"Требуется локальный Docker-образ {SCENE_IMAGE}")
-        options = {"backend": "openscad", "template": template_record(validated, parent)}
+        options = {"backend": "openscad", "template": template_record(validated, parent, template_id)}
+        if route:
+            options["route"] = route
         if selected_project:
             options["windows_path"] = selected_project["windows_path"]
-        title = f"Пересборка · {TEMPLATE_TITLE}" if parent else TEMPLATE_TITLE
+        title = f"Пересборка · {template_title}" if parent else prompt or template_title
         return {"id": worker.enqueue(title, "", project_id, "scene", options)}
 
     @routes.post("/scene/template-tasks", status_code=201)
     def start_template(value: TemplateStart):
-        if (value.template_id, value.template_version) != (TEMPLATE_ID, TEMPLATE_VERSION):
+        if value.template_id not in VERSIONS or value.template_version != TEMPLATE_VERSION:
             raise HTTPException(404, "Версия шаблона недоступна.")
-        return enqueue_template(value.project_id, value.parameters)
+        return enqueue_template(value.project_id, value.parameters, value.template_id)
 
     @routes.post("/scene/tasks/{task_id}/rebuild", status_code=201)
     def rebuild_template(task_id: str, value: TemplateChanges):
@@ -887,7 +944,7 @@ def media_routes(worker, authorize):
         template = result.get("template")
         if task["status"] != "done" or not media.completed_openscad(task, result) or not supported(template):
             raise HTTPException(409, "Пересборка доступна для готовой сцены поддерживаемого шаблона.")
-        return enqueue_template(value.project_id, {**template["parameters"], **value.parameters}, task_id)
+        return enqueue_template(value.project_id, {**template["parameters"], **value.parameters}, template["id"], task_id)
 
     @routes.post("/scene/tasks", status_code=201)
     async def enqueue_scene(request: Request):
@@ -895,17 +952,39 @@ def media_routes(worker, authorize):
 
         value, reference = await media_input(request, SceneInput)
         selected_project = project(value.project_id)
-        if (value.dimensions_mm and not all(0 < size <= 100_000 for size in value.dimensions_mm)
+        if (not value.prompt.strip() or value.dimensions_mm and not all(0 < size <= 100_000 for size in value.dimensions_mm)
                 or any(len(feature) > 200 for feature in value.features)):
-            raise HTTPException(422, "Проверьте габариты и список признаков")
+            raise HTTPException(422, "Проверьте описание, габариты и список признаков")
+        if value.asset and value.backend == "openscad":
+            raise HTTPException(422, "Игровые модели требуют Blender.")
+        requested = value.backend
+        backend, mode, auto = scene_route(requested, value.asset, value.prompt, value.dimensions_mm, value.hole_count)
+        route = {"requested": requested, "engine": backend, "mode": mode, "automatic": auto}
+        if (auto and backend == "openscad" and reference is None and not value.features
+                and value.min_wall_mm is None and not value.hole_diameters_mm):
+            plate = plate_from_dimensions(value.prompt, value.dimensions_mm, value.hole_count, value.hole_diameter_mm)
+            if plate:
+                return await run_in_threadpool(enqueue_template, value.project_id, plate, PLATE_ID,
+                                               route=route, prompt=value.prompt)
+        if mode and not selected_project:
+            raise HTTPException(422, "Выберите проект для сохранения GLB и Blender.")
+        if mode and value.dimensions_mm:
+            value.features = [*value.features, "Requested XYZ millimeters: " + str(value.dimensions_mm)]
         capabilities = await run_in_threadpool(scene_capabilities)
         if not capabilities["image_available"]:
             raise HTTPException(503, f"Требуется локальный Docker-образ {SCENE_IMAGE}")
-        if (not capabilities["coder"] or (value.backend == "blender" and not capabilities["critic"])
-                or reference is not None and not capabilities["vision"]):
+        if reference is not None and not capabilities["vision"]:
+            raise HTTPException(503, "Для анализа референса требуется установленная локальная роль vision.")
+        if mode and (not capabilities["asset_image"] or not capabilities["asset_model"]):
+            raise HTTPException(503, f"Для GLB требуется образ {ASSET_IMAGE} и локальная модель fast или coder.")
+        if not mode and (not capabilities["coder"] or backend == "blender" and not capabilities["critic"]):
             raise HTTPException(503, "Нужны роли Ollama coder, heavy для Blender и vision для фото")
-        return enqueue("scene", value, reference,
-                       windows_path=selected_project["windows_path"] if selected_project else None)
+        value.backend, value.asset = backend, mode
+        options = value.model_dump(exclude={"project_id", "chat_id", "prompt", "reference", "mime"})
+        options.update(has_reference=reference is not None, route=route)
+        if selected_project:
+            options["windows_path"] = selected_project["windows_path"]
+        return {"id": worker.enqueue(value.prompt, "", value.project_id, "scene", options, reference)}
 
     @routes.post("/images/compose")
     def compose_image(value: ComposeImageInput):
@@ -1089,7 +1168,9 @@ def media_routes(worker, authorize):
                 if not content:
                     raise KeyError(name)
             else:
-                media.artifact(task_id, name)
+                task = media.artifact(task_id, name)
+                if task["kind"] == "scene" and task["project_id"] != project_id:
+                    raise KeyError(name)
                 content = media.read_artifact(task_id, name, EXPORT_LIMIT)
         except (KeyError, OSError, ToolError, ProjectPathError) as error:
             raise HTTPException(404, "Файл результата недоступен") from error

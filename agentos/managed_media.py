@@ -55,8 +55,9 @@ class ManagedMedia:
     @staticmethod
     def info(directory, filename):
         if not re.fullmatch(r"(?:\.)?agentos-[0-9a-f]{32}-[0-9a-f]{12}-(?:image\.png|preview\.png|first-frame\.png|"
-                            r"model\.(?:stl|scad)|wan-clip\.(?:mp4|webm)|video\.mp4|voice\.wav|"
-                            r"subtitles\.srt|(?:ffprobe|manifest)\.json)"
+                            r"(?:front|pose|scene-reference)\.png|model\.(?:stl|scad|glb|blend)|"
+                            r"wan-clip\.(?:mp4|webm)|video\.mp4|voice\.wav|"
+                            r"subtitles\.srt|(?:ffprobe|manifest|scene-report)\.json)"
                             r"(?:\.part)?", filename):
             raise OSError("Недопустимое имя управляемого файла")
         try:

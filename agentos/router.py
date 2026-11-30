@@ -41,6 +41,10 @@ class ContextOverflow(AgentOSError):
 class StructuredOutputError(AgentOSError):
     """Модель не смогла вернуть JSON по схеме за допустимое число попыток."""
 
+    def __init__(self, message, *, detail=""):
+        super().__init__(message)
+        self.detail = detail
+
 
 def estimate_tokens(text: str) -> int:
     """Грубая оценка числа токенов (кириллица и код ~3 символа на токен)."""
@@ -194,10 +198,15 @@ class Router:
             if schema is None:
                 return res
             try:
+                if res.done_reason == "length":
+                    last_error = "достигнут лимит вывода"
+                    continue
                 res.parsed = schema.model_validate_json(res.content)
                 return res
             except ValidationError as e:
-                last_error = str(e).splitlines()[0] if str(e) else "невалидный JSON"
+                codes = {entry["type"] for entry in e.errors(include_input=False)}
+                last_error = ("пустой ответ" if not res.content.strip() else
+                              "невалидный JSON" if "json_invalid" in codes else "JSON не соответствует схеме")
                 msgs = msgs + [
                     {"role": "assistant", "content": res.content},
                     {"role": "user", "content": (
@@ -206,7 +215,8 @@ class Router:
                     )},
                 ]
         raise StructuredOutputError(
-            f"Роль '{role}' ({rc.model}) не вернула валидный JSON за {max_retries + 1} попыток: {last_error}"
+            f"Роль '{role}' ({rc.model}) не вернула валидный JSON за {max_retries + 1} попыток: {last_error}",
+            detail=last_error,
         )
 
     def _chat_once(self, role, rc, msgs, schema, think, num_predict, num_ctx, tools, keep_alive) -> ChatResult:
@@ -243,7 +253,7 @@ class Router:
         res = ChatResult(
             role=role,
             model=rc.model,
-            content=msg.get("content", ""),
+            content=msg.get("content") or "",
             thinking=msg.get("thinking", "") or "",
             done_reason=data.get("done_reason", ""),
             prompt_tokens=int(data.get("prompt_eval_count", 0) or 0),

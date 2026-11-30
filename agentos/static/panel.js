@@ -783,6 +783,12 @@ function boot() {
       engine.value = "openscad";
       engine.dispatchEvent(new Event("change", {bubbles:true}));
     },
+    gameAssets: () => {
+      const engine = document.getElementById('scene-backend');
+      engine.value = 'character';
+      engine.dispatchEvent(new Event('change', {bubbles:true}));
+      scene.focusPrompt();
+    },
     ordinaryScene: () => {
       const engine = document.getElementById('scene-backend');
       if (!engine.querySelector('[value="blender"]').disabled) {

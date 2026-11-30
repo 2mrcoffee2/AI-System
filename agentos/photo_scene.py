@@ -5,9 +5,10 @@ from __future__ import annotations
 import base64
 from pathlib import Path
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .model_manager import ModelManager
+from .router import StructuredOutputError
 from .scene_pipeline import (
     PHOTO_LAYOUT_TOKEN_BUDGET,
     VISION_TOKEN_BUDGET,
@@ -21,6 +22,8 @@ from .tools.workspace import Workspace
 
 
 class PhotoDescription(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     description: str = Field(min_length=1)
     features: list[str] = Field(default_factory=list)
     dimensions_mm: tuple[float, float, float] | None = None
@@ -64,8 +67,13 @@ def describe_photo(path: str, workspace: str | Path, router,
                   "Skip physical dimensions unless there is a visible scale. Return JSON.")
         schema = PhotoLayout
         budget = PHOTO_LAYOUT_TOKEN_BUDGET
-    photo = router.chat("vision", [{"role": "user", "content": prompt, "images": [encoded]}],
-                        schema=schema, think=False, num_predict=budget).parsed
+    messages = [{"role": "user", "content": prompt, "images": [encoded]}]
+    try:
+        photo = router.chat("vision", messages, schema=schema, think=False,
+                            num_predict=budget, max_retries=0).parsed
+    except StructuredOutputError:
+        photo = router.chat("vision", messages, schema=schema, think=True,
+                            num_predict=budget * 2, max_retries=0).parsed
     if isinstance(photo, PhotoLayout):
         photo.description += (
             f"\nРасположение: {photo.position}\nОтносительные размеры: {photo.proportions}\nОпора: {photo.support}"

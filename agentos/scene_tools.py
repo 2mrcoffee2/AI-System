@@ -15,6 +15,7 @@ from .tools.workspace import Workspace
 # Текст скрипта анализа (agentos/mesh_report.py) для `python -c` в контейнере 3D.
 MESH_REPORT = Path(__file__).with_name("mesh_report.py").read_text(encoding="utf-8")
 BLENDER_PREVIEW = Path(__file__).with_name("blender_preview.py").read_text(encoding="utf-8")
+ASSET_IMAGE = "agentos-sandbox:3d-assets"
 
 
 def openscad_command(script: str, output: str, *, preview: bool = False) -> str:
@@ -37,7 +38,7 @@ class InspectMeshArgs(BaseModel):
 
 class SceneTools:
     def __init__(self, ws: Workspace, executor: DockerExecutor):
-        if executor.allow_network or executor.image != "agentos-sandbox:3d":
+        if executor.allow_network or executor.image not in {"agentos-sandbox:3d", ASSET_IMAGE}:
             raise ToolError("3D-инструменты требуют образ agentos-sandbox:3d без сети")
         self.ws = ws
         self.executor = executor
@@ -88,6 +89,18 @@ class SceneTools:
         if result.exit_code or result.timed_out or not self.ws.resolve(relative).is_file():
             raise ToolError("Контрольный рендер STL не создал PNG")
         return relative
+
+    def render_asset(self, generator: str) -> None:
+        """Собрать материал, превью и проверить импорт GLB одним запуском Blender."""
+        with self.ws.open_file("build-asset.py", "w") as stream:
+            stream.write(generator)
+        command = shlex.join(["blender", "--background", "--factory-startup", "--threads", "2",
+                              "--python-exit-code", "1", "--python", "/work/build-asset.py"])
+        result = self.executor.run(command, 180)
+        if result.timed_out:
+            raise ToolError("Blender не закончил сборку за 180 секунд.")
+        if result.exit_code or not self.ws.resolve("scene-report.json").is_file():
+            raise ToolError("Blender не подтвердил сборку и повторный импорт GLB.")
 
     def inspect(self, args: InspectMeshArgs) -> str:
         source = self.ws.resolve(args.path)

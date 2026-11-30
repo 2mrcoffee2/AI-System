@@ -2,10 +2,10 @@
 import {apiBlob, el, icon} from './panel.js';
 
 function artifactUrl(task, source) {
-  if (source?.name !== 'model.scad' || typeof source.download_url !== 'string'
+  if (!['model.scad', 'model.blend'].includes(source?.name) || typeof source.download_url !== 'string'
       || !source.download_url.startsWith('/media/')) return null;
   const url = new URL(source.download_url, location.origin);
-  if (url.origin !== location.origin || url.hash || url.pathname !== '/media/' + encodeURIComponent(task.id) + '/model.scad') return null;
+  if (url.origin !== location.origin || url.hash || url.pathname !== '/media/' + encodeURIComponent(task.id) + '/' + source.name) return null;
   const fields = [...url.searchParams];
   if (task.project_id ? fields.length !== 1 || fields[0][0] !== 'project_id' || fields[0][1] !== task.project_id
     : fields.length !== 0) return null;
@@ -59,10 +59,10 @@ export function mountSceneSource(root, saveBlob) {
         : 'Для этой сцены нет поддерживаемой схемы пересборки.';
     const source = result?.source;
     const blender = result?.backend === 'blender';
-    const url = result?.backend === 'openscad' && source?.status === 'available' ? artifactUrl(task, source) : null;
+    const url = source?.status === 'available' ? artifactUrl(task, source) : null;
     const reason = Object.hasOwn(sourceMessages, source?.reason) ? sourceMessages[source.reason] : null;
     const message = !task ? 'Выберите сцену, чтобы увидеть исходник.'
-      : blender ? sourceMessages.not_openscad
+      : blender ? url ? 'Редактируемая сцена Blender доступна.' : sourceMessages.not_openscad
         : url ? '' : source?.status === 'available' ? 'Ссылка на исходник этой сцены недоступна.'
           : reason || 'Для этого результата сведений об исходнике нет.';
     const key = JSON.stringify([task?.id, task?.project_id, url, source?.sha256, message]);
@@ -70,6 +70,7 @@ export function mountSceneSource(root, saveBlob) {
     const current = {key, url, options:{signal, redirect:'error', isolated:true}};
     selection = current;
     title.textContent = blender ? 'Сценарий Blender' : 'Сгенерированный OpenSCAD';
+    download.textContent = blender && url ? 'Скачать .blend' : 'Скачать SCAD';
     code.textContent = '';
     preview.hidden = retry.hidden = true;
     preview.scrollTop = preview.scrollLeft = 0;
@@ -88,6 +89,6 @@ export function mountSceneSource(root, saveBlob) {
         if (selection === current) download.disabled = false;
       }
     };
-    void load(current);
+    if (!blender) void load(current);
   };
 }

@@ -22,6 +22,8 @@ _REASONS = {
     "review_failed": ("Сцена не прошла проверку требований.", "Уточните описание или допуски и повторите задачу."),
 }
 _STAGES = {
+    "specify": ("Не удалось получить описание объекта по схеме.",
+                "Уточните тип объекта, форму и основные детали, затем повторите."),
     "describe_photo": ("Фото не удалось описать.", "Проверьте референс PNG или JPEG и модель vision."),
     "model": ("Агент не завершил создание сценария.", "Проверьте локальные модели и повторите задачу."),
     "openscad_verify": ("OpenSCAD не создал STL.", "Проверьте доступность образа Docker для 3D и повторите задачу."),
@@ -39,6 +41,8 @@ def scene_failure(stage: str | None, attempt: int | None, error: str,
         "Подробности сбоя не сохранились.", "Повторите задачу для записи диагностики."))
     if backend == "openscad" and error == "verify_failed":
         next_step = "Проверьте вывод компилятора OpenSCAD и исправьте model.scad."
+    if stage == "specify" and error == "StructuredOutputError":
+        reason, next_step = _STAGES[stage]
     return {"stage": stage, "attempt": attempt, "reason": reason, "next_step": next_step,
             **({"child_id": child_id} if child_id else {})}
 

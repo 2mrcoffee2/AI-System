@@ -1,0 +1,6 @@
+# Расширение локального образа 3D для системного Python, используемого Blender.
+FROM agentos-sandbox:3d
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3-numpy \
+    && rm -rf /var/lib/apt/lists/*

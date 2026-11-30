@@ -172,6 +172,42 @@ def test_missing_provider_enqueues_nothing(panel):
     assert app.state.worker.store.claim_next(panel_only=True) is None
 
 
+def test_character_is_project_scoped_and_text_does_not_require_vision(panel, tmp_path, monkeypatch):
+    app, client = panel()
+    project(app, tmp_path)
+    worker = app.state.worker
+    monkeypatch.setattr(worker.media.managed, "root", lambda _: tmp_path / "work")
+    monkeypatch.setattr("agentos.panel_media.installed_roles", lambda _: {"fast": True})
+    monkeypatch.setattr("agentos.panel_media.scene_image_available", lambda: True)
+    monkeypatch.setattr("agentos.panel_media.docker_image_available", lambda _: True)
+    body = {"backend": "auto", "prompt": "Masked human character", "project_id": "project"}
+    denied = client.post("/scene/tasks", headers=HEADERS,
+                         json={**body, "reference": base64.b64encode(bitmap()).decode(), "mime": "image/png"})
+    assert denied.status_code == 503 and "vision" in denied.json()["detail"]
+    accepted = client.post("/scene/tasks", headers=HEADERS, json=body)
+    assert accepted.status_code == 201
+    tid = accepted.json()["id"]
+    route = client.get(f"/tasks/{tid}", headers=HEADERS).json()["scene_status"]["route"]
+    assert route == {"engine": "blender", "mode": "character", "requested": "auto", "automatic": True}
+
+    def build(task, job, reference, artifacts, stage, cancel):
+        assert not reference and job["asset"] == "character"
+        (artifacts.root / "model.glb").write_bytes(b"glTF")
+        (artifacts.root / "model.blend").write_bytes(b"BLENDER")
+        return {"status": "done", "backend": "blender", "files": ["model.glb", "model.blend"],
+                "asset": {"triangles": 42}, "route": job["route"]}
+
+    monkeypatch.setattr(worker.media, "scene", build)
+    source = finish(app, client, tid)["media_result"]["source"]
+    assert source["name"] == "model.blend"
+    assert client.get(source["download_url"], headers=HEADERS).content == b"BLENDER"
+    url = f"/media/{tid}/model.glb"
+    assert client.get(url + "?project_id=another", headers=HEADERS).status_code == 404
+    response = client.get(url + "?project_id=project", headers=HEADERS)
+    assert response.content == b"glTF"
+    assert response.headers["content-type"] == "model/gltf-binary"
+
+
 @pytest.mark.parametrize("changed", ["privacy", "destination"])
 def test_external_image_requires_opt_in_and_open_project(panel, tmp_path, monkeypatch, changed):
     adapter = TestAdapter()
@@ -303,8 +339,10 @@ def test_openscad_source_is_published_with_scene_and_scoped_to_project(panel, tm
     assert not list((target / "3d").glob("*.part"))
     assert client.get(f"/media/{task}/%2e%2e%2fmodel.scad", headers=HEADERS).status_code == 404
     assert client.get(f"/media/{task}/model.py", headers=HEADERS).status_code == 404
-    assert client.get(f"/media/{task}/model.stl", headers=HEADERS).content == b"solid test"
-    preview = client.get(f"/media/{task}/preview.png", headers=HEADERS)
+    assert client.get(f"/media/{task}/model.stl", headers=HEADERS).status_code == 404
+    assert client.get(f"/media/{task}/model.stl", params={"project_id": "other"}, headers=HEADERS).status_code == 404
+    assert client.get(f"/media/{task}/model.stl", params={"project_id": "project"}, headers=HEADERS).content == b"solid test"
+    preview = client.get(f"/media/{task}/preview.png", params={"project_id": "project"}, headers=HEADERS)
     assert preview.status_code == 200
     assert client.post(f"/scene/tasks/{task}/rebuild", headers=HEADERS,
                        json={"project_id": "project", "parameters": {}}).status_code == 409
