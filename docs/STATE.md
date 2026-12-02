@@ -1,19 +1,20 @@
 # Состояние Agent-OS
 
-Актуальный цикл — 17 ноября 2026, исходный HEAD `f2382b1`.
-Владелец подтвердил стабильность очереди после рестарта, доступная агенту
-WSL-сессия не показывала слушателей панели и ComfyUI. Default SQLite прочитана
-без записи, схема 10 и задача `f21fc5c…` со статусом `cancelled`.
+Актуальный цикл — 2 декабря 2026, исходный HEAD `ede8406`
+(ветка `sprint-canonical-studio-1`).
 ComfyUI теперь имеет опциональный реальный API-адаптер basic-v1, проверенный
 через тестовый HTTP-сервер. Инструкция — [COMFYUI.md](COMFYUI.md).
 Полная карта потоков и дефекты — [SYSTEM_AUDIT.md](SYSTEM_AUDIT.md).
-Числа в абзацах с датами ниже относятся к предыдущим прогонам.
+Числа в абзацах с датами ниже относятся к предыдущим прогонам и оставлены как
+исторический журнал; текущие числа — в абзаце ниже.
 
-Текущий результат: `pytest -q` и `pytest -q -m "not live"` — по **230 passed**;
-security — **34 passed**, Docker integrations — **8 passed**. Ruff, check_state,
-sandbox check и Node syntax check прошли. В браузере проверен тестовый ComfyUI
-backend: выбор проекта и checkpoint, задание, PNG, конечный статус и переключение
-разделов. Реальная генерация ComfyUI и 3D не проверена: сервис/образ отсутствуют.
+Текущий результат (замерено 2026-12-02 в WSL, `.venv`): `pytest -q -m "not live"` —
+**802 passed**; `pytest -q -m security` — **157 passed** (входят в 802, не
+складывать); `ruff check .` — без замечаний. В `integration_tests/` отмечено
+маркером `docker` 9 тестов — не запускались в этом цикле (Docker не поднимался
+агентом). Тестов с маркером `live` в репозитории не найдено. `agentos sandbox
+check`, браузерный Playwright/Edge smoke и живая генерация ComfyUI/3D/видео в
+этом цикле **не подтверждены** — агент их не запускал.
 
 Версия 2 ROADMAP, обновлено 12 ноября 2026 года. Работа ведётся в WSL `~/agent-os`. Исходный прогон после `2d42f0c`: `pytest -q` — 135 passed, 2 failed; обе тестовые предпосылки исправлены. После исправления панели и новых тестов: `pytest -q` — 167 passed; Docker-интеграции — 7 passed. `ruff check .` — 0 ошибок; `scripts/check_state.py` прошёл. `agentos sandbox check` прошёл. Временный каталог на `/mnt/d` был доступен Docker-контейнеру на запись и виден хосту; это подтверждает только проверенный bind mount, а не любой Windows-диск. Реальный сценарий с локальной моделью и Docker достиг `done` после pytest, Ruff и Critic ранее; в текущем цикле модель не запускалась. Браузерная приёмка обновлённой панели не выполнена из-за тайм-аута инструмента; API и клиентский JavaScript проверены отдельно. Подробности и границы проверки — в `docs/QUALITY_AUDIT.md` и `docs/SMOKE.md`. «Код» означает наличие реализации, **не** приёмку всей задачи; статусы отдельных строк ниже будут обновлены после проверки каждого критерия.
 
@@ -204,3 +205,33 @@ CLI сейчас содержит `run`, `run-report`, `eval`, `queue`, `skills`
 - [ ] BENCH-1: базовый прогон, два повтора и вертикальный прогон на RTX 5060 Ti.
 - [ ] VIDEO-2: ролик собран из настоящих клипов Wan, а не из заглушек.
 - [ ] Пакет из трёх заданий прошёл с `source: wan` на целевом ПК.
+
+## 3D-STUDIO-CHAR. Персонажи Blender и монтажная плата (ветка sprint-canonical-studio-1, 30 ноября 2026)
+
+Коммит `347ed83`. Новые модули: `agentos/blender_asset.py`, `agentos/scene_asset.py`,
+статика `scene-source.js`, `scene-templates.js`, `scene.js`, библиотека
+`vendor/buffer-geometry-utils.js`. Цель — персонажи и игровые ассеты через Blender
+плюс общая монтажная плата (`plate`) для сцены.
+
+| Задача | Реализовано | Протестировано | Проверено вживую |
+|---|---|---|---|
+| Персонажи Blender (поза/тело независимы) | да, `347ed83` | tests/test_canonical_features.py::test_fox_pose_and_body_are_independent | не подтверждено |
+| Спецификация сцены и монтажная плата, запрет коллизий | да, `347ed83` | tests/test_scene_asset.py (`test_spec_requires_all_geometry_values_and_plate_rejects_collision`, `test_auto_respects_print_character_and_explicit_engine`) | не подтверждено |
+| Повторная интерпретация референса с явным бюджетом | да, `347ed83` | tests/test_scene_asset.py::test_reference_interpretation_retries_once_with_explicit_budget | не подтверждено |
+
+## CODING-SPRINT. Версии 3D-моделей и изолированные кодинг-спринты (ветка sprint-canonical-studio-1, 30 ноября 2026)
+
+Коммит `ede8406`. Новый модуль `agentos/coding_sprint.py` (393 строки) подключён
+в `agentos/panel.py` (`coding_sprint.source_snapshot`, `coding_sprint.run`);
+новый `agentos/model_versions.py` — версионирование экспортированных 3D-моделей.
+
+| Задача | Реализовано | Протестировано | Проверено вживую |
+|---|---|---|---|
+| Версионирование 3D-моделей при повторном экспорте | да, `ede8406` | tests/test_canonical_features.py::test_concurrent_version_numbers_and_casefold_collision | не подтверждено |
+| Изолированный кодинг-спринт: группировка по модулю, карта зависимостей | да, `ede8406` | tests/test_canonical_features.py::test_planning_groups_same_module_and_maps_dependencies | не подтверждено |
+| Ремонт ограничен запланированными файлами | да, `ede8406` | tests/test_canonical_features.py::test_integration_repair_is_scoped_to_planned_files | не подтверждено |
+| Снапшот источника и запуск спринта из панели | код, `ede8406` (`panel.py` вызывает `coding_sprint.source_snapshot`/`.run`) | tests/test_panel_media.py (упоминает `coding_sprint`) | не подтверждено |
+
+Эти два раздела — внеплановая работа без строк в `ROADMAP.md`; раздел
+«3D Studio (игровые ассеты)» и «Оркестратор разработки» добавлены туда (F1.3).
+Отдельного отчёта в `docs/` для этих коммитов не найдено на момент замера.

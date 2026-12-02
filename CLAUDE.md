@@ -1,0 +1,54 @@
+# CLAUDE.md — карта проекта Agent-OS
+
+Полные правила работы в репозитории — в [AGENTS.md](AGENTS.md); это тот же
+набор правил для Claude (среда, инварианты безопасности, тесты, шаблон отчёта).
+Эта карта только помогает ориентироваться.
+
+## Что это
+
+Локальная мультиагентная система разработки: Ollama (модели), Docker-песочница
+без сети для кода агентов, ComfyUI (изображения, видео Wan), Blender/OpenSCAD
+в контейнере для 3D. Один владелец, всё бесплатно и локально.
+
+## Где что искать
+
+- Что строим и в каком порядке: [ROADMAP.md](ROADMAP.md) (единственный
+  источник правды для плана; в `docs/` и в корне больше нет дублей).
+- Что реально готово сейчас, с тестами и статусом «проверено вживую»:
+  [docs/STATE.md](docs/STATE.md).
+- Непроверенное и известные дефекты: [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md),
+  [docs/SYSTEM_AUDIT.md](docs/SYSTEM_AUDIT.md), [docs/QUALITY_AUDIT.md](docs/QUALITY_AUDIT.md).
+- Решения по зависимостям и архитектуре: [docs/DECISIONS.md](docs/DECISIONS.md).
+- Video Studio: [docs/VIDEO_ASSEMBLER.md](docs/VIDEO_ASSEMBLER.md),
+  [docs/VIDEO_PIPELINE.md](docs/VIDEO_PIPELINE.md), [docs/VIDEO_WEB.md](docs/VIDEO_WEB.md).
+- 3D Studio: [docs/SCENE_WEB.md](docs/SCENE_WEB.md).
+- Панель и API: [docs/PANEL.md](docs/PANEL.md).
+
+## Основные папки
+
+`agentos/` — ядро (роутер моделей, движок агента, оркестратор, инструменты,
+песочница, память); `agentos/static/` — панель (JS/CSS, без сборки);
+`sandbox/` — Dockerfile-ы песочниц (`py`, `node`, `build-tools`, `dotnet`,
+`3d-assets`); `tests/` — unit/security-тесты; `integration_tests/` — тесты
+с маркером `docker`; `docs/` — документация и аудиты.
+
+## Запуск и проверка
+
+```sh
+pip install -e ".[dev]"
+pytest -q -m "not live"
+pytest -q -m security
+ruff check .
+python scripts/check_state.py
+```
+
+Ollama — на Windows, доступна по `http://localhost:11434`. Песочница —
+`agentos-sandbox:py` и другие образы из `sandbox/`, собираются
+`agentos sandbox build --all`.
+
+## Правила, о которых чаще всего забывают
+
+Один коммит — одна задача из сообщения-постановки, без смежного рефакторинга.
+Правки файлов — напрямую, без `patch_*.py`/`sed` по коду. Тесты `-m security`
+не ослаблять и не удалять. «Проверено вживую» ставит только владелец.
+Код агентов выполняется только в Docker без сети — на хосте не запускать.

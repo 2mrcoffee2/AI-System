@@ -757,6 +757,71 @@ def test_planted_git_hook_is_not_executed(tmp_path):
 
 ---
 
+## 3а. Внеплановые направления (вне исходной нумерации S0–S21)
+
+Ниже — работа, которая появилась в ветках `sprint-video-*` и
+`sprint-canonical-studio-1` без строк в исходном плане S0–S21. Текущие
+статусы по задачам — в `docs/STATE.md` (разделы VIDEO, 3D-STUDIO-CHAR,
+CODING-SPRINT); известные ограничения взяты из `docs/KNOWN_ISSUES.md` и
+этих же разделов STATE.md.
+
+### Video Studio (вертикальные ролики)
+
+**Цель:** собрать вертикальный MP4 (1080×1920) из клипов, озвучки Kokoro/Silero
+и субтитров на русском и английском, показать прогресс и предпросмотр в панели.
+**Файлы:** `agentos/video_assembler.py`, `agentos/panel_media.py` (видео-ветка),
+`agentos/static/panel.js` (Video Studio UI), контракты в `docs/VIDEO_ASSEMBLER.md`
+и `docs/VIDEO_PIPELINE.md`.
+**Как проверить:** `pytest tests/test_video_assembler.py tests/test_video_pipeline.py
+tests/test_panel_video_ui.py`; браузерный смоук `tests/e2e/video_smoke.cjs` на
+подставном `tests/e2e/video_stub.py`; живой прогон — `agentos video batch --jobs …`.
+**Известные ограничения:** реальных клипов Wan агент не генерировал (нет RTX
+5060 Ti для BENCH-1); маршруты `/video/*` не проверялись с настоящим backend
+в браузере; PyAV на Windows несовместим с `faster_whisper.audio.decode_audio`
+(обход — WAV через FFmpeg).
+
+### 3D Studio (игровые ассеты)
+
+**Цель:** 3D-сцены и игровые персонажи по тексту или фото через Blender/OpenSCAD
+в Docker-песочнице без сети; общая монтажная плата и экспорт STL/GLB с проверкой
+геометрии.
+**Файлы:** `agentos/scene_pipeline.py`, `agentos/scene_tools.py`,
+`agentos/scene_asset.py`, `agentos/blender_asset.py`, `agentos/photo_scene.py`,
+`agentos/static/scene.js`, образ `sandbox/Dockerfile.3d-assets`. Описание маршрутов
+— `docs/SCENE_WEB.md`.
+**Как проверить:** `pytest tests/test_scene_asset.py tests/test_mesh_checks.py
+tests/test_canonical_features.py`; `docker build -f sandbox/Dockerfile.3d-assets
+-t agentos-sandbox:3d-assets sandbox`; живой экспорт персонажа и его открытие
+в целевом редакторе — делает владелец.
+**Известные ограничения:** NumPy для системного Python Blender ставится только
+в образ, pip-установка в контейнере Blender не видит; персонажи и монтажная
+плата (`347ed83`) не проверены вживую — только тестами на фикстурах.
+
+### Оркестратор разработки (изолированные кодинг-спринты)
+
+**Цель:** разбивать запрос на разработку на спринты, группировать шаги по модулю,
+строить карту зависимостей и ограничивать ремонт только запланированными
+файлами; версионировать повторные экспорты 3D-моделей.
+**Файлы:** `agentos/coding_sprint.py`, `agentos/model_versions.py`, вызовы
+из `agentos/panel.py` (`coding_sprint.source_snapshot`, `coding_sprint.run`).
+**Как проверить:** `pytest tests/test_canonical_features.py` (группировка по
+модулю, карта зависимостей, scoped-ремонт, версии моделей); `pytest
+tests/test_panel_media.py` для запуска спринта из панели.
+**Известные ограничения:** нет отдельного отчёта в `docs/` под этот коммит
+(`ede8406`); сквозной прогон спринта с живой моделью не подтверждён.
+
+### Серии и расписание (пакетная генерация видео)
+
+**Цель:** запускать до трёх видеозаданий подряд одним вызовом, продолжать
+с уже подтверждённых результатов после сбоя, готовить ролики серией на
+русском и английском.
+**Файлы:** `agentos/video_pipeline.py` (пакетный исполнитель), CLI `agentos video
+batch`, конфигурация задания — `docs/VIDEO_PIPELINE.md`.
+**Как проверить:** `pytest tests/test_video_pipeline.py tests/test_comfy_video.py`;
+живой прогон — `agentos video batch --jobs задания.yaml --continue`.
+**Известные ограничения:** пакет проверен только на фикстурах (`source: fixtures`);
+прогон с `source: wan` на целевом ПК с RTX 5060 Ti не выполнялся.
+
 ## 4. Что Claude проверяет на ревью каждого спринта
 
 1. Критерии приёмки выполнены, а не «похоже на то»: тесты прогнаны мной на присланном коде.
