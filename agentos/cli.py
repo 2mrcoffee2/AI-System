@@ -179,6 +179,14 @@ def cmd_tool(router: Router, args) -> int:
     return 0 if res.ok else 1
 
 
+def cmd_doctor(router: Router, args) -> int:
+    from .doctor import format_report, run_checks
+
+    checks = run_checks(router.cfg)
+    print(format_report(checks))
+    return 0 if all(check.ok for check in checks) else 1
+
+
 def cmd_sandbox(router: Router, args) -> int:
     sb = router.cfg.sandbox
     if args.action == "build":
@@ -848,6 +856,8 @@ def main(argv: list[str] | None = None) -> int:
     msg_sub.add_parser("sync-imap").set_defaults(fn=cmd_message)
 
     sub.add_parser("ping", help="проверить связь с Ollama").set_defaults(fn=cmd_ping)
+    sub.add_parser("doctor", help="проверить Ollama, Docker, ComfyUI, диск, проекты, Telegram").set_defaults(
+        fn=cmd_doctor)
     bot = sub.add_parser("bot", help="Telegram: явное чтение, сбор результатов, черновики Outbox")
     bot.add_argument("bot_action", choices=["poll-once", "collect", "drafts"])
     bot.set_defaults(fn=cmd_bot)
