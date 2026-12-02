@@ -1,8 +1,9 @@
 """Загрузка локальной конфигурации без изменения явных путей."""
 
 import pytest
+from pydantic import ValidationError
 
-from agentos.config import load_config
+from agentos.config import StatusCfg, load_config
 
 
 def test_local_overlay_and_explicit_config_precedence(tmp_path, monkeypatch):
@@ -40,6 +41,21 @@ def test_local_overlay_and_explicit_config_precedence(tmp_path, monkeypatch):
     assert not load_config().comfyui.enabled
     assert load_config(base).roles["fast"].model == "base"
     assert not load_config(base).telegram.polling
+
+
+def test_status_section_defaults_and_bounds(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("AGENTOS_CONFIG", raising=False)
+    (tmp_path / "config.yaml").write_text("roles: {}\n", encoding="utf-8")
+    assert load_config().status.timeout_s == 8 and load_config().status.ttl_s == 60
+    (tmp_path / "config.local.yaml").write_text(
+        "status: {timeout_s: 5, ttl_s: 30}\n", encoding="utf-8",
+    )
+    cfg = load_config()
+    assert cfg.status.timeout_s == 5 and cfg.status.ttl_s == 30
+    for field, bad in (("timeout_s", 0), ("timeout_s", 61), ("ttl_s", 0), ("ttl_s", 601)):
+        with pytest.raises(ValidationError):
+            StatusCfg.model_validate({field: bad})
 
 
 @pytest.mark.parametrize("value", ["bad: [hidden-value\n", "[hidden-value]\n",
