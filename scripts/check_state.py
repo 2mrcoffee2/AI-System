@@ -1,4 +1,4 @@
-"""Сверить таблицу статусов с задачами S0–S10 из ROADMAP."""
+"""Сверить таблицу статусов docs/STATE.md с задачами S0–S10 из ROADMAP.md."""
 
 from __future__ import annotations
 
@@ -38,7 +38,8 @@ def check_state(roadmap: Path, state: Path) -> list[str]:
 
 
 if __name__ == "__main__":
-    errors = check_state(ROOT / "docs" / "ROADMAP.md", ROOT / "docs" / "STATE.md")
+    # Канонический роадмап — ROADMAP.md в корне; docs/ROADMAP.md — строка-ссылка на него.
+    errors = check_state(ROOT / "ROADMAP.md", ROOT / "docs" / "STATE.md")
     for error in errors:
         print(error, file=sys.stderr)
     raise SystemExit(1 if errors else 0)

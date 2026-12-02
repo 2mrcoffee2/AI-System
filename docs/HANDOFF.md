@@ -25,12 +25,12 @@
 
 Проверки (WSL, `.venv` в PATH, чистая копия HEAD):
 - `ruff check .` → без замечаний.
-- `pytest -q -m "not live and not docker"` → **829 passed**.
+- `pytest -q -m "not live and not docker"` → **833 passed**.
 - `pytest -q -m security` → **157 passed**.
-- `python scripts/check_state.py` → **падает, 66 строк «Лишняя строка T*»**.
-  Причина не в F3: скрипт читает `docs/ROADMAP.md`, а F1 заменил этот файл
-  строкой-ссылкой. Нужно решение владельца: направить скрипт на `ROADMAP.md`
-  в корне или вернуть содержимое в `docs/ROADMAP.md`.
+- `python scripts/check_state.py` → **без замечаний**. Сначала падал (66 строк
+  «Лишняя строка T*»): скрипт читал `docs/ROADMAP.md`, который F1 заменил
+  строкой-ссылкой. По решению владельца скрипт направлен на канонический
+  `ROADMAP.md` в корне, регрессия закрыта `tests/test_check_state_script.py`.
 - Docker и ComfyUI в этой сессии не поднимались: сборка Blender, рендеры
   набора и все workflow F3.3 **не проверены вживую**.
 
@@ -38,4 +38,4 @@
 1. Прогнать `python scripts/eval_3d.py --out runs/3d-...`, заполнить `owner`
    в `scores.json`, затем `--rescore`.
 2. Пройти `scripts/spike_image_to_3d/README.md` и прислать `RESULTS.md`.
-3. Решить вопрос с `check_state.py` (см. выше). Push делает владелец.
+3. Push делает владелец.
