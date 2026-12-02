@@ -3,7 +3,12 @@
 import json
 from pathlib import Path
 
-from agentos.scene_asset import CRITERION_KEYS, QUALITY_UNRATED, quality_state, report_with_quality
+from agentos.scene_asset import (
+    CRITERION_KEYS,
+    QUALITY_UNRATED,
+    quality_state,
+    report_with_quality,
+)
 
 STATIC = Path(__file__).parents[1] / "agentos" / "static"
 
