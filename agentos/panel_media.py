@@ -45,7 +45,14 @@ from .paths import ProjectPathError
 from .photo_scene import describe_photo
 from .privacy import scan
 from .router import AgentOSError, ModelNotInstalled, Router
-from .scene_asset import ASSET_FILES, build_asset_spec, render_asset, scene_route
+from .scene_asset import (
+    ASSET_FILES,
+    build_asset_spec,
+    quality_state,
+    render_asset,
+    report_with_quality,
+    scene_route,
+)
 from .scene_diagnostics import (
     archived_model_failure,
     recorded_blender_failure,
@@ -571,6 +578,10 @@ class PanelMedia:
                 raise ToolError("Файл Blender пуст или превышает лимит экспорта.")
             if name.endswith(".png"):
                 content = decode_bitmap(content, "image/png")
+            if name == "scene-report.json":
+                # F3.2: в сам отчёт рядом с измерениями валидности кладём поле качества.
+                content = json.dumps(report_with_quality(json.loads(content)),
+                                     ensure_ascii=False).encode("utf-8")
             with artifacts.open_file(name, "wb") as stream:
                 stream.write(content)
         if reference:
@@ -578,8 +589,10 @@ class PanelMedia:
                 stream.write(reference)
             files.append("scene-reference.png")
         self.event(task["id"], "scene_geometry", {"status": "ok", "attempt": 1})
+        # F3.2: валидность и качество — разные поля. Сборка и импорт GLB не говорят,
+        # что модель хорошая: оценку ставит набор evals/3d и владелец.
         return {"status": "done", "backend": "blender", "files": files, "attempts": 1, "asset": report,
-                "route": job.get("route"), "visual_review": False}
+                "route": job.get("route"), "visual_review": False, "quality": quality_state()}
 
     def render_scene(self, task, job, reference, artifacts, stage, cancel, router):
         requirements = SceneRequirements(description=task["request"], features=job["features"],

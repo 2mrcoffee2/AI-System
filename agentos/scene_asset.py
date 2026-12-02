@@ -239,6 +239,15 @@ def build_asset_spec(prompt, features, reference, mode, router, stage, on_observ
     return spec, observation, router.role(role).model
 
 
+def report_with_quality(report: dict, scores: dict | None = None) -> dict:
+    """F3.2: 3D-отчёт несёт измерения валидности и отдельное поле качества.
+
+    Сборка, замкнутость и повторный импорт GLB — это валидность файла. Качество
+    (похожа ли модель на запрошенное) измеряется отдельно набором evals/3d.
+    """
+    return {**report, "quality": quality_state(scores)}
+
+
 def render_asset(work, sandbox, stage, data):
     ws = Workspace(work)
     with ws.open_file("spec.json", "w") as stream:

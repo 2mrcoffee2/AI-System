@@ -686,8 +686,13 @@ function renderChecks() {
     if (result.asset) {
       const {spec, roundtrip, reference} = result.asset;
       row('ok', 'Провайдер', reference ? 'Blender · процедурное приближение по референсу' : 'Blender · процедурная сборка');
-      row('ok', 'Импорт GLB', roundtrip.animated ? roundtrip.bones + ' костей · веса и анимация'
+      row('ok', 'Валидность · импорт GLB', roundtrip.animated ? roundtrip.bones + ' костей · веса и анимация'
         : roundtrip.triangles.toLocaleString('ru-RU') + ' треугольников · материалы');
+      // F3.2: качество — отдельная строка: собранная и валидная модель не обязательно хорошая.
+      const quality = result.quality;
+      row(quality?.status === 'assessed' ? 'ok' : 'idle', 'Качество',
+        quality?.status === 'assessed' ? 'средняя оценка ' + quality.average + ' из 5 · ' + (quality.source || 'владелец')
+          : 'не оценено · «собрана и валидна» не значит «хорошая»');
       if (spec.unsupported.length) row('warn', 'Не смоделировано', spec.unsupported.join(' · '));
       const inferred = [...new Set([...(reference?.inferred || []), ...spec.inferred])];
       if (inferred.length) row('idle', 'Допущения', inferred.join(' · '));
