@@ -179,6 +179,23 @@ def cmd_tool(router: Router, args) -> int:
     return 0 if res.ok else 1
 
 
+def cmd_backup(router: Router, args) -> int:
+    from .backup import RestoreError, create_backup, restore_backup
+
+    data_dir = Path(os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser()
+    if args.backup_action == "create":
+        path = create_backup(router.cfg.root, data_dir, Path(args.archive))
+        print(f"Архив создан: {path}")
+        return 0
+    try:
+        restored = restore_backup(Path(args.archive), router.cfg.root, data_dir)
+    except RestoreError as e:
+        print(f"Ошибка: {e}", file=sys.stderr)
+        return 1
+    print("\n".join(f"Восстановлено: {name}" for name in restored) or "Архив пуст.")
+    return 0
+
+
 def cmd_doctor(router: Router, args) -> int:
     from .doctor import format_report, run_checks
 
@@ -858,6 +875,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("ping", help="проверить связь с Ollama").set_defaults(fn=cmd_ping)
     sub.add_parser("doctor", help="проверить Ollama, Docker, ComfyUI, диск, проекты, Telegram").set_defaults(
         fn=cmd_doctor)
+
+    bk = sub.add_parser("backup", help="резервная копия БД, рецептов, инструментов и конфига без секретов")
+    bk.add_argument("backup_action", choices=["create", "restore"])
+    bk.add_argument("archive")
+    bk.set_defaults(fn=cmd_backup)
     bot = sub.add_parser("bot", help="Telegram: явное чтение, сбор результатов, черновики Outbox")
     bot.add_argument("bot_action", choices=["poll-once", "collect", "drafts"])
     bot.set_defaults(fn=cmd_bot)
