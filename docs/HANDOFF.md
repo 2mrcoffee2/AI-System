@@ -1,47 +1,41 @@
 # HANDOFF
 
-## F1 — порядок в документах (2026-12-02, ветка sprint-canonical-studio-1)
+## F3.1–F3.3 — качество 3D-персонажей (2026-12-02, ветка sprint-canonical-studio-1)
 
-Цель: один источник правды для роадмапа, свежий STATE.md, карта новой работы,
-CLAUDE.md. Код панели не трогался.
+Цель: измерить качество персонажей, а не только валидность файла, и
+подготовить замер image-to-3D. Процедурный путь и OpenSCAD не тронуты.
 
 Сделано:
-- F1.1: сравнил 4 файла роадмапа. Канонический — `ROADMAP.md` в корне.
-  `docs/ROADMAP.md`, `AgentOS_Roadmap.md`, `docs/PLAN.md` заменены на
-  строку-ссылку; оригиналы — в `.agentos-trash/*.bak` (не удалены).
-  `grep -rn` по `*.md/*.py/*.js` ссылок на старые файлы не нашёл.
-- F1.2: `docs/STATE.md` — обновил верхний блок реальными числами текущего
-  прогона; добавил разделы 3D-STUDIO-CHAR и CODING-SPRINT для коммитов
-  `347ed83`/`ede8406`, которых в STATE не было. Остальные разделы (VIDEO,
-  S17–S20) не трогал — это исторический журнал по датам, актуальность
-  отдельных строк не проверялась повторно.
-- F1.3: в `ROADMAP.md` добавлен раздел «3а» — Video Studio, 3D Studio,
-  оркестратор (coding_sprint), серии/расписание, 5–10 строк каждый.
-- F1.5: создан `CLAUDE.md` (не было) — карта проекта, ссылки на ROADMAP/STATE,
-  команды запуска и проверки.
+- F3.1 (`71e6b9c`): `evals/3d/` — 10 фиксированных запросов и 7 критериев
+  (шкала 1–5). `agentos/eval_3d.py` + `scripts/eval_3d.py`: четыре вида на
+  модель через существующий путь Blender, один contact sheet, `scores.json`.
+  Качество строки считается **только** по оценке владельца, vision — подсказка;
+  `--rescore` пересчитывает таблицу после правок. `--dry-run` идёт без Ollama
+  и Docker. В `blender_asset.py` добавлен вид сзади, только по запросу набора.
+- F3.2 (`7d0f0ee`, `3f5bbb4`): поле `quality` в `scene-report.json` и в
+  результате задачи; в панели строки «Валидность · импорт GLB» и «Качество».
+  Пока оценки нет — «не оценено». Раздел в `docs/SCENE_WEB.md`.
+- F3.3 (`891eb0d`): `scripts/spike_image_to_3d/` — шаги для Windows/ComfyUI,
+  заготовки workflow (Hunyuan3D 2 mini, TripoSR, Stable Fast 3D), три
+  референса Pony, пустая таблица `RESULTS.md`. Модели не ставились и не
+  запускались; требований к VRAM и времени в файлах нет — это предмет замера.
+- F3.4 не начат: нет заполненной таблицы F3.3 и выбора владельца.
+- Попутно: коммит `f88e61e` — работа F1 прошлой сессии, лежавшая в индексе
+  незакоммиченной; вынесена в отдельный коммит, чтобы не смешивать с F3.
 
-Тесты (WSL, `.venv`, 2026-12-02):
-- `pytest -q -m "not live"` → **802 passed**.
-- `pytest -q -m security` → **157 passed** (подмножество 802).
+Проверки (WSL, `.venv` в PATH, чистая копия HEAD):
 - `ruff check .` → без замечаний.
-- Тесты с маркером `docker` (9 шт., в `integration_tests/`) не запускались —
-  Docker в этой сессии не поднимался. Маркер `live` в репозитории не найден.
-- `scripts/check_state.py` не запускался этой сессией.
+- `pytest -q -m "not live and not docker"` → **829 passed**.
+- `pytest -q -m security` → **157 passed**.
+- `python scripts/check_state.py` → **падает, 66 строк «Лишняя строка T*»**.
+  Причина не в F3: скрипт читает `docs/ROADMAP.md`, а F1 заменил этот файл
+  строкой-ссылкой. Нужно решение владельца: направить скрипт на `ROADMAP.md`
+  в корне или вернуть содержимое в `docs/ROADMAP.md`.
+- Docker и ComfyUI в этой сессии не поднимались: сборка Blender, рендеры
+  набора и все workflow F3.3 **не проверены вживую**.
 
-Git:
-- `git status`: чисто, кроме правок этой сессии (не закоммичены).
-- `git log --oneline -15`: последние коммиты — `ede8406`, `347ed83`,
-  `1f9ad6f`, `0e866f4`, `6b6720f` (3D Studio и видео-серии).
-- Ветка `sprint-canonical-studio-1` есть на `origin`, локальная ветка up to
-  date, `origin/sprint-canonical-studio-1` уже содержит `ede8406`.
-- Push не делал. Для владельца, если нужно закоммитить эту уборку:
-
-```sh
-git add ROADMAP.md docs/STATE.md docs/ROADMAP.md docs/PLAN.md AgentOS_Roadmap.md CLAUDE.md docs/HANDOFF.md .agentos-trash
-git commit -m "F1: единый ROADMAP.md, обновить STATE.md, добавить CLAUDE.md"
-git push origin sprint-canonical-studio-1
-```
-
-Остаток: отдельного отчёта в `docs/` под коммиты `347ed83`/`ede8406` нет —
-их статус в STATE.md помечен «не подтверждено» там, где не было доказательства
-теста или живого прогона. Браузерная/живая проверка панели не делалась.
+Остаток для владельца:
+1. Прогнать `python scripts/eval_3d.py --out runs/3d-...`, заполнить `owner`
+   в `scores.json`, затем `--rescore`.
+2. Пройти `scripts/spike_image_to_3d/README.md` и прислать `RESULTS.md`.
+3. Решить вопрос с `check_state.py` (см. выше). Push делает владелец.
