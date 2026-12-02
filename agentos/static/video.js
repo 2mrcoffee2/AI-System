@@ -813,6 +813,18 @@ async function openAttempt(id) {
   await refreshTask(id);
 }
 
+async function downloadDecisions() {
+  if (!batch) return;
+  try {
+    const url = URL.createObjectURL(await apiBlob(batchPath('/decisions.csv')));
+    const anchor = el('a', {href: url, download: 'video-decisions-' + short(batch.id) + '.csv'});
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) { showError(error); }
+}
+
 async function seriesAction(suffix, payload = {}) {
   if (!batch || seriesBusy) return;
   const id = batch.id, project = state.projectId;
@@ -863,6 +875,9 @@ function windowControls() {
   ui.windowControls = el('details', {class: 'more'}, el('summary', {text: 'Окно запуска'}),
     note('Пустое окно запускает серию сразу. После конца окна новые задачи откладываются.'),
     note('Браузер можно закрыть. Для запуска нужна работающая панель, WSL и Windows.'),
+    note('Сон или гибернация Windows на время окна остановят серию: панель не меняет ' +
+      'схему питания сама. Перед запуском отключите сон вручную (Параметры → ' +
+      'Питание и спящий режим, или «Никогда» на время серии) — см. docs/VIDEO_WEB.md.'),
     el('div', {class: 'stack'}, startLabel, cutoffLabel, zoneLabel));
   return ui.windowControls;
 }
@@ -907,6 +922,7 @@ function batchResults() {
       })) : null,
   ] : [note('Готово ' + batchTasks.filter(hasVideo).length + ' из ' + batch.ids.length)];
   return card('Пакет ' + short(batch.id), choices, note('Идентификатор пакета: ' + batch.id), windowLabel, summary,
+    c ? el('div', {class: 'actions'}, action('Скачать решения приёмки (CSV)', downloadDecisions)) : null,
     batchError ? el('p', {class: 'hint', role: 'alert', text: batchError}) : null,
     el('div', {class: 'v3-batch-rows'}, batchTasks.map(batchTaskCard)));
 }
