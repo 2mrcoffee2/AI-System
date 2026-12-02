@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import base64
+import csv
 import hashlib
+import io
 import json
 import os
 import re
@@ -19,7 +21,7 @@ from urllib.parse import urlencode
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from PIL import Image
 from pydantic import (
     BaseModel,
@@ -821,6 +823,20 @@ def video_routes(worker, authorize):
     @routes.post("/batches/{batch_id}/items/{task_id}/review")
     def review(batch_id: str, task_id: str, project_id: str, value: SeriesReview):
         return video.series.review(batch_id, project_id, task_id, value)
+
+    @routes.get("/batches/{batch_id}/decisions.csv")
+    def decisions_csv(batch_id: str, project_id: str):
+        rows = video.series.decisions(batch_id, project_id)
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        writer.writerow(["item", "attempt", "task_id", "status", "language", "review", "reviewed_at", "request"])
+        for row in rows:
+            writer.writerow([row["item"], row["attempt"], row["task_id"], row["status"],
+                              row["language"], row["review"], row["reviewed_at"], row["request"]])
+        return Response(
+            buffer.getvalue(), media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="video-decisions-{batch_id}.csv"'},
+        )
 
     @routes.post("/batches/{batch_id}/items/{task_id}/{operation}")
     def attempt(batch_id: str, task_id: str, project_id: str, operation: Literal["rerun", "reconcile"]):

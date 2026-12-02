@@ -221,6 +221,19 @@ class VideoSeries:
                        (value.review, self.store.now(), task_id))
         return self.summary(series_id, project_id)
 
+    def decisions(self, series_id, project_id):
+        """Строки таблицы ручной приёмки: язык озвучки, решение, когда принято."""
+        self.video.project(project_id)
+        with self.store.connection() as db:
+            self.get(db, series_id, project_id)
+            rows = self.rows(db, series_id)
+        return [{
+            "item": row["item"], "attempt": row["attempt"], "task_id": row["task_id"],
+            "status": row["status"],
+            "language": self.video.status(self.store.task(row["task_id"]))["speech"]["language"],
+            "review": row["review"], "reviewed_at": row["reviewed_at"] or "", "request": row["request"],
+        } for row in rows]
+
     def contains(self, series_id, project_id, task_id):
         with self.store.connection() as db:
             self.get(db, series_id, project_id)

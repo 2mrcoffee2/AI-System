@@ -370,3 +370,31 @@ def test_cancel_series_leaves_unrelated_task_claimable(tmp_path, monkeypatch):
     cancel = f"/video/batches/{created['batch_id']}/cancel?project_id=one"
     assert client.post(cancel, headers=AUTH).json()["counts"]["cancelled"] == 3
     assert worker.store.claim_next(panel_only=True)["id"] == unrelated
+
+
+def test_decisions_csv_reports_language_and_review_per_attempt(tmp_path, monkeypatch):
+    worker, client = setup(tmp_path, monkeypatch)
+    media = worker.video.managed
+    monkeypatch.setattr(media, "root", lambda _: tmp_path)
+    created = client.post("/video/batches", json={"project_id": "one",
+                          "jobs": [{**INPUT, "speech_language": "ru"}]}, headers=AUTH).json()
+    batch_id, task = created["batch_id"], created["ids"][0]
+    names = {"clip": "wan-clip.mp4", "video": "video.mp4", "voice": "voice.wav",
+             "subtitles": "subtitles.srt", "manifest": "manifest.json"}
+    worker.store.transition(task, "running")
+    worker.media.event(task, "video_result", {"artifacts": {key: {"name": name} for key, name in names.items()}})
+    worker.store.transition(task, "done")
+    for name in names.values():
+        media.publish(task, r"D:\video\one", name, b"data")
+    review = client.post(f"/video/batches/{batch_id}/items/{task}/review?project_id=one",
+                         json={"review": "approved"}, headers=AUTH)
+    assert review.status_code == 200
+    missing_project = client.get(f"/video/batches/{batch_id}/decisions.csv?project_id=two", headers=AUTH)
+    assert missing_project.status_code == 404
+    response = client.get(f"/video/batches/{batch_id}/decisions.csv?project_id=one", headers=AUTH)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/csv")
+    assert response.headers["content-disposition"] == f'attachment; filename="video-decisions-{batch_id}.csv"'
+    header, row = response.text.splitlines()
+    assert header == "item,attempt,task_id,status,language,review,reviewed_at,request"
+    assert row.startswith(f"1,1,{task},done,ru,approved,")

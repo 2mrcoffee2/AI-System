@@ -184,6 +184,12 @@ HTTP 201 возвращает `batch_id` и `ids` в порядке отправ
 - `GET /video/gallery?project_id=<id>&limit=30&offset=0` возвращает
   `{"items":[{"id":"task-id","created":"…","result":{...}}]}`.
   Только готовые опубликованные ролики текущего проекта.
+- `GET /video/batches/{id}/decisions.csv?project_id=<id>` отдаёт CSV-таблицу
+  решений ручной приёмки серии (F5.3): по строке на попытку —
+  `item,attempt,task_id,status,language,review,reviewed_at,request`. `language`
+  берётся из фактической озвучки попытки (`ru`/`en`), `review` —
+  `pending`/`approved`/`retry`. Кнопка «Скачать решения приёмки (CSV)» на
+  вкладке «Пакетное производство» отдаёт тот же файл.
 
 ```json
 {
