@@ -23,6 +23,37 @@ CHARACTERS = {"humanoid", "robot", "quadruped"}
 ASSET_FILES = ("model.glb", "model.blend", "preview.png", "front.png", "side.png", "scene-report.json")
 ASSET_SCRIPT = Path(__file__).with_name("blender_asset.py").read_text(encoding="utf-8")
 
+# F3.1/F3.2: критерии качества персонажа. Валидность (замкнутость, импорт GLB, число
+# треугольников) измеряет пригодность файла, а не качество модели, поэтому качество —
+# отдельное поле отчёта с отдельной шкалой 1–5 и отдельным статусом.
+CRITERIA = (
+    ("recognizable", "узнаваемость"),
+    ("silhouette", "силуэт"),
+    ("face", "лицо"),
+    ("hands", "руки"),
+    ("outfit", "одежда"),
+    ("color", "цвет"),
+    ("mesh", "рабочая сетка"),
+)
+CRITERION_KEYS = tuple(key for key, _ in CRITERIA)
+QUALITY_UNRATED = ("Качество не оценено. «Модель собрана и валидна» не значит «модель хорошая»: "
+                   "оценку даёт набор evals/3d (scripts/eval_3d.py).")
+
+
+def quality_state(scores: dict | None = None, *, source: str = "") -> dict:
+    """Поле «качество» рядом с «валидность»: без оценок — статус not_assessed.
+
+    scores — оценки 1–5 по ключам CRITERION_KEYS; неполный набор тоже не оценка.
+    """
+    usable = {key: scores[key] for key in CRITERION_KEYS
+              if isinstance((scores or {}).get(key), (int, float)) and not isinstance(scores[key], bool)}
+    if len(usable) != len(CRITERION_KEYS):
+        return {"status": "not_assessed", "detail": QUALITY_UNRATED, "scores": None,
+                "average": None, "source": source or None}
+    average = round(sum(usable.values()) / len(usable), 2)
+    return {"status": "assessed", "scores": usable, "average": average, "source": source or None,
+            "detail": "Средняя оценка качества " + f"{average} из 5 по {len(usable)} критериям"}
+
 
 class AssetSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")

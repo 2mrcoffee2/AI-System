@@ -487,6 +487,10 @@ def build():
     render(scene, "front.png")
     orient((1, 0, .03))
     render(scene, "side.png")
+    # F3.1: вид сзади нужен набору качества; обычный прогон панели его не запрашивает.
+    if "back" in (data.get("views") or ()):
+        orient((0, 1, .02))
+        render(scene, "back.png")
     if data["spec"]["rigged"]:
         scene.frame_set(16)
         orient((1.25, -2.45, .7))
