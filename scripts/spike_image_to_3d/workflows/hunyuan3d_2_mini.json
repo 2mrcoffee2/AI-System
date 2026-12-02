@@ -1,0 +1,44 @@
+{
+  "_candidate": "Hunyuan3D 2 (mini)",
+  "_source": "Не запускалось: составлено по узлам, которые ComfyUI объявляет для Hunyuan3D 2 без дополнительных пакетов. Перед запуском сверьте имена class_type с /object_info своей сборки (см. README, шаг 3).",
+  "_checkpoint": "models/checkpoints/hunyuan3d-dit-v2-mini.safetensors — имя файла подставьте своё",
+  "_outputs": "SaveGLB пишет в ComfyUI/output/",
+  "prompt": {
+    "1": {
+      "inputs": {"ckpt_name": "hunyuan3d-dit-v2-mini.safetensors"},
+      "class_type": "ImageOnlyCheckpointLoader"
+    },
+    "2": {
+      "inputs": {"image": "reference.png", "upload": "image"},
+      "class_type": "LoadImage"
+    },
+    "3": {
+      "inputs": {"clip_vision": ["1", 1], "image": ["2", 0]},
+      "class_type": "Hunyuan3Dv2Conditioning"
+    },
+    "4": {
+      "inputs": {"resolution": 3072, "batch_size": 1},
+      "class_type": "EmptyLatentHunyuan3Dv2"
+    },
+    "5": {
+      "inputs": {
+        "seed": 123456789, "steps": 30, "cfg": 5.0, "sampler_name": "euler",
+        "scheduler": "normal", "denoise": 1.0,
+        "model": ["1", 0], "positive": ["3", 0], "negative": ["3", 1], "latent_image": ["4", 0]
+      },
+      "class_type": "KSampler"
+    },
+    "6": {
+      "inputs": {"samples": ["5", 0], "vae": ["1", 2], "num_chunks": 4000, "octree_resolution": 256},
+      "class_type": "VAEDecodeHunyuan3D"
+    },
+    "7": {
+      "inputs": {"voxel": ["6", 0], "threshold": 0.6},
+      "class_type": "VoxelToMeshBasic"
+    },
+    "8": {
+      "inputs": {"mesh": ["7", 0], "filename_prefix": "spike/hunyuan3d-mini"},
+      "class_type": "SaveGLB"
+    }
+  }
+}

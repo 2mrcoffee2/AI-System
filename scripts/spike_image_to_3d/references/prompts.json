@@ -1,0 +1,31 @@
+{
+  "_note": "F3.3: три референса для замера image-to-3D. Делает Pony (панель → Изображения, пресет pony-v6-xl). Префикс качества панель добавляет сама (agentos/config.py: PONY_PREFIX = \"score_9, score_8_up, score_7_up\"); здесь он выписан явно, чтобы запрос можно было повторить и вне панели.",
+  "settings": {"preset": "pony-v6-xl", "size": [832, 1216], "steps": 25, "cfg": 7.0, "sampler": "euler_ancestral"},
+  "prefix": "score_9, score_8_up, score_7_up",
+  "negative": "score_4, score_5, score_6, low quality, blurry, bad anatomy, extra fingers, text, watermark, child, loli, shota, underage, young, shadow on background, grey background, perspective, foreshortening",
+  "common": "front view, orthographic, full body, T-pose, arms straight out to the sides, symmetrical, white background, even flat lighting, no shadows, single character, centered, full body in frame",
+  "references": [
+    {
+      "id": "ref-human-traveller",
+      "subject": "adult male traveller, brown jacket, grey trousers, backpack, brown boots",
+      "note": "Сопоставим с запросом human-traveller из evals/3d."
+    },
+    {
+      "id": "ref-robot",
+      "subject": "friendly humanoid service robot, white and teal panels, two antennae, visor",
+      "note": "Сопоставим с запросом robot из evals/3d."
+    },
+    {
+      "id": "ref-fox",
+      "subject": "orange fox standing on four legs, side-front three quarter view, fluffy tail",
+      "note": "Четвероногий — проверка, как кандидаты ведут себя не с гуманоидом. Для него T-поза неприменима: берите нейтральную стойку и уберите из common слова про T-pose и arms."
+    }
+  ],
+  "checklist": [
+    "белый фон действительно белый (пипеткой, не на глаз)",
+    "вся фигура в кадре, ничего не обрезано",
+    "одна фигура, без второго персонажа и без текста",
+    "руки не прижаты к телу (кроме четвероногого)",
+    "сохранить PNG как references/<id>.png рядом с этим файлом"
+  ]
+}

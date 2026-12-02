@@ -1,0 +1,28 @@
+{
+  "_candidate": "Stable Fast 3D",
+  "_source": "Не запускалось: составлено по узлам пакета-обёртки Stable Fast 3D для ComfyUI. Имена class_type и состав входов у обёрток расходятся сильнее всего — сверьте с /object_info до запуска (README, шаг 3) и при расхождении правьте этот файл, а не подгоняйте модель.",
+  "_checkpoint": "веса stabilityai/stable-fast-3d; путь задаёт пакет-обёртка",
+  "_outputs": "GLB в ComfyUI/output/",
+  "prompt": {
+    "1": {
+      "inputs": {"model": "stable-fast-3d"},
+      "class_type": "SF3DLoader"
+    },
+    "2": {
+      "inputs": {"image": "reference.png", "upload": "image"},
+      "class_type": "LoadImage"
+    },
+    "3": {
+      "inputs": {"image": ["2", 0]},
+      "class_type": "ImageRemoveBackground+"
+    },
+    "4": {
+      "inputs": {"model": ["1", 0], "image": ["3", 0], "foreground_ratio": 0.85, "texture_resolution": 1024, "remesh": "none"},
+      "class_type": "SF3DSampler"
+    },
+    "5": {
+      "inputs": {"mesh": ["4", 0], "filename_prefix": "spike/stable-fast-3d"},
+      "class_type": "SaveGLB"
+    }
+  }
+}

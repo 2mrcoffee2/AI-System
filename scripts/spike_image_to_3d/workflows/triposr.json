@@ -1,0 +1,24 @@
+{
+  "_candidate": "TripoSR",
+  "_source": "Не запускалось: составлено по узлам пакета ComfyUI-Flowty-TripoSR. Пакет нужно установить отдельно; перед запуском сверьте имена class_type с /object_info (см. README, шаг 3).",
+  "_checkpoint": "models/checkpoints/model.ckpt из репозитория TripoSR — имя файла подставьте своё",
+  "_outputs": "узел предпросмотра пакета пишет OBJ/GLB в ComfyUI/output/",
+  "prompt": {
+    "1": {
+      "inputs": {"model": "triposr/model.ckpt", "chunk_size": 8192},
+      "class_type": "TripoSRModelLoader"
+    },
+    "2": {
+      "inputs": {"image": "reference.png", "upload": "image"},
+      "class_type": "LoadImage"
+    },
+    "3": {
+      "inputs": {"model": ["1", 0], "reference_image": ["2", 0], "geometry_resolution": 256, "threshold": 25.0},
+      "class_type": "TripoSRSampler"
+    },
+    "4": {
+      "inputs": {"mesh": ["3", 0]},
+      "class_type": "TripoSRViewer"
+    }
+  }
+}
