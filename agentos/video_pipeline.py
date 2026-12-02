@@ -91,6 +91,8 @@ class ExportSpec(BaseModel):
     fps: int = Field(default=24, ge=1, le=60)
     crf: int = Field(default=20, ge=0, le=51)
     audio_bitrate_kbps: int = Field(default=192, ge=32, le=320)
+    # Опциональный фильтр против полос (banding) на градиентах Wan I2V; см. docs/VIDEO_PIPELINE.md.
+    deband: bool = Field(default=False)
 
 
 class JobSpec(BaseModel):

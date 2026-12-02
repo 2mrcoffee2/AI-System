@@ -153,6 +153,22 @@ def test_build_command_and_publish_verified_video(workspace, fake):
     assert not list((workspace / _OUTPUT).parent.glob(".video-*"))
 
 
+def test_deband_filter_disabled_by_default(workspace, fake):
+    _assemble(workspace)
+    _, _, render, _ = fake.calls
+    args, _ = render
+    graph = args[args.index("-filter_complex") + 1]
+    assert "gradfun" not in graph
+
+
+def test_deband_filter_added_when_enabled(workspace, fake):
+    _assemble(workspace, export=video.VideoExport(fps=24, crf=23, audio_bitrate_kbps=128, deband=True))
+    _, _, render, _ = fake.calls
+    args, _ = render
+    graph = args[args.index("-filter_complex") + 1]
+    assert graph.count("gradfun=strength=1.2:radius=16") == 2
+
+
 @pytest.mark.parametrize("binary", ["ffmpeg", "ffprobe"])
 def test_missing_binary(workspace, fake, monkeypatch, binary):
     monkeypatch.setattr(video.shutil, "which", lambda name: None if name == binary else f"/mock/{name}")

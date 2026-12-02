@@ -46,6 +46,7 @@ class VideoExport:
     crf: int = 20
     audio_bitrate_kbps: int = 192
     fit_voice: bool = False
+    deband: bool = False
 
 
 @dataclass(frozen=True)
@@ -117,11 +118,12 @@ def _render_args(
         f"scale=w='max({_WIDTH},ceil({_HEIGHT}*dar/2)*2)':"
         f"h='max({_HEIGHT},ceil({_WIDTH}/dar/2)*2)',crop={_WIDTH}:{_HEIGHT}"
     )
+    deband = ",gradfun=strength=1.2:radius=16" if export.deband else ""
     for index, clip in enumerate(clips):
         args += ["-threads", "2", *_input_args("mov", clip)]
         filters.append(
             f"[{index}:V:0]setpts=PTS-STARTPTS,fps={export.fps}:eof_action=pass,"
-            f"{resize},setsar=1,format=yuv420p[clip{index}]"
+            f"{resize}{deband},setsar=1,format=yuv420p[clip{index}]"
         )
     labels = "".join(f"[clip{index}]" for index in range(len(clips)))
     captions = (

@@ -110,7 +110,7 @@ def assembled(monkeypatch):
 
     def fake_assemble(root, clips, wav, srt, output, *, export, timeout, on_progress=None, **_):
         calls.append({"root": Path(root), "clips": list(clips), "wav": wav, "srt": srt,
-                      "output": output, "timeout": timeout})
+                      "output": output, "timeout": timeout, "export": export})
         for value in (0.0, 0.5, 1.0):
             if on_progress:
                 on_progress(value)
@@ -224,6 +224,18 @@ def test_invalid_batch_rejected(tmp_path, change, message):
         data["jobs"][0]["wan"] = {"frames": change["frames"]}
     with pytest.raises(ValueError, match=message):
         BatchSpec.model_validate(data)
+
+
+def test_deband_export_flag_disabled_by_default(tmp_path, assembled):
+    spec = BatchSpec.model_validate(batch_data(tmp_path / "out", count=1))
+    make(spec).run()
+    assert assembled[0]["export"].deband is False
+
+
+def test_deband_export_flag_reaches_assembler(tmp_path, assembled):
+    spec = BatchSpec.model_validate(batch_data(tmp_path / "out", count=1, export={"deband": True}))
+    make(spec).run()
+    assert assembled[0]["export"].deband is True
 
 
 def test_windows_path_translation():
