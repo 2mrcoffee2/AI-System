@@ -91,7 +91,8 @@ def main(argv=None) -> int:
     for request in requests:
         print("—", request.id, flush=True)
         try:
-            built = render_request(request, out, out / "work", router, cfg.sandbox)
+            built = render_request(request, out, out / "work", router, cfg.sandbox,
+                                   requests_root=Path(args.requests).parent)
         except (ToolError, OSError, ValueError) as error:
             print("   не собрано:", error)
             rows.append(score_row(request, status="failed", error=str(error)))
@@ -105,7 +106,11 @@ def main(argv=None) -> int:
                 print("   оценка vision не получена:", error)
         rows.append(row)
     print("лист:", contact_sheet(rows, out / SHEET_NAME, out))
-    print("таблица:", write_table(table(rows), out / TABLE_NAME))
+    data = table(rows)
+    print("таблица:", write_table(data, out / TABLE_NAME))
+    print("vision_average:", data["vision_average"], "· fidelity_average (IoU силуэта):",
+          data["fidelity_average"], "· оценка владельца:", data["average"])
+    print("fidelity — подсказка для выбора кандидата, не замена оценки владельца.")
     print("Заполните поле owner в каждой строке: без него качество считается неоценённым.")
     return 0
 

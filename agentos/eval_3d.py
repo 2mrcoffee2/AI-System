@@ -57,6 +57,9 @@ class Eval3DRequest(BaseModel):
     features: list[Label] = Field(default_factory=list, max_length=8)
     expect: list[Label] = Field(default_factory=list, max_length=8)
     note: str = ""
+    # H.5: необязательное референсное фото (путь относительно evals/3d/) для fidelity.
+    # Набор запросов менять нельзя — это только возможность для будущих запросов.
+    reference: str | None = None
 
 
 def quality_score_model() -> type[BaseModel]:
@@ -121,6 +124,8 @@ def score_row(request: Eval3DRequest, *, status: str, views: dict | None = None,
                          "unsupported": (report.get("spec") or {}).get("unsupported")},
             "quality": quality_state(owner, source="owner"),
             "vision": vision, "vision_average": average(vision),
+            # H.5: подсказка рядом с vision_average и оценкой владельца, не замена им.
+            "fidelity": report.get("fidelity"),
             "owner": owner, "owner_comment": "", "error": error}
 
 
@@ -147,6 +152,10 @@ def table(rows: list[dict], *, sheet: str | None = SHEET_NAME) -> dict:
             if assessed else None,
             "vision_average": round(sum(scored) / len(scored), 2)
             if (scored := [row["vision_average"] for row in rows if row.get("vision_average")]) else None,
+            # H.5: подсказка рядом с vision_average и оценкой владельца, не замена им.
+            "fidelity_average": round(sum(ious) / len(ious), 4)
+            if (ious := [row["fidelity"]["silhouette_iou"] for row in rows
+                        if row.get("fidelity")]) else None,
             "owner_pending": [row["id"] for row in rows
                               if any(value is None for value in row["owner"].values())],
             "rows": rows}
@@ -251,14 +260,20 @@ def score_with_vision(row: dict, request: Eval3DRequest, router, root: str | Pat
 
 
 def render_request(request: Eval3DRequest, out_dir: str | Path, work_dir: str | Path,
-                   router, sandbox, stage=lambda *args: None) -> dict:
-    """Собрать одну модель существующим путём и сложить четыре вида в out_dir/<id>/."""
+                   router, sandbox, stage=lambda *args: None, requests_root: str | Path | None = None) -> dict:
+    """Собрать одну модель существующим путём и сложить четыре вида в out_dir/<id>/.
+
+    requests_root — папка, относительно которой лежит request.reference (H.5, фото для fidelity).
+    """
     spec, observation, model = build_asset_spec(request.prompt, list(request.features), None,
                                                request.mode, router, stage)
     data = {"spec": spec.model_dump(), "prompt": request.prompt, "features": list(request.features),
             "provider": "blender-procedural", "interpreter": model, "reference": None,
             "reference_sha256": None, "views": list(VIEW_NAMES)}
-    work, report = render_asset(Path(work_dir) / request.id, sandbox, stage, data)
+    reference_image = None
+    if request.reference:
+        reference_image = (Path(requests_root or ".") / request.reference).read_bytes()
+    work, report = render_asset(Path(work_dir) / request.id, sandbox, stage, data, reference_image)
     views = {}
     target = Path(out_dir) / request.id
     target.mkdir(parents=True, exist_ok=True)

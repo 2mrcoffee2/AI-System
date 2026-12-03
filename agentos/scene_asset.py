@@ -5,11 +5,13 @@ from __future__ import annotations
 import base64
 import json
 import re
+from io import BytesIO
 from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
+from .fidelity import fidelity as measure_fidelity
 from .router import AgentOSError, StructuredOutputError
 from .scene_tools import ASSET_IMAGE, SceneTools
 from .tools.base import ToolError
@@ -265,7 +267,11 @@ def report_with_quality(report: dict, scores: dict | None = None) -> dict:
     return {**report, "quality": quality_state(scores)}
 
 
-def render_asset(work, sandbox, stage, data):
+def render_asset(work, sandbox, stage, data, reference_image: bytes | None = None):
+    """reference_image — исходное фото (не описание): H.5 сравнивает с ним front.png.
+
+    fidelity — подсказка для выбора кандидата, не замена оценки владельца (см. quality_state).
+    """
     ws = Workspace(work)
     with ws.open_file("spec.json", "w") as stream:
         json.dump(data, stream, ensure_ascii=False)
@@ -277,4 +283,7 @@ def render_asset(work, sandbox, stage, data):
         report = json.load(stream)
     if not report.get("roundtrip") or not report.get("triangles"):
         raise ToolError("Blender не подтвердил повторный импорт GLB.")
+    front = ws.resolve("front.png")
+    if reference_image and front.is_file():
+        report["fidelity"] = measure_fidelity(front, BytesIO(reference_image))
     return ws, report

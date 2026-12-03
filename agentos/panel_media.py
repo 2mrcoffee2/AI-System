@@ -567,7 +567,7 @@ class PanelMedia:
                 "interpreter": model, "reference": observation.model_dump() if observation else None,
                 "reference_sha256": hashlib.sha256(reference).hexdigest() if reference else None}
         self.event(task["id"], "scene_spec", data)
-        work, report = render_asset(artifacts.root.parent / "scene-work", cfg.sandbox, stage, data)
+        work, report = render_asset(artifacts.root.parent / "scene-work", cfg.sandbox, stage, data, reference)
         files = [*ASSET_FILES, *(["pose.png"] if spec.rigged else [])]
         stage("prepare_result", 1)
         for name in files:
