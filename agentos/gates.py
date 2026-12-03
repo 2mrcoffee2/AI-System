@@ -40,7 +40,7 @@ def fast_command(stack, root: Path, changed: list[str]) -> str | None:
         return None
     quoted = " ".join(shlex.quote(path) for path in files)
     return (f"python -c {shlex.quote(SYNTAX_SCRIPT)} {quoted} && "
-            f"ruff check --no-cache --select E9,F63,F7,F82 {quoted}")
+            f"python -m ruff check --no-cache --select E9,F63,F7,F82 {quoted}")
 
 
 def _test_files(root: Path) -> list[Path]:
