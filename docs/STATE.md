@@ -1,7 +1,8 @@
 # Состояние Agent-OS
 
 Актуальный цикл — 3 декабря 2026, исходный HEAD `a457f80`, после цикла G.1–G.6
-HEAD `df08a57` (ветка `sprint-canonical-studio-1`).
+HEAD `df08a57`, после цикла H.1–H.6 HEAD `d112542` (ветка
+`sprint-canonical-studio-1`).
 ComfyUI теперь имеет опциональный реальный API-адаптер basic-v1, проверенный
 через тестовый HTTP-сервер. Инструкция — [COMFYUI.md](COMFYUI.md).
 Полная карта потоков и дефекты — [SYSTEM_AUDIT.md](SYSTEM_AUDIT.md).
@@ -259,3 +260,25 @@ CLI сейчас содержит `run`, `run-report`, `eval`, `queue`, `skills`
 текста согласия G.4, +1 тест G.5 — итог +1); `ruff check .` → без замечаний.
 Всё измерено в чистом клоне (`rm -rf /tmp/cc && git clone . /tmp/cc && ...`),
 не в рабочей папке, как требовала постановка задачи.
+
+## H. Доводка сетки персонажа, fidelity, повтор G.1–G.3 (ветка sprint-canonical-studio-1, 3 декабря 2026)
+
+H.1–H.6 почти целиком повторяла постановку G.1–G.3 (та же сессия владельца).
+Подробный отчёт — [HANDOFF.md](HANDOFF.md).
+
+| Задача | Реализовано | Протестировано | Проверено вживую |
+|---|---|---|---|
+| H.1 режимы файлов | да, уже `04319f4` (G.1) — без изменений | tests/test_file_modes.py | не подтверждено |
+| H.2 `test_repair_loop` без PATH | да, уже `6a0aadd` (G.2) — без изменений | tests/test_engine.py::test_repair_loop, проверено без `.venv` в PATH | не подтверждено |
+| H.3 детерминированный kind предметов | да, уже `57cf2bf` (G.3) — без изменений | tests/test_scene_asset.py | нет — см. G.3 |
+| H.4 доводка сетки персонажа | да, `3cc0849` | tests/test_character_finish_tools.py (без Docker, записанные отчёты), integration_tests/test_character_finish.py (`@pytest.mark.docker`, 2 теста, прошли) | нет — только процедурные сетки, не реальный вывод image-to-3D |
+| H.5 метрика fidelity (IoU силуэта, цвет) | да, `d112542` | tests/test_fidelity.py (синтетические силуэты), интеграция в tests/test_scene_asset.py, tests/test_eval_3d.py | нет — fidelity не подключён к фиксированному набору evals/3d, нужна проверка на реальном фото-референсе |
+| H.6 HANDOFF/STATE | да, этот коммит | `scripts/check_state.py` | — |
+
+`pytest -q -m "not live and not docker"` → 1628 passed (было 1600 после G,
++28 — tests/test_character_finish_tools.py, tests/test_fidelity.py и
+добавленные случаи в test_scene_asset.py/test_eval_3d.py); `pytest -q -m
+security` → 158 passed (не изменилось); `ruff check .` → без замечаний;
+`python scripts/check_state.py` → без замечаний. `integration_tests -m
+docker` (48 тестов, включая новые 2 для H.4) прогнаны в рабочей папке — все
+прошли. Всё остальное измерено в чистом клоне `/tmp/cc`.
