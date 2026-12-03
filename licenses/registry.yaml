@@ -242,3 +242,12 @@ components:
     checked_on: "2026-12-03"
     notes: "Текст OFL прилагается. Версия шрифтов не указана."
     use: "font"
+  - component: "VTK"
+    version: "9.6.2"
+    spdx: "BSD-3-Clause"
+    source: "agentos-sandbox:3d-assets vtk-9.6.2.dist-info/licenses/LICENSE"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Уже установленная транзитивная зависимость среды CadQuery, используется для опциональной полости."
+    use: "bundled"

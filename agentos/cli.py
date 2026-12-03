@@ -635,6 +635,16 @@ def cmd_scene(router, args) -> int:
     return 0 if result.status == "done" else 1
 
 
+def cmd_print_figurine(router, args) -> int:
+    """Подготовить GLB персонажа к печати в контейнере."""
+    from .figurine import FigurineSettings, prepare_figurine
+
+    settings = FigurineSettings(height_mm=args.height_mm, base_mm=args.base_mm, hollow_wall_mm=args.hollow_wall_mm)
+    report = prepare_figurine(args.workspace, args.glb, router.cfg.sandbox, router.cfg.print, settings)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return int(report["print"]["status"] != "passed")
+
+
 def cmd_print_inspect(router, args) -> int:
     """Проанализировать STL и сохранить 3MF в рабочей папке."""
     from .print_scene import inspect_print
@@ -840,11 +850,19 @@ def main(argv: list[str] | None = None) -> int:
     scene.set_defaults(fn=cmd_scene)
 
     print_cmd = sub.add_parser("print", help="анализ STL для печати и экспорт 3MF")
-    print_inspect = print_cmd.add_subparsers(dest="print_action", required=True).add_parser("inspect")
+    print_actions = print_cmd.add_subparsers(dest="print_action", required=True)
+    print_inspect = print_actions.add_parser("inspect")
     print_inspect.add_argument("stl", help="путь внутри рабочей папки")
     print_inspect.add_argument("--workspace", required=True)
     print_inspect.add_argument("--export", default="model.3mf")
     print_inspect.set_defaults(fn=cmd_print_inspect)
+    figurine = print_actions.add_parser("figurine", help="подготовить GLB персонажа к печати")
+    figurine.add_argument("glb", help="путь внутри рабочей папки")
+    figurine.add_argument("--workspace", required=True)
+    figurine.add_argument("--height-mm", type=float, default=80)
+    figurine.add_argument("--base-mm", type=float, default=3)
+    figurine.add_argument("--hollow-wall-mm", type=float)
+    figurine.set_defaults(fn=cmd_print_figurine)
 
     video = sub.add_parser("video", help="пакет видеозаданий: клипы, озвучка, субтитры, сборка")
     video_sub = video.add_subparsers(dest="video_action", required=True)
