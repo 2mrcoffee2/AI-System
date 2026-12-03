@@ -12,6 +12,7 @@ from agentos.scene_coverage import FeatureRequest
     ("Oak tree, thick gnarled trunk", "tree"), ("Колодец с воротом", "well"),
     ("wooden crate with a lantern", "crate"), ("небольшая лесная хижина", "house"),
     ("Деревянный ящик", "crate"), ("road sign on a post", "sign"),
+    ("wooden stool", "stool"), ("Стул со спинкой", "chair"),
 ])
 def test_route_kind(text, kind):
     assert prop_kind(text) == kind

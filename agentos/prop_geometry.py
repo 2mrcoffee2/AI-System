@@ -398,8 +398,20 @@ class Prop:
     def table(self):
         self.furniture(True)
 
-    def chair(self):
+    def stool(self):
         self.furniture(False)
+
+    def chair(self):
+        self.box("seat", (0, 0, 0.54), (0.54, 0.53, 0.085), WOOD)
+        for x in (-0.22, 0.22):
+            self.rod(
+                "legs", (x, -0.20, 0), (x * 0.9, -0.19, 0.54), 0.045, WOOD, sides=6
+            )
+            self.rod(
+                "back_posts", (x, 0.20, 0), (x * 0.9, 0.24, 1.0), 0.048, WOOD, sides=6
+            )
+        for z in (0.78, 0.93):
+            self.box("backrest", (0, 0.23, z), (0.43, 0.066, 0.11), "#A47752")
 
     def fence(self):
         for i in range(7):
