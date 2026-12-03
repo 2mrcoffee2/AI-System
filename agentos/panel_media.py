@@ -51,6 +51,7 @@ from .scene_asset import (
     report_with_quality,
     scene_route,
 )
+from .scene_coverage import requested_features
 from .scene_diagnostics import (
     archived_model_failure,
     recorded_blender_failure,
@@ -563,8 +564,10 @@ class PanelMedia:
                 task["request"], job["features"], reference, job["asset"], routed, stage,
                 lambda photo: self.event(task["id"], "scene_photo", {
                     "status": "ok", "description": photo.silhouette, "observation": photo.model_dump()}))
+            requested = requested_features(task["request"], job["features"], routed)
         data = {"spec": spec.model_dump(), "prompt": task["request"], "features": job["features"], "provider": "blender-procedural",
                 "interpreter": model, "reference": observation.model_dump() if observation else None,
+                "requested_features": requested,
                 "reference_sha256": hashlib.sha256(reference).hexdigest() if reference else None}
         self.event(task["id"], "scene_spec", data)
         work, report = render_asset(artifacts.root.parent / "scene-work", cfg.sandbox, stage, data, reference)
@@ -579,7 +582,7 @@ class PanelMedia:
                 content = decode_bitmap(content, "image/png")
             if name == "scene-report.json":
                 # F3.2: в сам отчёт рядом с измерениями валидности кладём поле качества.
-                content = json.dumps(report_with_quality(json.loads(content)),
+                content = json.dumps(report_with_quality(report),
                                      ensure_ascii=False).encode("utf-8")
             with artifacts.open_file(name, "wb") as stream:
                 stream.write(content)
@@ -591,7 +594,8 @@ class PanelMedia:
         # F3.2: валидность и качество — разные поля. Сборка и импорт GLB не говорят,
         # что модель хорошая: оценку ставит набор evals/3d и владелец.
         return {"status": "done", "backend": "blender", "files": files, "attempts": 1, "asset": report,
-                "route": job.get("route"), "visual_review": False, "quality": quality_state()}
+                "coverage": report["coverage"], "route": job.get("route"),
+                "visual_review": False, "quality": quality_state()}
 
     def render_scene(self, task, job, reference, artifacts, stage, cancel, router):
         requirements = SceneRequirements(description=task["request"], features=job["features"],

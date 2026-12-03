@@ -1,0 +1,128 @@
+"""Запрошенные признаки и свидетельства из построенной сцены."""
+
+from __future__ import annotations
+
+import re
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from .router import AgentOSError
+
+# Порядок задаёт стабильное отображение в отчёте. Неизвестные признаки
+# тоже сохраняются, когда их вернула модель или передали явным списком.
+FEATURE_RULES = {
+    "cloak": ("плащ", r"\b(?:cloak|cape|mantle)s?\b|плащ\w*|накидк\w*"),
+    "leaves": ("листья", r"\b(?:leafy|leaves|leaf|foliage)\b|листь\w*|листов?\w*"),
+    "tunic": ("туника", r"\btunics?\b|туник\w*"),
+    "jacket": ("куртка", r"\b(?:jacket|coat)s?\b|куртк\w*"),
+    "armor": ("броня", r"\b(?:armou?r|breastplate|chestplate)\b|брон[яеи]\w*|нагрудник\w*"),
+    "hood": ("капюшон", r"\bhood(?:ed)?\b|капюшон\w*"),
+    "cap": ("шапка", r"\b(?:hat|cap|beanie)s?\b|шапк\w*"),
+    "hair": ("волосы", r"\b(?:hair|haircut|topknot|hair bun)\b|волос\w*|прич[её]ск\w*"),
+    "pouch": ("поясная сумка", r"\b(?:pouch(?:es)?|belt bag|(?:belt|waist) satchel)\b|поясн\w* сум\w*|сум\w* на пояс\w*"),
+    "satchel": ("сумка", r"\b(?:satchel|shoulder bag|bag)s?\b|сум(?:ка|ку|кой|ки|ок)\b"),
+    "belt": ("пояс", r"\bbelts?\b|пояс\w*|ремень\b"),
+    "boots": ("сапоги", r"\bboots?\b|сапог\w*"),
+    "shoes": ("ботинки", r"\bshoes?\b|ботин\w*|туфл\w*"),
+    "gloves": ("перчатки", r"\bgloves?\b|перчат\w*"),
+    "bracers": ("наручи", r"\bbracers?\b|наруч\w*"),
+    "pants": ("штаны", r"\b(?:pants|trousers|leggings)\b|брюк\w*|штан\w*"),
+    "skirt": ("юбка или килт", r"\b(?:skirt|kilt)s?\b|юбк\w*|килт\w*"),
+    "shoulder": ("наплечник", r"\b(?:pauldron|shoulder plate)s?\b|наплечник\w*"),
+    "backpack": ("рюкзак", r"\b(?:backpack|rucksack)s?\b|рюкзак\w*"),
+    "staff": ("посох", r"\b(?:staff|stave)s?\b|посох\w*"),
+    "sword": ("меч", r"\bswords?\b|\bмеч\w*"),
+    "shield": ("щит", r"\bshields?\b|\bщит\w*"),
+    "bow": ("лук", r"\b(?:bow|longbow|shortbow)s?\b|\bлук\w*"),
+    "wreath": ("венок", r"\b(?:wreath|leaf crown)s?\b|вен(?:ок|к\w*)"),
+    "visor": ("забрало", r"\bvisors?\b|забрал\w*"),
+    "a_pose": ("A-поза", r"\b[aа][-_ ](?:pose|поз\w*)\b|\bпоз\w*\s+[aа]\b"),
+    "t_pose": ("T-поза", r"\b[tт][-_ ](?:pose|поз\w*)\b|\bпоз\w*\s+[tт]\b"),
+    "low_poly": ("low-poly", r"\blow[-_ ]poly\b|низкополигональн\w*"),
+    "mid_poly": ("mid-poly", r"\bmid[-_ ]poly\b|среднеполигональн\w*"),
+    "white_background": ("белый фон", r"\bwhite background\b|бел\w* фон\w*"),
+    "full_body": ("в полный рост", r"\bfull[- ]body\b|в полный рост"),
+    "unified_mesh": ("единая сетка", r"\b(?:unified|continuous|single|seamless) mesh\b|един\w* сетк\w*"),
+}
+
+FeatureName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+Status = Literal["built", "approximated", "missing"]
+
+
+class FeatureRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    features: list[FeatureName] = Field(max_length=35)
+
+
+def keyword_features(text: str) -> list[str]:
+    """Двуязычные правила для работы без модели."""
+    result = []
+    for feature, (_, pattern) in FEATURE_RULES.items():
+        for match in re.finditer(pattern, text, re.IGNORECASE):
+            clause = re.split(r"[,.;\n]|\b(?:and|with|but|и|с|но)\b", text[:match.start()], flags=re.IGNORECASE)[-1]
+            if not re.search(r"\b(?:no|without|exclude|без|никаких)\b", clause, re.IGNORECASE):
+                result.append(feature)
+                break
+    if "pouch" in result and "satchel" in result and not re.search(r"shoulder bag|сум\w* через плечо", text, re.IGNORECASE):
+        result.remove("satchel")
+    return result
+
+
+def requested_features(prompt: str, features=(), router=None) -> list[str]:
+    explicit = [feature for text in features for feature in (keyword_features(text) or [text.strip()])]
+    requested = keyword_features(prompt) + explicit
+    if router is not None and "fast" in router.cfg.roles:
+        messages = [
+            {"role": "system", "content": (
+                "Extract explicitly requested visible geometry, materials, pose and style from the brief. "
+                "Exclude negated details, camera instructions (except full body/background), and implied traits. "
+                "Use only these canonical feature identifiers when applicable: " + ", ".join(FEATURE_RULES)
+                + ". For a requested trait that is not in the list use a short label in the input language. "
+                "Do not duplicate a feature or split a named part into adjectives."
+            )},
+            {"role": "user", "content": prompt + "\n" + "\n".join(features)},
+        ]
+        try:
+            parsed = router.chat("fast", messages, schema=FeatureRequest, think=False, num_predict=360,
+                                 max_retries=0, keep_alive=0).parsed
+        except (AgentOSError, OSError):
+            parsed = None
+        if isinstance(parsed, FeatureRequest):
+            requested.extend(feature for label in parsed.features for feature in (keyword_features(label) or [label]))
+    return list(dict.fromkeys(feature for feature in requested if feature))
+
+
+def coverage(requested, evidence: dict[str, tuple[Status, str]]) -> list[dict]:
+    rows = []
+    for feature in requested:
+        label = FEATURE_RULES.get(feature, (feature, ""))[0]
+        status, part = evidence.get(feature, ("missing", ""))
+        rows.append({"id": feature, "feature": label, "status": status, "part": part or None})
+    return rows
+
+
+def legacy_evidence(spec: dict) -> dict[str, tuple[Status, str]]:
+    parts = {feature: ("built", feature) for feature in (
+        "full_body", "a_pose", "t_pose", "low_poly", "white_background") if (
+        spec.get("pose") == feature or spec.get("style") == feature or spec.get(feature)
+        or feature == "full_body" and spec.get("kind") in {"humanoid", "robot", "quadruped"}
+    )}
+    if spec.get("kind") != "humanoid":
+        return parts
+    for feature in ("boots", "backpack", "visor", "satchel", "shoulder"):
+        if spec.get(feature) not in {None, False, "none"}:
+            parts[feature] = ("built", feature)
+    if spec.get("satchel"):
+        parts["pouch"] = ("approximated", "satchel")
+    outfit = spec.get("outfit")
+    if outfit in {"jacket", "armor"}:
+        parts[outfit] = ("built", outfit)
+    if outfit in {"plain", "jacket", "overalls"}:
+        parts["tunic"] = ("approximated", "торс шаблона")
+    if spec.get("outfit") == "overalls":
+        parts["pants"] = ("approximated", "комбинезон")
+    if not spec.get("boots"):
+        parts["shoes"] = ("approximated", "обувь шаблона")
+    return parts

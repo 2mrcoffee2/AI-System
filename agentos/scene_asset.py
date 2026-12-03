@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 from .fidelity import fidelity as measure_fidelity
 from .router import AgentOSError, StructuredOutputError
+from .scene_coverage import coverage, legacy_evidence, requested_features
 from .scene_tools import ASSET_IMAGE, SceneTools
 from .tools.base import ToolError
 from .tools.sandbox import DockerExecutor
@@ -283,6 +284,10 @@ def render_asset(work, sandbox, stage, data, reference_image: bytes | None = Non
         report = json.load(stream)
     if not report.get("roundtrip") or not report.get("triangles"):
         raise ToolError("Blender не подтвердил повторный импорт GLB.")
+    requested = data.get("requested_features")
+    if requested is None:
+        requested = requested_features(data.get("prompt", ""), data.get("features", ()))
+    report["coverage"] = coverage(requested, legacy_evidence(data["spec"]))
     front = ws.resolve("front.png")
     if reference_image and front.is_file():
         report["fidelity"] = measure_fidelity(front, BytesIO(reference_image))

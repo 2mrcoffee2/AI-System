@@ -693,6 +693,8 @@ function renderChecks() {
       row(quality?.status === 'assessed' ? 'ok' : 'idle', 'Качество',
         quality?.status === 'assessed' ? 'средняя оценка ' + quality.average + ' из 5 · ' + (quality.source || 'владелец')
           : 'не оценено · «собрана и валидна» не значит «хорошая»');
+      const missing = (result.coverage || []).filter(feature => feature.status === "missing");
+      if (missing.length) row("warn", "Не построено", missing.map(feature => feature.feature).join(" · "));
       if (spec.unsupported.length) row('warn', 'Не смоделировано', spec.unsupported.join(' · '));
       const inferred = [...new Set([...(reference?.inferred || []), ...spec.inferred])];
       if (inferred.length) row('idle', 'Допущения', inferred.join(' · '));
