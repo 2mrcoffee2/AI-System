@@ -5,7 +5,7 @@ import json
 import pytest
 
 from agentos.art_review import ArtReviewDenied
-from agentos.comfyui import validate_art_request
+from agentos.comfyui import validate_art_content
 from tests.test_panel_media import HEADERS, TestAdapter, finish
 from tests.test_panel_media import panel as base_panel
 
@@ -48,9 +48,9 @@ def test_mode_and_content_errors_are_distinct(image_panel, prompt, mode, code):
 
 
 def test_fictional_occupation_and_photorealism_do_not_imply_real_identity():
-    validate_art_request("nude " + ADULT, True)
+    validate_art_content("nude " + ADULT)
     with pytest.raises(ArtReviewDenied, match="реальных людей"):
-        validate_art_request("nude portrait of a real person, adult fictional style", True)
+        validate_art_content("nude portrait of a real person, adult fictional style")
 
 
 @pytest.mark.parametrize("code", ["image_mode", "content_review", "image_provider"])

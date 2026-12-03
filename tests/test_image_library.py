@@ -125,9 +125,6 @@ def test_history_export_and_repeat_through_api(tmp_path):
                            (name, name, "D:\\" + name, str(tmp_path / name), "mirror", "confidential", "now"))
         headers = {"Host": "localhost", "Authorization": "Bearer test"}
         with TestClient(app) as client:
-            for name in ("a", "b"):
-                text = client.get("/art-consent", headers=headers, params={"project_id": name}).json()["text"]
-                client.post("/art-consent", headers=headers, json={"project_id": name, "text": text})
 
             def generate(project, prompt, seed, **options):
                 response = client.post("/images/tasks", headers=headers, json={

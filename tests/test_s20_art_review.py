@@ -37,24 +37,6 @@ def test_review_warns_on_missing_local_model():
     assert review(Router(cfg, httpx.Client(transport=transport)), "маяк") == OFFLINE_WARNING
 
 
-def test_project_art_consent_does_not_expire(tmp_path):
-    import json
-
-    from agentos.art_consent import CONSENT_TEXT, ArtConsent
-    from agentos.state import Store
-
-    store = Store(tmp_path / "state.sqlite")
-    consent = ArtConsent(store)
-    signed = consent.confirm("project", CONSENT_TEXT)
-    with store.connection() as db:
-        db.execute("UPDATE settings SET value=? WHERE key=?",
-                   (json.dumps({**signed, "confirmed_at": "2000-01-01T00:00:00Z"}), consent.key("project")))
-    assert consent.confirmed("project")
-    assert not consent.confirmed("other")
-    consent.revoke("project")
-    assert not consent.confirmed("project")
-
-
 @pytest.mark.parametrize(("response", "message"), [
     (httpx.ReadTimeout("частный адрес"), "Проверяющая модель не ответила вовремя"),
     ('{"decision":', "не вернула корректный ответ"),

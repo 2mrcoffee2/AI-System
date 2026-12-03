@@ -127,12 +127,12 @@ SCHOOL_CONTEXT = re.compile(r"\b(?:high school|school uniform|school classroom)\
                             re.IGNORECASE)
 
 
-class ArtConsentRequired(PermissionError):
-    """Проект ещё не подтвердил условие генерации."""
-
-
 def validate_art_content(prompt: str, *, has_reference: bool = False):
-    """Проверить содержание текста независимо от формы и клиента."""
+    """Проверить содержание текста независимо от формы и клиента.
+
+    G.4: проектное согласие больше не требуется (решение владельца) — только
+    эти две жёсткие блокировки остаются fail-closed независимо от подтверждений.
+    """
     sexual = SEXUAL.search(prompt)
     if sexual and MINOR.search(prompt):
         raise ArtReviewDenied("Сексуализация несовершеннолетних запрещена")
@@ -143,14 +143,6 @@ def validate_art_content(prompt: str, *, has_reference: bool = False):
     if sexual and (REAL_PERSON.search(prompt) or (PERSON_ROLE.search(prompt) and not (
             ADULT.search(prompt) and FICTIONAL.search(prompt)))):
         raise ArtReviewDenied("Интимные изображения реальных людей без согласия запрещены")
-
-
-def validate_art_request(prompt: str, confirmed: bool, *, has_reference: bool = False):
-    """Проверка для старого API и Telegram с прежним подтверждением проекта."""
-    validate_art_content(prompt, has_reference=has_reference)
-    if not confirmed:
-        raise ArtConsentRequired("Подтвердите один раз для проекта: персонажи вымышленные совершеннолетние "
-                              "(отметьте галочку в разделе «Изображения»)")
 
 
 class ImageModeError(ValueError):

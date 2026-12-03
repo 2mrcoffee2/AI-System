@@ -24,7 +24,6 @@ from .bitmaps import MAX_UPLOAD, decode_bitmap
 from .comfyui import (
     CYRILLIC,
     MAX_RESULT,
-    ArtConsentRequired,
     ComfyUIProvider,
     ImageModeError,
     apply_preset,
@@ -32,7 +31,6 @@ from .comfyui import (
     find_preset,
     prompt_with_prefix,
     validate_art_content,
-    validate_art_request,
     validate_mature_mode,
 )
 from .image_providers import provider_ready, require_provider
@@ -128,7 +126,7 @@ class ImageInput(MediaInput):
     description: str = Field(default="", max_length=4000)
     confirmed: bool = False
     options: dict = Field(default_factory=dict)
-    # Устарело (S17): заменено подтверждением на уровне проекта (agentos/art_consent.py), не учитывается.
+    # Устарело (S17, снято в G.4): проектное согласие не требуется, поле не учитывается.
     adult_fictional: bool = False
     mature_mode: bool | None = None
     # Серия из N кадров (1–8): seed кадра i = seed первого кадра + i.
@@ -142,11 +140,6 @@ class ComposeImageInput(BaseModel):
     checkpoint: str = Field(min_length=1, max_length=300)
     negative_prompt: str = Field(default="", max_length=4000)
     preset: str | None = Field(default=None, max_length=60)
-
-
-class ArtConsentInput(BaseModel):
-    project_id: str | None = None
-    text: str = Field(min_length=1, max_length=1000)
 
 
 class SaveImage(BaseModel):
@@ -214,15 +207,21 @@ class PanelMedia:
     def workspace(self, task_id):
         return Workspace(self.worker.data_dir / "runs" / task_id / "media")
 
-    def check_art(self, prompt: str, project_id: str | None, adapter, has_reference: bool, *, legacy=True) -> None:
-        """Проверка содержания для всех провайдеров, подтверждение проекта для старого API ComfyUI."""
-        from .art_consent import ArtConsent
+    def check_art(self, prompt: str, project_id: str | None, adapter, has_reference: bool) -> None:
+        """Проверить содержание запроса и записать попытку генерации в журнал проекта.
 
-        if legacy and hasattr(adapter, "generate_job"):
-            validate_art_request(prompt, ArtConsent(self.worker.store).confirmed(project_id),
-                                 has_reference=has_reference)
-        else:
-            validate_art_content(prompt, has_reference=has_reference)
+        G.4: проектное согласие больше не требуется (решение владельца) —
+        только обе жёсткие блокировки в validate_art_content остаются
+        fail-closed. Каждая попытка генерации пишется в журнал (хеш запроса,
+        не текст), независимо от исхода проверки.
+        """
+        with self.worker.store.connection() as db:
+            db.execute(
+                "INSERT INTO project_audit(project_id,timestamp,action,details) VALUES(?,?,?,?)",
+                (project_id or "unassigned", self.worker.store.now(), "art_generation_requested",
+                 json.dumps({"prompt_sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+                            "has_reference": has_reference})))
+        validate_art_content(prompt, has_reference=has_reference)
 
     def review_art(self, prompt, cancel=None, on_wait=None):
         router = self.worker.router
@@ -445,7 +444,7 @@ class PanelMedia:
             description = job.get("description", "")
             review_text = "\n".join(dict.fromkeys(filter(None, (description, task["request"]))))
             stage("review")
-            self.check_art(review_text, task["project_id"], adapter, reference is not None, legacy=not job.get("panel_generation"))
+            self.check_art(review_text, task["project_id"], adapter, reference is not None)
             mode = job.get("mature_mode")
             if job.get("mode_snapshot") and not isinstance(mode, bool):
                 raise ImageModeError("Не сохранилось значение режима 18+ у задания. Отправьте запрос заново.")
@@ -481,8 +480,8 @@ class PanelMedia:
                         "has_reference": reference is not None,
                     })
                 try:
-                    # Повторная проверка при выполнении: подтверждение могло быть снято сменой режима проекта.
-                    self.check_art(review_text, task["project_id"], adapter, reference is not None, legacy=not job.get("panel_generation"))
+                    # Повторная проверка при выполнении: содержание могло измениться между постановкой и запуском.
+                    self.check_art(review_text, task["project_id"], adapter, reference is not None)
                     if hasattr(adapter, "generate_job"):
                         generated, mime = adapter.generate_job(
                             task["request"], reference, job.get("options", {}), cancel, self.worker.stop_event,
@@ -1081,7 +1080,7 @@ def media_routes(worker, authorize):
         adapter = None
         try:
             adapter = await run_in_threadpool(media.image_provider, value.model_dump(), selected_project, reference)
-            media.check_art(value.prompt, value.project_id, adapter, reference is not None, legacy=legacy)
+            media.check_art(value.prompt, value.project_id, adapter, reference is not None)
 
             validate_art_content(value.description + "\n" + value.prompt, has_reference=reference is not None)
             validate_mature_mode(value.description + "\n" + value.prompt, value.mature_mode)
@@ -1089,7 +1088,7 @@ def media_routes(worker, authorize):
                 value.prompt, value.description, value.options = await run_in_threadpool(
                     media.prepare_comfy, value.prompt, value.description, value.options, adapter, value.project_id, value.mature_mode,
                     legacy=legacy)
-                media.check_art(value.prompt, value.project_id, adapter, reference is not None, legacy=legacy)
+                media.check_art(value.prompt, value.project_id, adapter, reference is not None)
             elif not value.prompt.strip():
                 raise ValueError("Введите запрос изображения")
             elif hasattr(adapter, "generate_job"):
@@ -1101,8 +1100,6 @@ def media_routes(worker, authorize):
         except LookupError as error:
             return JSONResponse({"code": "image_provider" if adapter is None else "image_prepare",
                                  "detail": str(error)}, status_code=503)
-        except ArtConsentRequired as error:
-            return JSONResponse({"code": "consent_required", "detail": str(error)}, status_code=403)
         except ArtReviewUnavailable as error:
             return JSONResponse({"code": "review_unavailable", "detail": str(error)}, status_code=503)
         except ArtReviewDenied as error:
@@ -1137,36 +1134,6 @@ def media_routes(worker, authorize):
             options.update(frame_options, **snapshot)
             ids.append(worker.enqueue(frame.prompt, "", frame.project_id, "image", options, reference))
         return {"id": ids[0], "ids": ids, "series_id": series_id}
-
-    @routes.get("/art-consent")
-    def art_consent(project_id: str | None = None):
-        from .art_consent import CONSENT_TEXT, ArtConsent
-
-        if project_id:
-            project(project_id)
-        state = ArtConsent(worker.store).get(project_id)
-        return {"project_id": project_id, "confirmed": state is not None,
-                "confirmed_at": state["confirmed_at"] if state else None, "text": CONSENT_TEXT}
-
-    @routes.post("/art-consent")
-    def confirm_art(value: ArtConsentInput):
-        from .art_consent import ArtConsent
-
-        if value.project_id:
-            project(value.project_id)
-        try:
-            state = ArtConsent(worker.store).confirm(value.project_id, value.text)
-        except ValueError as error:
-            raise HTTPException(422, str(error)) from error
-        return {"confirmed": True, "confirmed_at": state["confirmed_at"]}
-
-    @routes.delete("/art-consent")
-    def revoke_art(project_id: str | None = None):
-        from .art_consent import ArtConsent
-
-        project(project_id)
-        ArtConsent(worker.store).revoke(project_id)
-        return {"confirmed": False}
 
     @routes.post("/images/series/{series_id}/cancel")
     def cancel_series(series_id: str):

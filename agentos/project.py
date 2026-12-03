@@ -223,10 +223,6 @@ class ProjectRegistry:
             db.execute("INSERT INTO project_audit(project_id,timestamp,action,details) VALUES(?,?,?,?)",
                        (identifier, self.store.now(), "privacy_changed",
                         f"{project['privacy']} -> {privacy}"))
-        # Смена режима требует заново подтвердить условие для изображений (S17).
-        from .art_consent import ArtConsent
-
-        ArtConsent(self.store).revoke(identifier)
 
     def remove(self, identifier: str) -> None:
         """Удалить только строку реестра, оставив обе папки на месте."""

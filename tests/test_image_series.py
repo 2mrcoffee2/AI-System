@@ -59,9 +59,6 @@ class SeededBackend:
 def make(tmp_path, backend):
     cfg = Config.model_validate({"roles": {"coder": {"model": "x"}}})
     app = create_app(type("R", (), {"cfg": cfg})(), tmp_path / "data", token="t", image_providers={"comfyui": backend})
-    from agentos.art_consent import CONSENT_TEXT, ArtConsent
-
-    ArtConsent(app.state.worker.store).confirm(None, CONSENT_TEXT)
     return app, TestClient(app)
 
 

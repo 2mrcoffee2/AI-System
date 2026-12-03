@@ -6,7 +6,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import RLock
 
-from .art_consent import ArtConsent
 from .paths import (
     ProjectPathMissing,
     project_directory_available,
@@ -128,7 +127,6 @@ class ProjectAdmin:
                     work = str(sync.source)
             if project["privacy"] != value.privacy:
                 self.require_idle(db, identifier)
-                db.execute("DELETE FROM settings WHERE key=?", (ArtConsent.key(identifier),))
                 self.record(db, identifier, "privacy_changed", f"{project['privacy']} -> {value.privacy}")
             db.execute("UPDATE projects SET name=?,wsl_path=?,mode_sync=?,privacy=? WHERE id=?",
                        (name, work, value.mode_sync, value.privacy, identifier))
@@ -188,7 +186,6 @@ class ProjectAdmin:
             db.execute("DELETE FROM tasks WHERE project_id=?", (identifier,))
             for table in ("chats", "project_memory", "project_preferences"):
                 db.execute(f"DELETE FROM {table} WHERE project_id=?", (identifier,))
-            db.execute("DELETE FROM settings WHERE (key='current_project' AND value=?) OR key=?",
-                       (identifier, ArtConsent.key(identifier)))
+            db.execute("DELETE FROM settings WHERE key='current_project' AND value=?", (identifier,))
             db.execute("DELETE FROM projects WHERE id=?", (identifier,))
             self.record(db, identifier, "project_deleted")

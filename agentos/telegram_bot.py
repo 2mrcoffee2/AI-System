@@ -8,7 +8,7 @@ import os
 
 import httpx
 
-from .comfyui import ComfyUIProvider, validate_art_request
+from .comfyui import ComfyUIProvider, validate_art_content
 from .communications import CommStore
 from .conversations import History
 from .outbox import Outbox
@@ -71,11 +71,9 @@ class TelegramBot:
             db.execute("INSERT INTO telegram_updates VALUES(?,NULL,?,NULL,NULL)", (identifier, contact))
         task = None
         if command == "/imagine":
-            # Флажок в команде больше не заменяет подтверждение проекта (S17); старая форма принимается.
+            # G.4: проектное согласие снято; старый флажок --adult-fictional принимается и игнорируется.
             body = body.removeprefix("--adult-fictional ").strip()
-            from .art_consent import ArtConsent
-
-            validate_art_request(body, ArtConsent(self.store).confirmed(self.cfg.project_id))
+            validate_art_content(body)
             project = self.worker.projects.show(self.cfg.project_id) if self.cfg.project_id else None
             options = {"provider": "comfyui", "confirmed": False, "prompt": body,
                        "adult_fictional": True, "chat_id": chat,

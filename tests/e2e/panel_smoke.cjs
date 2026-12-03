@@ -30,7 +30,7 @@ const at = seconds => new Date(Date.parse(now) + seconds * 1000).toISOString();
 function world() {
   return {
     online: true, projects: true, codeStatus: 'awaiting_approval', errorType: null, comfy: true,
-    calls: [], syncApplied: false, drafts: {}, consent: {}, consentPosts: [], created: null,
+    calls: [], syncApplied: false, drafts: {}, created: null,
   };
 }
 
@@ -129,15 +129,6 @@ async function handle(route, w) {
       roles: {coder: {calls: 21, prompt_tokens: 60400, completion_tokens: 12600, model_s: 455.3}}}
       : {tasks: 0, outcomes: {}, success_rate: null, duration_median_s: null, tokens_per_task: null,
         retries_per_task: null, strategy_changes: 0, stages: {}, roles: {}});
-  }
-  if (p === '/art-consent') {
-    const key = project || route.request().postDataJSON()?.project_id || 'none';
-    if (method === 'POST' && w.failConsent) return json(route, {detail: 'Проверочный сбой'}, 503);
-    if (method === 'POST') { w.consent[key] = true; w.consentPosts.push(route.request().postDataJSON()?.project_id ?? null); }
-    if (method === 'DELETE') w.consent[key] = false;
-    return json(route, {project_id: project, confirmed: Boolean(w.consent[key]),
-      confirmed_at: w.consent[key] ? '2026-11-19T00:00:00Z' : null,
-      text: 'Персонажи в запросах изображений этого проекта — вымышленные совершеннолетние.'});
   }
   if (p === '/stacks') {
     return json(route, {default: 'python', templates: ['empty', 'node', 'unity', 'csharp', 'python'],

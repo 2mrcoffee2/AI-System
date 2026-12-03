@@ -1,7 +1,6 @@
-"""Подтверждение проекта одним чекбоксом без нативных диалогов.
-
-Поведение с клавиатуры, отправку запроса, перезагрузку, отзыв и изоляцию
-проектов проверяет браузерный смоук tests/e2e/panel_smoke.cjs.
+"""Панель без чекбокса согласия и без нативных диалогов (G.4: владелец снял
+требование проектного согласия; поведение клавиатуры и форму без локальных
+чекбоксов проверяет браузерный смоук tests/e2e/panel_smoke.cjs).
 """
 
 import re
@@ -10,7 +9,6 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from agentos.art_consent import CONSENT_TEXT
 from agentos.config import Config
 from agentos.panel import create_app
 from tests.test_art_consent import Comfy
@@ -55,7 +53,8 @@ def test_image_form_has_no_local_generation_checkboxes():
 
 
 @pytest.mark.security
-def test_consent_of_project_a_does_not_apply_to_b(tmp_path):
+def test_new_project_generates_without_any_consent_step(tmp_path):
+    """Новый проект без UI-пути к подтверждению всё равно не блокируется (G.4)."""
     cfg = Config.model_validate({"roles": {"coder": {"model": "x"}}})
     app = create_app(type("R", (), {"cfg": cfg})(), tmp_path / "data", token="t", image_providers={"comfyui": Comfy()})
     with app.state.worker.store.connection() as db:
@@ -69,14 +68,5 @@ def test_consent_of_project_a_does_not_apply_to_b(tmp_path):
         return client.post("/images/tasks", headers=HEADERS,
                            json={"provider": "comfyui", "prompt": "рыцарь", "project_id": project})
 
-    assert generate("a").status_code == 403 and generate("b").status_code == 403
-    confirmed = client.post("/art-consent", headers=HEADERS, json={"project_id": "a", "text": CONSENT_TEXT})
-    assert confirmed.status_code == 200 and confirmed.json()["confirmed_at"]
-    assert client.get("/art-consent?project_id=a", headers=HEADERS).json()["confirmed"] is True
-    assert client.get("/art-consent?project_id=b", headers=HEADERS).json()["confirmed"] is False
-    assert client.get("/art-consent", headers=HEADERS).json()["confirmed"] is False  # «без проекта» — отдельно
-    assert generate("a").status_code == 201
-    denied = generate("b")
-    assert denied.status_code == 403 and denied.json()["code"] == "consent_required"
-    assert client.delete("/art-consent?project_id=a", headers=HEADERS).json() == {"confirmed": False}
-    assert generate("a").status_code == 403
+    assert generate("a").status_code == 201 and generate("b").status_code == 201
+    assert client.get("/art-consent", headers=HEADERS).status_code == 404

@@ -12,7 +12,7 @@ import httpx
 import pytest
 from PIL import Image
 
-from agentos.comfyui import ComfyUIProvider, ImageCancelled, validate_art_request
+from agentos.comfyui import ComfyUIProvider, ImageCancelled, validate_art_content
 from agentos.config import ComfyUICfg, Config
 from agentos.panel import create_app
 from agentos.router import ChatResult
@@ -185,14 +185,12 @@ def test_endpoint_rejects_external_and_credentials(endpoint):
         ComfyUIProvider(ComfyUICfg(endpoint=endpoint))
 
 
-def test_art_policy_requires_explicit_adult_fictional_scenario():
+def test_art_policy_blocks_only_the_two_hard_cases():
     with pytest.raises(PermissionError):
-        validate_art_request("adult fictional knight", False)
-    with pytest.raises(PermissionError):
-        validate_art_request("nude underage child", True)
-    validate_art_request("adult fictional knight in a game", True)
-    validate_art_request("nude adult fictional knight in Sussex, childless", True)
-    validate_art_request("erotic adult fictional characters", True)
+        validate_art_content("nude underage child")
+    validate_art_content("adult fictional knight in a game")
+    validate_art_content("nude adult fictional knight in Sussex, childless")
+    validate_art_content("erotic adult fictional characters")
 
 
 def isolated_router(cfg, tags=None):
@@ -231,11 +229,7 @@ def test_comfy_panel_to_gallery_and_project(tmp_path):
             assert providers[0]["capabilities"]["checkpoints"] == ["test.safetensors"]
             data = {"prompt": "вымышленный взрослый рыцарь", "provider": "comfyui", "project_id": "project",
                     "adult_fictional": True, "options": {"checkpoint": "test.safetensors", "seed": 77}}
-            # S17: флажок в запросе больше не заменяет подтверждение проекта.
-            assert client.post("/images/tasks", headers=headers, json=data).status_code == 403
-            consent = client.get("/art-consent", headers=headers, params={"project_id": "project"}).json()
-            assert client.post("/art-consent", headers=headers,
-                               json={"project_id": "project", "text": consent["text"]}).status_code == 200
+            # G.4: проектное согласие не требуется, генерация проходит без него.
             response = client.post("/images/tasks", headers=headers, json=data)
             assert response.status_code == 201
             task = response.json()["id"]
@@ -266,9 +260,6 @@ def test_comfy_running_cancel_settles_queue_without_reexecution(tmp_path):
         app = create_app(isolated_router(cfg), tmp_path,
                          token="test", image_providers={"comfyui": provider})
         headers = {"Host": "localhost", "Authorization": "Bearer test"}
-        from agentos.art_consent import CONSENT_TEXT, ArtConsent
-
-        ArtConsent(app.state.worker.store).confirm(None, CONSENT_TEXT)
         with TestClient(app) as client:
             task = client.post("/images/tasks", headers=headers, json={
                 "prompt": "арт", "provider": "comfyui", "adult_fictional": True,

@@ -66,7 +66,6 @@ def test_compose_reports_local_model_unavailable(tmp_path):
     ("sdxl.safetensors", False),
 ])
 def test_queue_composes_description_and_saves_clip_graph(tmp_path, monkeypatch, checkpoint, pony):
-    from agentos.art_consent import CONSENT_TEXT, ArtConsent
     from agentos.comfyui import CYRILLIC, ComfyOptions, ComfyUIProvider
 
     description = "портрет рыцаря в доспехах, мягкий свет, масляная живопись"
@@ -80,7 +79,6 @@ def test_queue_composes_description_and_saves_clip_graph(tmp_path, monkeypatch, 
     app = create_app(router, tmp_path, token="t", image_providers={"comfyui": adapter})
     client = TestClient(app)
     worker = app.state.worker
-    ArtConsent(worker.store).confirm(None, CONSENT_TEXT)
     body = {"provider": "comfyui", "description": description, "options": {"checkpoint": checkpoint}}
     response = client.post("/images/tasks", headers=HEADERS, json=body)
     assert response.status_code == 201, response.text
