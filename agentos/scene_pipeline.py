@@ -331,7 +331,8 @@ def build_scene(requirements: SceneRequirements, router, data_dir: str | Path,
         if on_check:
             on_check("script", attempt, {"status": "ok" if status == "done" else "fail", "child_id": task_id})
         if status != "done":
-            failure = scene_failure("model", attempt, status, child_id=task_id, backend=backend)
+            failure = scene_failure("model", attempt, status, child_id=task_id, backend=backend,
+                                    description=requirements.description)
             if backend == "openscad":
                 failure = recorded_openscad_failure(Path(data_dir), failure)
             return SceneResult("agent_failed", attempt, ws.root, None, None, status, failure=failure)

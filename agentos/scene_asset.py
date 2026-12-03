@@ -124,6 +124,14 @@ _CHARACTER = re.compile(
     r"\b(?:characters?|humanoid|human|explorer|robot|android|creature|quadruped|animal|fox|wolf|ranger)\b"
     r"|персонаж|человек|робот|андроид|звер|существ|лис[ауы]|волк|четвероног", re.IGNORECASE)
 _GAME_PROP = re.compile(r"\b(?:lantern|crate|barrel|tree)\b|фонар[ьи]|ящик|бочк|дерево", re.IGNORECASE)
+# G.3: ключевые слова, по которым kind предметов определяется детерминированно, а не
+# ответом модели — иначе «oak tree» в режиме prop может прилетать как humanoid/quadruped.
+_PROP_KIND = (
+    ("tree", re.compile(r"\btrees?\b|\boaks?\b|дерев(?!янн)|дуб", re.IGNORECASE)),
+    ("lantern", re.compile(r"\blanterns?\b|фонар[ьи]", re.IGNORECASE)),
+    ("crate", re.compile(r"\bcrates?\b|ящик", re.IGNORECASE)),
+    ("barrel", re.compile(r"\bbarrels?\b|бочк", re.IGNORECASE)),
+)
 
 
 def scene_route(backend, mode, prompt, dimensions, hole_count):
@@ -181,6 +189,11 @@ def explicit_design(prompt):
         design["outfit"] = "armor"
     if match := re.search(r"boots?\s+(#[0-9a-f]{6})|(#[0-9a-f]{6})\s+boots?", text):
         design.update(boot_color=match[1] or match[2], boots=True)
+    if "kind" not in design:
+        for kind, pattern in _PROP_KIND:
+            if pattern.search(text):
+                design["kind"] = kind
+                break
     return design
 
 
@@ -235,7 +248,11 @@ def build_asset_spec(prompt, features, reference, mode, router, stage, on_observ
     if spec.kind == "unsupported":
         raise ToolError("Выбранный игровой режим не поддерживает этот тип объекта. Для произвольной сцены выберите Blender.")
     if (spec.kind in CHARACTERS) != (mode == "character") or (spec.rigged and spec.kind != "humanoid"):
-        raise ToolError("Описание выходит за пределы выбранного типа Blender. Уточните форму объекта и тип скелета.")
+        expected = "персонажа (humanoid/robot/quadruped)" if mode == "character" else "предмет (lantern/crate/barrel/tree)"
+        raise ToolError(
+            f"Описание выходит за пределы выбранного типа Blender: модель выбрала «{spec.kind}», "
+            f"а для режима «{mode}» ожидается {expected}. Уточните форму объекта и тип скелета."
+        )
     return spec, observation, router.role(role).model
 
 

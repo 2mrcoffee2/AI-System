@@ -21,6 +21,12 @@ _REASONS = {
                              "Проверьте кадрирование и освещение после контрольного рендера."),
     "review_failed": ("Сцена не прошла проверку требований.", "Уточните описание или допуски и повторите задачу."),
 }
+# G.3: OpenSCAD собирает тела из примитивов и не воспроизводит органические формы
+# (ствол, крона, корни). Если пользователь выбрал его явно для такого описания и
+# агент не справился, совет "проверьте модели" бесполезен — нужна другая подсказка.
+_ORGANIC = re.compile(
+    r"\btrees?\b|\boaks?\b|canopy|foliage|trunk|roots?|gnarled|organic"
+    r"|дерев|дуб|крон[аы]|ствол|корн|листв|органич", re.IGNORECASE)
 _STAGES = {
     "specify": ("Не удалось получить описание объекта по схеме.",
                 "Уточните тип объекта, форму и основные детали, затем повторите."),
@@ -35,7 +41,8 @@ _STAGES = {
 
 
 def scene_failure(stage: str | None, attempt: int | None, error: str,
-                  *, child_id: str | None = None, backend: str | None = None) -> dict:
+                  *, child_id: str | None = None, backend: str | None = None,
+                  description: str | None = None) -> dict:
     """Сформировать безопасную причину для истории задачи."""
     reason, next_step = _REASONS.get(error) or _STAGES.get(stage, (
         "Подробности сбоя не сохранились.", "Повторите задачу для записи диагностики."))
@@ -43,6 +50,9 @@ def scene_failure(stage: str | None, attempt: int | None, error: str,
         next_step = "Проверьте вывод компилятора OpenSCAD и исправьте model.scad."
     if stage == "specify" and error == "StructuredOutputError":
         reason, next_step = _STAGES[stage]
+    if backend == "openscad" and stage == "model" and description and _ORGANIC.search(description):
+        next_step = ("OpenSCAD собирает тела из примитивов и не воспроизводит органические формы "
+                     "(ствол, крона, корни). Выберите Blender или режим «игровой объект».")
     return {"stage": stage, "attempt": attempt, "reason": reason, "next_step": next_step,
             **({"child_id": child_id} if child_id else {})}
 

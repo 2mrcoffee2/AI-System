@@ -9,10 +9,88 @@ from agentos.router import StructuredOutputError
 from agentos.scene_asset import (
     AssetSpec,
     ReferenceObservation,
+    build_asset_spec,
+    explicit_design,
     scene_route,
     structured_scene,
 )
+from agentos.scene_diagnostics import scene_failure
 from agentos.scene_templates import PlateParameters, catalog, plate_from_dimensions
+from agentos.tools.base import ToolError
+
+OAK_PROMPT = (
+    "Stylized 3D tree model of an oak tree, mid-poly game asset, thick gnarled trunk "
+    "with exposed roots, lush canopy made of chunky rounded foliage clusters, clean "
+    "topology, smooth stylized shapes, no individual small leaves, hand-painted texture "
+    "style, isolated on a plain white background."
+)
+
+
+def _asset_fields(kind):
+    return {"name": "Объект", "kind": kind, "primary": "#4B3621", "secondary": "#2E7D32", "accent": "#1B5E20",
+            "face": "#000000", "height_m": 4.0, "build": "balanced", "head_size": 1.0, "limb_length": 1.0,
+            "style": "rounded", "pose": "neutral", "outfit": "plain", "mask": False, "boots": False,
+            "backpack": False, "antennae": 0, "ears": "round", "tail": "none", "horns": False, "rigged": False,
+            "inferred": [], "unsupported": []}
+
+
+class _BadKindRouter:
+    """Подставной роутер: всегда возвращает заданный (неверный для режима) kind."""
+
+    cfg = SimpleNamespace(roles={"fast": object()})
+
+    def __init__(self, kind):
+        self.kind = kind
+
+    def chat(self, role, messages, **kwargs):
+        return SimpleNamespace(parsed=AssetSpec.model_validate(_asset_fields(self.kind)))
+
+    def role(self, name):
+        return SimpleNamespace(model="fake-model")
+
+
+@pytest.mark.parametrize("bad_kind", ["humanoid", "quadruped", "robot"])
+def test_oak_tree_prop_keeps_tree_kind_despite_bad_model_answer(bad_kind):
+    """G.3: модель может перепутать kind (humanoid/quadruped) — дерево всё равно дерево."""
+    spec, _observation, _model = build_asset_spec(
+        OAK_PROMPT, [], None, "prop", _BadKindRouter(bad_kind), lambda *a: None)
+    assert spec.kind == "tree"
+
+
+def test_character_mode_still_relies_on_model_kind():
+    """Персонаж по-прежнему идёт по CHARACTERS (решает модель, не ключевые слова)."""
+    spec, _observation, _model = build_asset_spec(
+        "Masked human explorer in armor, a-pose", [], None, "character",
+        _BadKindRouter("humanoid"), lambda *a: None)
+    assert spec.kind == "humanoid"
+
+
+def test_mismatched_kind_error_names_model_choice_and_expectation():
+    with pytest.raises(ToolError, match=r"модель выбрала «tree».*режима «character».*персонаж"):
+        build_asset_spec("Masked human explorer", [], None, "character",
+                         _BadKindRouter("tree"), lambda *a: None)
+
+
+@pytest.mark.parametrize(("prompt", "kind"), [
+    ("Stylized 3D tree model of an oak tree, game asset", "tree"),
+    ("Дерево дуб для игровой сцены", "tree"),
+    ("A small lantern prop, game asset", "lantern"),
+    ("Деревянный ящик, игровой объект", "crate"),
+    ("Wooden barrel prop", "barrel"),
+])
+def test_explicit_design_detects_prop_kind_from_keywords(prompt, kind):
+    assert explicit_design(prompt)["kind"] == kind
+
+
+def test_openscad_organic_failure_suggests_blender_or_prop_mode():
+    failure = scene_failure("model", 1, "stuck", backend="openscad", description=OAK_PROMPT)
+    assert "Blender" in failure["next_step"] and "игровой объект" in failure["next_step"]
+    assert "проверьте модели" not in failure["next_step"].lower()
+
+
+def test_openscad_non_organic_failure_keeps_generic_message():
+    failure = scene_failure("model", 1, "stuck", backend="openscad", description="Mounting plate")
+    assert "Blender" not in failure["next_step"]
 
 
 def test_auto_respects_print_character_and_explicit_engine():
