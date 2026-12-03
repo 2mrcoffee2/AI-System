@@ -10,6 +10,7 @@ from pydantic import (
     Field,
     StringConstraints,
     ValidationError,
+    create_model,
     field_validator,
 )
 
@@ -58,6 +59,27 @@ class Cloak(Part):
     leaf_color: Color = "#718848"
 
 
+def slot_part(slot, base=Part):
+    """Передать модели отдельное перечисление допустимых ID для каждого слота."""
+    return create_model(
+        slot.title() + "Part", __base__=base,
+        id=(Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)],
+            Field(json_schema_extra={"enum": list(PART_IDS[slot])})),
+    )
+
+
+HairPart = slot_part("hair")
+HeadwearPart = slot_part("headwear")
+TorsoPart = slot_part("torso")
+CloakPart = slot_part("cloak", Cloak)
+BeltPart = slot_part("belt")
+BagPart = slot_part("bag")
+LegsPart = slot_part("legs")
+FootwearPart = slot_part("footwear")
+HandsPart = slot_part("hands")
+AccessoryPart = slot_part("accessories")
+
+
 class CharacterSheet(SlotModel):
     """Версия 2. Каждый слот принимает идентификаторы из каталога."""
 
@@ -65,16 +87,16 @@ class CharacterSheet(SlotModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)] = "Персонаж"
     body: Body = Field(default_factory=Body)
     pose: Literal["A", "T"] = "A"
-    hair: Part | None = None
-    headwear: Part | None = None
-    torso: Part = Field(default_factory=lambda: Part(id="tunic"))
-    cloak: Cloak | None = None
-    belt: Part | None = None
-    bag: Part | None = None
-    legs: Part = Field(default_factory=lambda: Part(id="trousers"))
-    footwear: Part | None = None
-    hands: Part | None = None
-    accessories: list[Part] = Field(default_factory=list, max_length=4)
+    hair: HairPart | None = None
+    headwear: HeadwearPart | None = None
+    torso: TorsoPart = Field(default_factory=lambda: TorsoPart(id="tunic"))
+    cloak: CloakPart | None = None
+    belt: BeltPart | None = None
+    bag: BagPart | None = None
+    legs: LegsPart = Field(default_factory=lambda: LegsPart(id="trousers"))
+    footwear: FootwearPart | None = None
+    hands: HandsPart | None = None
+    accessories: list[AccessoryPart] = Field(default_factory=list, max_length=4)
     seed: int = Field(default=0, ge=0, le=2**32 - 1)
     white_background: bool = True
 

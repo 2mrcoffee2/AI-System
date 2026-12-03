@@ -131,6 +131,10 @@ def prepare_kit(prompt, features, reference, router, stage, on_observation=None)
         except StructuredOutputError as error:
             if "Неизвестная часть" in error.detail:
                 raise
+            if "value_error" in error.detail:
+                error.detail += ". Допустимые части по слотам: " + "; ".join(
+                    f"{slot}: {', '.join(ids)}" for slot, ids in PART_IDS.items())
+                raise
             fallback = "Ответ малой модели не прошёл проверку CharacterSheet v2."
         except (AgentOSError, OSError, httpx.HTTPError):
             fallback = "Локальная модель недоступна."

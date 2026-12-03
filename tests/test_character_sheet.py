@@ -34,3 +34,12 @@ def test_assignment_is_validated():
     sheet = CharacterSheet()
     with pytest.raises(ValueError, match="допустим|literal_error"):
         sheet.pose = "stride"
+
+
+def test_model_schema_lists_ids_for_each_slot():
+    schema = CharacterSheet.model_json_schema()
+    torso = schema["$defs"]["TorsoPart"]
+    assert torso["properties"]["id"]["enum"] == ["tunic", "jacket", "chest_armor"]
+    assert schema["$defs"]["AccessoriesPart"]["properties"]["id"]["enum"] == [
+        "pauldron", "staff", "sword", "shield", "bow", "leaf_wreath", "backpack",
+    ]

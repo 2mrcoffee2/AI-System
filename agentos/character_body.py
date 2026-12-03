@@ -19,7 +19,8 @@ def skeleton_layout(body, pose):
     limb = body["limb_scale"]
     chibi = body["chibi"]
     hip = (.425 if chibi else .51) + .20 * (limb - 1)
-    chin = (1 - head / 3.5) if chibi else (1 - head / 6.7)
+    head_ratio = min(3.93, max(3.05, 3.5 / head)) if chibi else 6.7 / head
+    chin = 1 - 1 / head_ratio
     shoulder = chin - (.052 if chibi else .068)
     nodes = {}
     links = []
@@ -148,8 +149,8 @@ def normalize_weights(obj, rig):
     for vertex in obj.data.vertices:
         ordered = sorted(((item.group, item.weight) for item in vertex.groups if item.weight > .0001),
                          key=lambda item: item[1], reverse=True)[:4]
-        for item in list(vertex.groups):
-            groups[item.group].remove([vertex.index])
+        for old_group in [item.group for item in vertex.groups]:
+            groups[old_group].remove([vertex.index])
         if not ordered:
             def distance(group, vertex=vertex):
                 bone = rig.data.bones[group.name]
@@ -174,8 +175,9 @@ def body_metrics(obj, rig, marks, body, limits=None):
     asymmetry = max(tree.find(Vector((-v.co.x, v.co.y, v.co.z)))[2] for v in obj.data.vertices) / height
     ratio = height / (stats["bbox"]["max"][2] - marks["chin"].z)
     bends = {f"Lower{limb}.{side}": (0, math.pi / 4) for limb in ("Arm", "Leg") for side in ("L", "R")}
+    suspicious_fraction = limits.get("suspicious_fraction", .05)
     deformation = deformation_test(obj, rig, bends, stretch_limit=limits.get("stretch", 2.0),
-                                   suspicious_fraction=limits.get("suspicious_fraction", .05))
+                                   suspicious_fraction=suspicious_fraction)
     for name in bends:
         rig.pose.bones[name].rotation_euler = (0, 0, 0)
     bpy.context.view_layer.update()
@@ -187,7 +189,9 @@ def body_metrics(obj, rig, marks, body, limits=None):
         "head_ratio": min_heads <= ratio <= max_heads,
         "symmetry": asymmetry < limits.get("symmetry", .02),
         "triangle_budget": min_tri <= stats["triangles"] <= max_tri,
-        "deformation": deformation["status"] == "ok",
+        "deformation": deformation["status"] == "ok" and (
+            deformation["suspicious_vertices"] <= max(1, int(len(obj.data.vertices) * suspicious_fraction))
+        ),
     }
     return stats | {
         "height_m": round(height, 6), "heads": round(ratio, 3), "symmetry_error": round(asymmetry, 6),

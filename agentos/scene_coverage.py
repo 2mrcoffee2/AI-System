@@ -53,10 +53,22 @@ FeatureName = Annotated[str, StringConstraints(strip_whitespace=True, min_length
 Status = Literal["built", "approximated", "missing"]
 
 
+class FeatureMention(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    feature: FeatureName
+    quote: FeatureName
+
+
 class FeatureRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    features: list[FeatureName] = Field(max_length=35)
+    features: list[FeatureMention] = Field(max_length=24)
+
+
+def affirmed(text, start):
+    clause = re.split(r"[,.;\n]|\b(?:and|with|but|и|с|но)\b", text[:start], flags=re.IGNORECASE)[-1]
+    return not re.search(r"\b(?:no|without|exclude|без|никаких)\b", clause, re.IGNORECASE)
 
 
 def keyword_features(text: str) -> list[str]:
@@ -64,8 +76,7 @@ def keyword_features(text: str) -> list[str]:
     result = []
     for feature, (_, pattern) in FEATURE_RULES.items():
         for match in re.finditer(pattern, text, re.IGNORECASE):
-            clause = re.split(r"[,.;\n]|\b(?:and|with|but|и|с|но)\b", text[:match.start()], flags=re.IGNORECASE)[-1]
-            if not re.search(r"\b(?:no|without|exclude|без|никаких)\b", clause, re.IGNORECASE):
+            if affirmed(text, match.start()):
                 result.append(feature)
                 break
     if "pouch" in result and "satchel" in result and not re.search(r"shoulder bag|сум\w* через плечо", text, re.IGNORECASE):
@@ -73,27 +84,45 @@ def keyword_features(text: str) -> list[str]:
     return result
 
 
+def normalize_feature(label):
+    key = label.strip().casefold()
+    if key in FEATURE_RULES:
+        return [key]
+    return keyword_features(key.replace("_", " ")) or [label.strip()]
+
+
 def requested_features(prompt: str, features=(), router=None) -> list[str]:
-    explicit = [feature for text in features for feature in (keyword_features(text) or [text.strip()])]
+    explicit = [feature for text in features for feature in normalize_feature(text)]
     requested = keyword_features(prompt) + explicit
-    if router is not None and "fast" in router.cfg.roles:
+    role = next((name for name in ("small", "fast") if router is not None and name in router.cfg.roles), None)
+    if role is not None:
+        brief = "\n".join((prompt, *features))
         messages = [
             {"role": "system", "content": (
                 "Extract explicitly requested visible geometry, materials, pose and style from the brief. "
                 "Exclude negated details, camera instructions (except full body/background), and implied traits. "
-                "Use only these canonical feature identifiers when applicable: " + ", ".join(FEATURE_RULES)
-                + ". For a requested trait that is not in the list use a short label in the input language. "
-                "Do not duplicate a feature or split a named part into adjectives."
+                "For each item give a short feature label in the input language and quote the shortest exact "
+                "phrase from the brief that requests it. Skip terms like 3D model or game character. "
+                "Do not duplicate details. Return an empty list if none are requested."
             )},
-            {"role": "user", "content": prompt + "\n" + "\n".join(features)},
+            {"role": "user", "content": brief},
         ]
         try:
-            parsed = router.chat("fast", messages, schema=FeatureRequest, think=False, num_predict=360,
+            parsed = router.chat(role, messages, schema=FeatureRequest, think=False, num_predict=360,
                                  max_retries=0, keep_alive=0).parsed
         except (AgentOSError, OSError, httpx.HTTPError):
             parsed = None
         if isinstance(parsed, FeatureRequest):
-            requested.extend(feature for label in parsed.features for feature in (keyword_features(label) or [label]))
+            text = brief.casefold()
+            for item in parsed.features:
+                quote = item.quote.casefold()
+                if not any(affirmed(text, m.start()) for m in re.finditer(re.escape(quote), text)):
+                    continue
+                if not affirmed(quote, len(quote)):
+                    continue
+                direct = keyword_features(quote)
+                labels = normalize_feature(item.feature)
+                requested.extend(label for label in labels if not direct or label in direct)
     return list(dict.fromkeys(feature for feature in requested if feature))
 
 

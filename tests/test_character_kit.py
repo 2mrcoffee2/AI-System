@@ -21,7 +21,8 @@ class Router:
 
     def chat(self, role, messages, *, schema, **kwargs):
         if schema is FeatureRequest:
-            return SimpleNamespace(parsed=FeatureRequest(features=["forest druid", "cloak", "leaves", "tunic", "pouch"]))
+            return SimpleNamespace(parsed=FeatureRequest(features=[{"feature": "forest druid", "quote": "forest druid"},
+                                                {"feature": "cloak", "quote": "leafy cloak"}]))
         assert schema is CharacterSheet
         return SimpleNamespace(parsed=CharacterSheet(name="Druid", pose="T", torso={"id": "jacket"}))
 

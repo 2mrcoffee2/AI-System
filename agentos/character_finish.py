@@ -234,12 +234,13 @@ def deformation_test(obj, rig, bends=None, *, stretch_limit=2.0, suspicious_frac
     after_lengths = [(after[a] - after[b]).length for a, b in edges]
     stretch = [a / b if b > 1e-9 else 1.0 for a, b in zip(after_lengths, before_lengths)]
     max_stretch = max(stretch) if stretch else 1.0
-    suspicious = sum(1 for s in stretch if s > 1.5 or s < 0.5)
+    suspicious = [edge for edge, ratio in zip(edges, stretch, strict=True) if ratio > 1.5 or ratio < 0.5]
+    affected_vertices = {vertex for edge in suspicious for vertex in edge}
     reasons = []
     if max_stretch > stretch_limit:
         reasons.append(f"растяжение ребра ×{max_stretch:.2f} превышает ×{stretch_limit:g}")
-    if suspicious > max(1, int(len(edges) * suspicious_fraction)):
-        reasons.append(f"{suspicious} рёбер с подозрительным растяжением из {len(edges)}")
+    if len(suspicious) > max(1, int(len(edges) * suspicious_fraction)):
+        reasons.append(f"{len(suspicious)} рёбер с подозрительным растяжением из {len(edges)}")
     unweighted = sum(1 for v in mesh.vertices if not v.groups)
     if unweighted:
         reasons.append(f"{unweighted} вершин без весов")
@@ -250,7 +251,8 @@ def deformation_test(obj, rig, bends=None, *, stretch_limit=2.0, suspicious_frac
     else:
         status = "ok"
     return {"status": status, "reasons": reasons, "max_edge_stretch": round(max_stretch, 4),
-            "suspicious_vertices": suspicious, "unweighted_vertices": unweighted}
+            "suspicious_edges": len(suspicious), "suspicious_vertices": len(affected_vertices),
+            "unweighted_vertices": unweighted}
 
 
 def build() -> None:

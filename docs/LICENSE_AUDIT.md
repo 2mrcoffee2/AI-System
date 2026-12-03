@@ -27,7 +27,7 @@
 | faster-whisper-small (веса) | 536b0662742c | unknown | unknown | нет |
 | FFmpeg | 6.1.1-3ubuntu5 | GPL-2.0-or-later | yes | да |
 | Blender | 4.3.2+dfsg-2 | GPL-2.0-or-later | yes | да |
-| OpenSCAD | 2021.01-8 | GPL-2.0-or-later WITH CGAL-exception | yes | да |
+| OpenSCAD | 2021.01-8 | GPL-2.0-or-later | yes | да |
 | CadQuery | 2.8.0 | Apache-2.0 | yes | да |
 | trimesh | 5.2.2 | MIT | yes | да |
 | three.js three.module.min.js | r160 | MIT | yes | да |

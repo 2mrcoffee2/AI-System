@@ -1,0 +1,302 @@
+{
+  "_note": "Прогон 1. Конструктор выполняет десять персонажей. Предметы и печатные детали описаны для будущих маршрутов.",
+  "requests": [
+    {
+      "id": "forest-druid",
+      "prompt": "Stylized 3D character model of a forest druid in a leafy cloak and simple leather tunic, standing in an A-pose, full body, mid-poly game character, chunky stylized leaves, smooth unified mesh, simple pouch on belt, no small twigs or grass details, isolated on plain white background.",
+      "mode": "character",
+      "expect": [
+        "cloak",
+        "leaves",
+        "tunic",
+        "pouch"
+      ]
+    },
+    {
+      "id": "human-traveller",
+      "prompt": "Человек-путешественник в куртке, с рюкзаком и в сапогах, рост 1.8 м, mid-poly, A-поза.",
+      "mode": "character",
+      "features": [
+        "куртка",
+        "рюкзак",
+        "сапоги"
+      ]
+    },
+    {
+      "id": "armored-knight",
+      "prompt": "Low-poly knight in chest armor and a pauldron, with a sword, shield and boots, T-pose.",
+      "mode": "character",
+      "features": [
+        "armor",
+        "pauldron",
+        "sword",
+        "shield"
+      ]
+    },
+    {
+      "id": "wandering-mage",
+      "prompt": "Стройный маг в длинном плаще и капюшоне, с посохом и перчатками. A-поза, mid-poly.",
+      "mode": "character",
+      "features": [
+        "плащ",
+        "капюшон",
+        "посох",
+        "перчатки"
+      ]
+    },
+    {
+      "id": "hill-archer",
+      "prompt": "Low-poly archer with long hair, short cloak, bow, bracers and shoes, A-pose.",
+      "mode": "character",
+      "features": [
+        "long hair",
+        "short cloak",
+        "bow",
+        "bracers"
+      ]
+    },
+    {
+      "id": "chibi-hiker",
+      "prompt": "Chibi hiker with a cap, short hair, jacket, backpack and shoes, mid-poly T-pose.",
+      "mode": "character",
+      "features": [
+        "шапка",
+        "куртка",
+        "рюкзак",
+        "ботинки"
+      ]
+    },
+    {
+      "id": "clan-guardian",
+      "prompt": "Коренастый страж в килте, с поясом, сапогами и щитом, A-поза, low-poly.",
+      "mode": "character",
+      "features": [
+        "килт",
+        "пояс",
+        "сапоги",
+        "щит"
+      ]
+    },
+    {
+      "id": "spring-herbalist",
+      "prompt": "Herbalist in a tunic and skirt, with a leaf wreath and belt pouch, mid-poly A-pose.",
+      "mode": "character",
+      "features": [
+        "tunic",
+        "skirt",
+        "wreath",
+        "pouch"
+      ]
+    },
+    {
+      "id": "city-courier",
+      "prompt": "Городской курьер в куртке и брюках, с пучком волос и сумкой через плечо, T-поза, low-poly.",
+      "mode": "character",
+      "features": [
+        "куртка",
+        "брюки",
+        "пучок волос",
+        "сумка через плечо"
+      ]
+    },
+    {
+      "id": "coastal-scout",
+      "prompt": "Slender scout with a hood, short cloak, tunic, gloves and boots, low-poly A-pose.",
+      "mode": "character",
+      "features": [
+        "hood",
+        "short cloak",
+        "tunic",
+        "gloves",
+        "boots"
+      ]
+    },
+    {
+      "id": "oak-tree",
+      "prompt": "Стилизованный дуб с корнями, массивным стволом и широкой кроной.",
+      "mode": "prop"
+    },
+    {
+      "id": "iron-lantern",
+      "prompt": "Iron lantern with a handle, four glazed panels and a candle.",
+      "mode": "prop"
+    },
+    {
+      "id": "supply-crate",
+      "prompt": "Деревянный ящик с перекрёстными рейками и утопленными ручками.",
+      "mode": "prop"
+    },
+    {
+      "id": "water-barrel",
+      "prompt": "Деревянная бочка с двумя металлическими обручами и пробкой.",
+      "mode": "prop"
+    },
+    {
+      "id": "river-rock",
+      "prompt": "Low-poly river rock with a flat base and layered grey surfaces.",
+      "mode": "prop"
+    },
+    {
+      "id": "wooden-stool",
+      "prompt": "Табурет с круглым сиденьем и тремя деревянными ножками.",
+      "mode": "prop"
+    },
+    {
+      "id": "stone-well",
+      "prompt": "Stone well with a winch, bucket and timber canopy.",
+      "mode": "prop"
+    },
+    {
+      "id": "road-sign",
+      "prompt": "Деревянный дорожный указатель на стойке с двумя стрелками.",
+      "mode": "prop"
+    },
+    {
+      "id": "market-cart",
+      "prompt": "Two-wheeled market cart with plank sides and a curved handle.",
+      "mode": "prop"
+    },
+    {
+      "id": "supply-chest",
+      "prompt": "Сундук с дугообразной крышкой и двумя петлями.",
+      "mode": "prop"
+    },
+    {
+      "id": "mounting-plate",
+      "prompt": "Пластина 60×40×5 мм, два отверстия Ø4 мм с межосевым 48 мм.",
+      "mode": "print",
+      "dimensions_mm": [
+        60,
+        40,
+        5
+      ],
+      "features": [
+        "два отверстия Ø4 мм",
+        "межосевое 48 мм"
+      ]
+    },
+    {
+      "id": "shelf-bracket",
+      "prompt": "L-кронштейн 50×30×35 мм, четыре отверстия Ø5 мм и ребро 4 мм.",
+      "mode": "print",
+      "dimensions_mm": [
+        50,
+        30,
+        35
+      ],
+      "features": [
+        "4 отверстия Ø5 мм",
+        "ребро 4 мм"
+      ]
+    },
+    {
+      "id": "sensor-enclosure",
+      "prompt": "Корпус датчика 55×35×22 мм, стенка 2 мм, съёмная крышка.",
+      "mode": "print",
+      "dimensions_mm": [
+        55,
+        35,
+        22
+      ],
+      "features": [
+        "стенка 2 мм",
+        "крышка"
+      ]
+    },
+    {
+      "id": "cable-guide",
+      "prompt": "Cable guide 35 × 18 × 12 mm with a 6 mm channel and flat mounting base.",
+      "mode": "print",
+      "dimensions_mm": [
+        35,
+        18,
+        12
+      ],
+      "features": [
+        "канал 6 мм",
+        "плоское основание"
+      ]
+    },
+    {
+      "id": "shaft-spacer",
+      "prompt": "Распорная втулка Ø18 мм, отверстие Ø8 мм, высота 12 мм.",
+      "mode": "print",
+      "dimensions_mm": [
+        18,
+        18,
+        12
+      ],
+      "features": [
+        "отверстие Ø8 мм"
+      ]
+    },
+    {
+      "id": "round-flange",
+      "prompt": "Фланец Ø40 мм, четыре отверстия Ø4 мм по окружности Ø30 мм, толщина 6 мм.",
+      "mode": "print",
+      "dimensions_mm": [
+        40,
+        40,
+        6
+      ],
+      "features": [
+        "4 крепёжных отверстия",
+        "окружность Ø30 мм"
+      ]
+    },
+    {
+      "id": "strap-clamp",
+      "prompt": "Обойма для ремня 32×24×8 мм, две прорези шириной 4 мм.",
+      "mode": "print",
+      "dimensions_mm": [
+        32,
+        24,
+        8
+      ],
+      "features": [
+        "две прорези 4 мм"
+      ]
+    },
+    {
+      "id": "socket-knob",
+      "prompt": "Knob Ø32 mm, height 18 mm, with a hex socket 7 mm across flats.",
+      "mode": "print",
+      "dimensions_mm": [
+        32,
+        32,
+        18
+      ],
+      "features": [
+        "шестигранник 7 мм"
+      ]
+    },
+    {
+      "id": "leveling-foot",
+      "prompt": "Опора Ø30 мм, высота 20 мм, с глухим отверстием Ø8 мм.",
+      "mode": "print",
+      "dimensions_mm": [
+        30,
+        30,
+        20
+      ],
+      "features": [
+        "глухое отверстие",
+        "плоское основание"
+      ]
+    },
+    {
+      "id": "vacuum-adapter",
+      "prompt": "Адаптер для шланга 36→28 мм, длина 45 мм, стенка 2 мм.",
+      "mode": "print",
+      "dimensions_mm": [
+        40,
+        40,
+        45
+      ],
+      "features": [
+        "проход Ø36→28 мм",
+        "стенка 2 мм"
+      ]
+    }
+  ]
+}

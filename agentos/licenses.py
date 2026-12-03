@@ -68,7 +68,6 @@ def violation(entry: Component, profile: Profile) -> str:
         or license_id == "OFL-1.1" and entry.use == "font"
         or re.fullmatch(r"LGPL-(?:2\.0|2\.1|3\.0)-(?:only|or-later)", license_id) and entry.use == "dynamic"
         or re.fullmatch(r"(?:GPL-[123]\.0|AGPL-3\.0)-(?:only|or-later)", license_id) and entry.use == "external"
-        or license_id == "GPL-2.0-or-later WITH CGAL-exception" and entry.use == "external"
     ):
         return ""
     return "лицензия или способ использования вне профиля"
