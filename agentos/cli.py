@@ -925,8 +925,17 @@ def main(argv: list[str] | None = None) -> int:
                      help="build: все образы реестра стеков; check: отсутствие образа стека считается ошибкой")
     sbx.set_defaults(fn=cmd_sandbox)
 
+    licenses = sub.add_parser("licenses", help="аудит лицензий")
+    license_check = licenses.add_subparsers(dest="license_action", required=True).add_parser("check")
+    license_check.add_argument("--profile", choices=("commercial", "personal"), default="commercial")
+
     args = p.parse_args(argv)
     try:
+        if args.cmd == "licenses":
+            from .licenses import check
+
+            return check(args.profile)
+
         router = Router(load_config(args.config))
         return args.fn(router, args)
     except (AgentOSError, ToolError, ValueError, PermissionError, KeyError, RuntimeError) as e:
