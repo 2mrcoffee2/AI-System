@@ -200,7 +200,7 @@ def explicit_design(prompt):
     return design
 
 
-def build_asset_spec(prompt, features, reference, mode, router, stage, on_observation=None):
+def observe_reference(reference, router, stage, on_observation=None):
     observation = None
     if reference:
         encoded = base64.b64encode(reference).decode("ascii")
@@ -213,6 +213,11 @@ def build_asset_spec(prompt, features, reference, mode, router, stage, on_observ
             ReferenceObservation, stage, "describe_photo", vision=True)
         if on_observation:
             on_observation(observation)
+    return observation
+
+
+def build_asset_spec(prompt, features, reference, mode, router, stage, on_observation=None):
+    observation = observe_reference(reference, router, stage, on_observation)
     design = explicit_design(prompt)
     complex_asset = bool({"visor", "shoulder", "satchel"} & design.keys())
     role = "coder" if complex_asset and "coder" in router.cfg.roles else "fast" if "fast" in router.cfg.roles else "coder"

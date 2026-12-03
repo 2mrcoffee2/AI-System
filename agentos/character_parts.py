@@ -97,12 +97,15 @@ class Parts:
         indices = sorted({i for face in faces for i in face.vertices})
         mapping = {value: i for i, value in enumerate(indices)}
         gap = self.h * offset * scale
-        vertices = [mesh.vertices[i].co + mesh.vertices[i].normal * gap for i in indices]
+        vertices = [mesh.vertices[i].co for i in indices]
         obj = self.mesh(name, vertices, [[mapping[i] for i in f.vertices] for f in faces], material, skin=False)
         wrap = obj.modifiers.new("Посадка на тело", "SHRINKWRAP")
         wrap.target, wrap.wrap_method, wrap.wrap_mode = self.body, "NEAREST_SURFACEPOINT", "ABOVE_SURFACE"
-        wrap.offset = gap
+        wrap.offset = 0
         self.apply(obj, wrap)
+        for vertex, index in zip(obj.data.vertices, indices, strict=True):
+            vertex.co += mesh.vertices[index].normal * gap
+        obj.data.update()
         self.solidify(obj, self.h * .003)
         return obj
 

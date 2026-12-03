@@ -70,7 +70,8 @@ export function draftField(field) {
 function buildForm() {
   ui.prompt = el('textarea', {id: 'scene-prompt', maxlength: '4000', placeholder: 'Кронштейн для полки, два отверстия под винт M4'});
   ui.backend = el('select', {id: 'scene-backend'}, ...Object.entries({
-    openscad: 'OpenSCAD', blender: 'Blender', auto: 'Авто', character: 'Blender · Персонаж', prop: 'Blender · Игровой объект',
+    openscad: 'OpenSCAD', blender: 'Blender', auto: 'Авто', character: 'Blender · Персонаж · Конструктор (по слотам)',
+    'character-legacy': 'Blender · Персонаж · Старый шаблон', prop: 'Blender · Игровой объект',
   }).map(([value, text]) => el('option', {value, text})));
   ui.dims = el('input', {id: 'scene-dims', placeholder: '60 40 20', inputmode: 'decimal', autocomplete: 'off'});
   ui.features = el('textarea', {id: 'scene-features', class: 'short', placeholder: 'по одному на строку'});
@@ -88,7 +89,9 @@ function buildForm() {
       revisionOf = revisionOf === task?.id ? null : task?.id;
       if (revisionOf) {
         ui.prompt.value = task.request;
-        ui.backend.value = task.scene_status?.route?.mode || task.media_result?.backend || 'blender';
+        const mode = task.scene_status?.route?.mode;
+        ui.backend.value = mode === "character" && task.scene_status?.character_engine !== "kit"
+          ? "character-legacy" : mode || task.media_result?.backend || "blender";
         ui.backend.dispatchEvent(new Event('change', {bubbles:true}));
         focusPrompt();
       }
@@ -131,11 +134,11 @@ async function loadCaps() {
 
 function renderFormState() {
   const selectedEngine = ui.backend.value;
-  const assetMode = ['character', 'prop'].includes(selectedEngine);
+  const assetMode = ['character', 'character-legacy', 'prop'].includes(selectedEngine);
   const assetReady = caps?.asset_image && caps?.asset_model;
-  const ready = caps && !caps.error && caps.image_available && (
+  const ready = caps && !caps.error && (selectedEngine === 'character' ? caps.asset_image : caps.image_available && (
     assetMode ? assetReady : selectedEngine === 'blender' ? caps.coder && caps.critic : selectedEngine === 'auto'
-      ? caps.coder || assetReady : caps.coder);
+      ? caps.coder || assetReady : caps.coder));
   const blender = ui.backend.querySelector('[value="blender"]');
   blender.disabled = !caps?.critic;
   blender.textContent = blender.disabled ? 'Blender (требуется heavy)' : 'Blender';
@@ -148,7 +151,8 @@ function renderFormState() {
   if (ready) return;
   const reasons = !caps ? [el('p', {class: 'empty', text: 'Проверка Docker и моделей…'})]
     : caps.error ? [el('p', {class: 'empty', text: '3D недоступно: ' + caps.error})]
-      : [el('p', {text: !caps.image_available ? 'Не собран Docker-образ agentos-sandbox:3d.'
+      : [el("p", {text: selectedEngine === "character" ? "Для конструктора нужен Docker-образ agentos-sandbox:3d-assets."
+        : !caps.image_available ? "Не собран Docker-образ agentos-sandbox:3d."
         : assetMode ? 'Для GLB требуется Docker-образ agentos-sandbox:3d-assets и локальная модель fast или coder.'
         : 'Для генерации нужна роль Ollama coder, для проверки Blender — heavy.'}),
         ...fixBlock(caps.image_available ? ['ollama'] : ['image_3d', 'docker'])];
@@ -171,14 +175,15 @@ async function submit(event) {
   const project = state.projectId;
   try {
     const mode = ui.backend.value, features = ui.features.value.split('\n').map(line => line.trim()).filter(Boolean);
-    const asset = ['character', 'prop'].includes(mode) ? mode : null;
+    const asset = mode === 'character-legacy' ? 'character' : ['character', 'prop'].includes(mode) ? mode : null;
     const backend = asset ? 'blender' : mode;
     const number = input => input.value === '' ? null : Number(input.value);
     const holes = {hole_count: number(ui.holeCount), hole_diameter_mm: number(ui.holeDiameter),
       hole_tolerance_mm: number(ui.holeTolerance)};
     const reference = await readReference(ui.reference);
     if (project !== state.projectId) return;
-    const created = await postJson('/scene/tasks', {prompt, backend, asset, revision_of:revisionOf, dimensions_mm: sizes, features,
+    const created = await postJson('/scene/tasks', {prompt, backend, asset,
+      character_engine: mode === 'character-legacy' ? 'legacy' : null, revision_of:revisionOf, dimensions_mm: sizes, features,
       project_id: project, ...holes, ...reference});
     if (project === state.projectId) ui.reference.clear();
     revisionOf = null;
@@ -310,13 +315,16 @@ function renderViewer(reloadModel = false) {
   ui.view.replaceChildren(el('summary', {text:'Просмотр'}), viewSettings());
   ui.export.replaceChildren(el('summary', {text:'Экспорт'}), el('div', {class:'v3-inspector-body'},
     el('div', {class:'scene-format-list'}, ['STL','PNG','3MF','STEP','OBJ','GLB','FBX'].map(format =>
-      el('span', {class:'scene-format', dataset:{supported:String(format === 'GLB' ? hasGlb : format === 'STL' || format === 'PNG')}, text:format}))),
+      el("span", {class:"scene-format", dataset:{supported:String(format === "GLB" ? hasGlb
+        : format === "FBX" ? files.includes("model.fbx") : ["STL", "PNG"].includes(format))}, text:format}))),
     el('div', {class: 'actions'},
     el('button', {type: 'button', class: 'btn btn-outline', disabled: !hasStl,
       onclick: () => download('model.stl')}, icon('download'), 'Скачать STL'),
     ...(hasGlb ? [el('button', {type:'button', class:'btn btn-outline', text:'Скачать GLB',
       onclick:() => download('model.glb')}),
-    ...[['front.png','Вид спереди'], ['side.png','Вид сбоку'], ['pose.png','Поза'], ['scene-reference.png','Референс']].filter(([name]) => files.includes(name))
+    ...(files.includes('model.fbx') ? [el('button', {type:'button', class:'btn btn-outline', text:'Скачать FBX',
+      onclick:() => download('model.fbx')})] : []),
+    ...[['front.png','Вид спереди'], ['side.png','Вид сбоку'], ['back.png','Вид сзади'], ['pose.png','Поза'], ['scene-reference.png','Референс']].filter(([name]) => files.includes(name))
       .map(([name, label]) => el('button', {type:'button', class:'btn btn-outline', text:label,
         onclick:() => openPreview(name, label)})),
     el('button', {type:'button', class:'btn btn-outline', text:'Скачать спецификацию', onclick:() => download('scene-report.json')})] : []),
@@ -326,7 +334,7 @@ function renderViewer(reloadModel = false) {
       onclick: () => download('preview.png')}),
     el('button', {type: 'button', class: 'btn btn-primary', text: task?.media_save?.error ? 'Повторить сохранение' : 'Сохранить в Windows', disabled: !canSave,
       onclick: saveToProject})),
-    el('p', {class:'hint', text:'OpenSCAD экспортирует STL, игровой Blender — GLB и .blend.'}),
+    el('p', {class:'hint', text:'OpenSCAD экспортирует STL, игровой Blender — GLB и .blend, конструктор также FBX.'}),
     ...(task?.media_save?.error ? [el('p', {class:'hint', role:'alert', text:task.media_save.error})] : []),
     ...Object.values(task?.media_save?.paths || {}).map(path => el('p', {class:'hint mono', text:path}))));
   renderChecks();
@@ -685,7 +693,10 @@ function renderChecks() {
       (route.mode ? ' · ' + (route.mode === 'character' ? 'персонаж' : 'игровой объект') : ''));
     if (result.asset) {
       const {spec, roundtrip, reference} = result.asset;
-      row('ok', 'Провайдер', reference ? 'Blender · процедурное приближение по референсу' : 'Blender · процедурная сборка');
+      row("ok", "Провайдер", result.character_engine === "kit" ? "Blender · Конструктор (по слотам)"
+        : reference ? "Blender · Старый шаблон по референсу" : "Blender · Старый шаблон");
+      if (result.asset.validity?.status === "failed") row("warn", "Валидность сборки",
+        Object.entries(result.asset.validity.checks).filter(([, ok]) => !ok).map(([key]) => key).join(" · "));
       row('ok', 'Валидность · импорт GLB', roundtrip.animated ? roundtrip.bones + ' костей · веса и анимация'
         : roundtrip.triangles.toLocaleString('ru-RU') + ' треугольников · материалы');
       // F3.2: качество — отдельная строка: собранная и валидная модель не обязательно хорошая.
@@ -694,9 +705,11 @@ function renderChecks() {
         quality?.status === 'assessed' ? 'средняя оценка ' + quality.average + ' из 5 · ' + (quality.source || 'владелец')
           : 'не оценено · «собрана и валидна» не значит «хорошая»');
       const missing = (result.coverage || []).filter(feature => feature.status === "missing");
+      const approximate = (result.coverage || []).filter(feature => feature.status === "approximated");
+      if (approximate.length) row("warn", "Построено приближённо", approximate.map(feature => feature.feature).join(" · "));
       if (missing.length) row("warn", "Не построено", missing.map(feature => feature.feature).join(" · "));
-      if (spec.unsupported.length) row('warn', 'Не смоделировано', spec.unsupported.join(' · '));
-      const inferred = [...new Set([...(reference?.inferred || []), ...spec.inferred])];
+      if (spec.unsupported?.length) row('warn', 'Не смоделировано', spec.unsupported.join(' · '));
+      const inferred = [...new Set([...(reference?.inferred || []), ...(spec.inferred || [])])];
       if (inferred.length) row('idle', 'Допущения', inferred.join(' · '));
     }
     if (result.status === 'geometry_only') row('warn', 'Результат', 'Только геометрическая проверка');

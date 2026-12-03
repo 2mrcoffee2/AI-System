@@ -20,7 +20,7 @@ class Router:
 
 def test_structured_and_rules_union():
     requested = requested_features("Друид с плащом из листьев, туникой и сумкой на поясе", router=Router())
-    assert requested == ["cloak", "leaves", "tunic", "pouch", "belt", "кожаная фактура"]
+    assert requested == ["druid", "cloak", "leaves", "tunic", "pouch", "belt", "leather"]
     result = {row["id"]: row for row in coverage(requested, legacy_evidence({
         "kind": "humanoid", "outfit": "plain", "satchel": True,
     }))}

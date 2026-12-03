@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Annotated, Literal
 
+import httpx
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .router import AgentOSError
@@ -12,6 +13,7 @@ from .router import AgentOSError
 # Порядок задаёт стабильное отображение в отчёте. Неизвестные признаки
 # тоже сохраняются, когда их вернула модель или передали явным списком.
 FEATURE_RULES = {
+    "druid": ("друид", r"\bdruids?\b|друид\w*"),
     "cloak": ("плащ", r"\b(?:cloak|cape|mantle)s?\b|плащ\w*|накидк\w*"),
     "leaves": ("листья", r"\b(?:leafy|leaves|leaf|foliage)\b|листь\w*|листов?\w*"),
     "tunic": ("туника", r"\btunics?\b|туник\w*"),
@@ -44,6 +46,7 @@ FEATURE_RULES = {
     "white_background": ("белый фон", r"\bwhite background\b|бел\w* фон\w*"),
     "full_body": ("в полный рост", r"\bfull[- ]body\b|в полный рост"),
     "unified_mesh": ("единая сетка", r"\b(?:unified|continuous|single|seamless) mesh\b|един\w* сетк\w*"),
+    "leather": ("кожа", r"\bleather\b|кожан\w*"),
 }
 
 FeatureName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
@@ -87,7 +90,7 @@ def requested_features(prompt: str, features=(), router=None) -> list[str]:
         try:
             parsed = router.chat("fast", messages, schema=FeatureRequest, think=False, num_predict=360,
                                  max_retries=0, keep_alive=0).parsed
-        except (AgentOSError, OSError):
+        except (AgentOSError, OSError, httpx.HTTPError):
             parsed = None
         if isinstance(parsed, FeatureRequest):
             requested.extend(feature for label in parsed.features for feature in (keyword_features(label) or [label]))

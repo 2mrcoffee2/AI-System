@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field, ValidationError
 from . import stacks as stack_registry
 from .art_review import OFFLINE_WARNING, ArtReviewDenied, ArtReviewUnavailable, review
 from .bitmaps import MAX_UPLOAD, decode_bitmap
+from .character_kit import KIT_FILES, prepare_kit, render_kit
 from .comfyui import (
     CYRILLIC,
     MAX_RESULT,
@@ -86,6 +87,7 @@ EXPORT_LIMIT = 32_000_000
 ARTIFACT_TYPES = {
     "preview.png": "image/png", "image.png": "image/png", "model.stl": "application/octet-stream",
     "model.glb": "model/gltf-binary", "model.blend": "application/octet-stream",
+    "model.fbx": "application/octet-stream", "back.png": "image/png",
     "front.png": "image/png", "side.png": "image/png", "pose.png": "image/png", "scene-reference.png": "image/png",
     "scene-report.json": "application/json",
     SCAD_NAME: "application/octet-stream",
@@ -110,6 +112,7 @@ class MediaInput(BaseModel):
 class SceneInput(MediaInput):
     backend: Literal["openscad", "blender", "auto"] = "openscad"
     asset: Literal["character", "prop"] | None = None
+    character_engine: Literal["kit", "legacy"] | None = None
     revision_of: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     features: list[str] = Field(default_factory=list, max_length=25)
     dimensions_mm: tuple[float, float, float] | None = None
@@ -549,6 +552,9 @@ class PanelMedia:
             result = render_organizer(job["template"], artifacts.root.parent / "scene-work", router.cfg.sandbox, stage)
             self.event(task["id"], "scene_geometry", {"status": "ok", "attempt": 1})
             return {**self.prepare_scene_result(result, artifacts, stage, "openscad"), "route": job.get("route")}
+        kit = job.get("asset") == "character" and job.get("character_engine") == "kit"
+        if kit:
+            return self.kit_scene(task, job, reference, artifacts, stage, cancel)
         if not local_ollama(router) or not scene_image_available():
             raise RuntimeError("Требуются локальная Ollama и Docker-образ 3D")
         cfg = router.cfg.model_copy(deep=True)
@@ -572,6 +578,28 @@ class PanelMedia:
         self.event(task["id"], "scene_spec", data)
         work, report = render_asset(artifacts.root.parent / "scene-work", cfg.sandbox, stage, data, reference)
         files = [*ASSET_FILES, *(["pose.png"] if spec.rigged else [])]
+        return self.prepare_asset_result(task, job, reference, artifacts, stage, work, report, files)
+
+    def kit_scene(self, task, job, reference, artifacts, stage, cancel):
+        router = self.worker.router
+        cfg = router.cfg.model_copy(deep=True)
+        cfg.cloud.enabled = False
+        if local_ollama(router):
+            with self.worker.gpu.model_work(cancel=cancel), httpx.Client(trust_env=False) as client:
+                data = prepare_kit(task["request"], job["features"], reference, Router(cfg, client), stage,
+                                   lambda photo: self.event(task["id"], "scene_photo", {
+                                       "status": "ok", "description": photo.silhouette,
+                                       "observation": photo.model_dump(),
+                                   }))
+        elif reference:
+            raise ToolError("Для анализа референса требуется локальная Ollama и роль vision.")
+        else:
+            data = prepare_kit(task["request"], job["features"], None, None, stage)
+        self.event(task["id"], "scene_spec", data)
+        work, report = render_kit(artifacts.root.parent / "scene-work", cfg.sandbox, stage, data, reference)
+        return self.prepare_asset_result(task, job, reference, artifacts, stage, work, report, list(KIT_FILES))
+
+    def prepare_asset_result(self, task, job, reference, artifacts, stage, work, report, files):
         stage("prepare_result", 1)
         for name in files:
             with work.open_file(name, "rb") as stream:
@@ -590,11 +618,15 @@ class PanelMedia:
             with artifacts.open_file("scene-reference.png", "wb") as stream:
                 stream.write(reference)
             files.append("scene-reference.png")
-        self.event(task["id"], "scene_geometry", {"status": "ok", "attempt": 1})
+        checks = report.get("validity", {}).get("checks", {})
+        failed = [key for key, ok in checks.items() if not ok]
+        self.event(task["id"], "scene_geometry", {"status": "failed" if failed else "ok", "attempt": 1,
+                                                "detail": ", ".join(failed) if failed else ""})
         # F3.2: валидность и качество — разные поля. Сборка и импорт GLB не говорят,
         # что модель хорошая: оценку ставит набор evals/3d и владелец.
         return {"status": "done", "backend": "blender", "files": files, "attempts": 1, "asset": report,
                 "coverage": report["coverage"], "route": job.get("route"),
+                "character_engine": job.get("character_engine"),
                 "visual_review": False, "quality": quality_state()}
 
     def render_scene(self, task, job, reference, artifacts, stage, cancel, router):
@@ -827,6 +859,7 @@ class PanelMedia:
         options = json.loads(job["options"]) if job else {}
         return {"backend": options.get("backend"), "has_reference": options.get("has_reference"),
                 "route": options.get("route"), "version": version,
+                "character_engine": options.get("character_engine"),
                 **({"template": options["template"]} if "template" in options else {}),
                 **{name: self.latest(task_id, "scene_" + name)
                    for name in ("photo", "geometry", "visual", "script")}}
@@ -1020,6 +1053,11 @@ def media_routes(worker, authorize):
         requested = value.backend
         backend, mode, auto = scene_route(requested, value.asset, value.prompt, value.dimensions_mm, value.hole_count)
         route = {"requested": requested, "engine": backend, "mode": mode, "automatic": auto}
+        kit = mode == "character" and value.character_engine != "legacy"
+        if mode == "character":
+            value.character_engine = "kit" if kit else "legacy"
+        elif value.character_engine is not None:
+            raise HTTPException(422, "Движок персонажа доступен только для персонажей.")
         if (auto and not value.revision_of and backend == "openscad" and reference is None and not value.features
                 and value.min_wall_mm is None and not value.hole_diameters_mm):
             plate = plate_from_dimensions(value.prompt, value.dimensions_mm, value.hole_count, value.hole_diameter_mm)
@@ -1031,11 +1069,13 @@ def media_routes(worker, authorize):
         if mode and value.dimensions_mm:
             value.features = [*value.features, "Requested XYZ millimeters: " + str(value.dimensions_mm)]
         capabilities = await run_in_threadpool(scene_capabilities)
-        if not capabilities["image_available"]:
+        if not capabilities["image_available"] and not kit:
             raise HTTPException(503, f"Требуется локальный Docker-образ {SCENE_IMAGE}")
         if reference is not None and not capabilities["vision"]:
             raise HTTPException(503, "Для анализа референса требуется установленная локальная роль vision.")
-        if mode and (not capabilities["asset_image"] or not capabilities["asset_model"]):
+        if kit and not capabilities["asset_image"]:
+            raise HTTPException(503, f"Для конструктора требуется образ {ASSET_IMAGE}.")
+        if mode and not kit and (not capabilities["asset_image"] or not capabilities["asset_model"]):
             raise HTTPException(503, f"Для GLB требуется образ {ASSET_IMAGE} и локальная модель fast или coder.")
         if not mode and (not capabilities["coder"] or backend == "blender" and not capabilities["critic"]):
             raise HTTPException(503, "Нужны роли Ollama coder, heavy для Blender и vision для фото")
