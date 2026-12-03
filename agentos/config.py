@@ -9,6 +9,8 @@ from typing import Annotated, Literal
 import yaml
 from pydantic import BaseModel, Field, StrictInt, ValidationError, model_validator
 
+from .neural_config import Neural3DCfg
+
 
 class OllamaCfg(BaseModel):
     base_url: str = "http://localhost:11434"
@@ -211,6 +213,7 @@ class Config(BaseModel):
     projects: ProjectsCfg = Field(default_factory=ProjectsCfg)
     sandbox: SandboxCfg = Field(default_factory=SandboxCfg)
     print: PrintCfg = Field(default_factory=PrintCfg)
+    neural_3d: Neural3DCfg = Field(default_factory=Neural3DCfg)
     dependencies: DependenciesCfg = Field(default_factory=DependenciesCfg)
     comfyui: ComfyUICfg = Field(default_factory=ComfyUICfg)
     images: ImagesCfg = Field(default_factory=ImagesCfg)
@@ -280,13 +283,16 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
     data = _read_config(cfg_path)
     local_path = cfg_path.with_name("config.local.yaml")
     source = str(cfg_path)
+    local = {}
     if path is None and not os.environ.get("AGENTOS_CONFIG") and local_path.is_file():
-        data = _merge_config(data, _read_config(local_path))
+        local = _read_config(local_path)
+        data = _merge_config(data, local)
         source += f" и {local_path}"
     try:
         cfg = Config.model_validate(data)
     except ValidationError:
         raise ValueError(f"Некорректная конфигурация {source}. Проверьте типы и допустимые значения параметров.") from None
     cfg.root = cfg_path.parent
+    cfg.neural_3d.read_local_enablement(local)
     _load_dotenv(cfg.root / ".env")
     return cfg

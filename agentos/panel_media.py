@@ -40,6 +40,7 @@ from .managed_media import ManagedMedia
 from .model_versions import assign as assign_scene_version
 from .model_versions import details as scene_version
 from .model_versions import proposal as scene_name
+from .neural_3d import NEURAL_PROVIDERS
 from .paths import ProjectPathError
 from .photo_scene import describe_photo
 from .print_scene import inspect_print
@@ -1111,7 +1112,7 @@ def media_routes(worker, authorize):
 
     @routes.get("/scene/neural/status")
     def neural_scene_status():
-        return {"status": "unconfigured", "detail": "Не настроено: модель не установлена; требуется проверка лицензии"}
+        return NEURAL_PROVIDERS.status(worker.router.cfg)
 
     @routes.get("/scene/templates")
     def scene_templates(expanded: bool = False):

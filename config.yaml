@@ -147,3 +147,7 @@ print:
   min_wall_mm: 1.2
   min_detail_mm: 0.8
   overhang_angle_deg: 45
+
+# Включение адаптера допустимо в config.local.yaml после проверки весов и лицензии.
+neural_3d:
+  providers: {}
