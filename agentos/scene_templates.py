@@ -5,6 +5,7 @@ import re
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .print_templates import PRINT_DESIGNS, print_source
 from .scene_pipeline import SceneResult
 from .scene_source import SCAD_NAME, source_files
 from .scene_tools import InspectMeshArgs, RenderSceneArgs, SceneTools
@@ -59,6 +60,7 @@ VERSIONS = {
     TEMPLATE_ID: (OrganizerParameters, TEMPLATE_TITLE,
                   "Отсек должен быть не уже 10 мм. Внутренняя глубина ≥ 10 мм, полезная высота ≥ 5 мм."),
     PLATE_ID: (PlateParameters, PLATE_TITLE, "Оба отверстия идут насквозь по оси Z. Размеры указаны в миллиметрах."),
+    **{key: (item.schema, item.title, "Размеры в миллиметрах.") for key, item in PRINT_DESIGNS.items()},
 }
 
 
@@ -66,7 +68,7 @@ class TemplateChanges(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     project_id: str | None = Field(max_length=80)
-    parameters: dict[str, int] = Field(max_length=6)
+    parameters: dict[str, int | float | str] = Field(max_length=12)
 
 
 class TemplateStart(TemplateChanges):
@@ -74,9 +76,10 @@ class TemplateStart(TemplateChanges):
     template_version: int
 
 
-def catalog():
+def catalog(*, expanded=False):
     return [{"id": key, "version": TEMPLATE_VERSION, "title": title, "schema": schema.model_json_schema(),
-             "hint": hint} for key, (schema, title, hint) in VERSIONS.items()]
+             "hint": hint} for key, (schema, title, hint) in VERSIONS.items()
+            if expanded or key in {TEMPLATE_ID, PLATE_ID}]
 
 
 def supported(template):
@@ -135,6 +138,8 @@ def render_organizer(template, workspace, sandbox, stage):
     if template_id == PLATE_ID:
         assignments = "".join(f"{name} = {value};\n" for name, value in parameters.model_dump().items())
         source = ("// AgentOS mounting plate v1, mm\n" + assignments + "\n" + PLATE_V1).encode("utf-8")
+    elif template_id in PRINT_DESIGNS:
+        source = print_source(template_id, parameters)
     else:
         source = organizer_source(parameters)
     files = source_files(work.root)
@@ -146,10 +151,11 @@ def render_organizer(template, workspace, sandbox, stage):
     image = json.loads(scene.render(RenderSceneArgs(script=SCAD_NAME, backend="openscad", format="png")))["path"]
     stage("geometry", 1)
     geometry = json.loads(scene.inspect(InspectMeshArgs(path=mesh)))
-    expected = (parameters.width_mm, parameters.depth_mm, parameters.height_mm)
+    expected = ((parameters.width_mm, parameters.depth_mm, parameters.height_mm)
+                if template_id in {PLATE_ID, TEMPLATE_ID} else None)
     measured = geometry.get("extents") or []
     if (not geometry.get("watertight") or len(measured) != 3
-            or any(not abs(value - size) <= 0.01 for value, size in zip(measured, expected, strict=True))
+            or expected is not None and any(not abs(value - size) <= 0.01 for value, size in zip(measured, expected, strict=True))
             or files.read(SCAD_NAME) != source):
         raise ToolError("Геометрия шаблона или исходник не совпадают с принятой версией.")
     if template_id == PLATE_ID:

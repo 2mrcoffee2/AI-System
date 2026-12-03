@@ -1009,8 +1009,8 @@ def media_routes(worker, authorize):
         return {"id": worker.enqueue(value.prompt, "", value.project_id, kind, options, reference)}
 
     @routes.get("/scene/templates")
-    def scene_templates():
-        return catalog()
+    def scene_templates(expanded: bool = False):
+        return catalog(expanded=expanded)
 
     def enqueue_template(project_id, parameters, template_id, parent=None, *, route=None, prompt=None):
         selected_project = project(project_id)
