@@ -215,14 +215,14 @@ def build_rig(obj, bbox_height: float, width: float) -> "bpy.types.Object":
     return rig
 
 
-def deformation_test(obj, rig) -> dict:
+def deformation_test(obj, rig, bends=None, *, stretch_limit=2.0, suspicious_fraction=0.05) -> dict:
     """Согнуть локти/колени на 45°, померить максимальное растяжение рёбер (H.4)."""
     mesh = obj.data
     edges = [(e.vertices[0], e.vertices[1]) for e in mesh.edges]
     depsgraph = bpy.context.evaluated_depsgraph_get()
     before = [v.co.copy() for v in obj.evaluated_get(depsgraph).data.vertices]
     before_lengths = [(before[a] - before[b]).length for a, b in edges]
-    for bone_name, (axis, angle) in BEND_BONES.items():
+    for bone_name, (axis, angle) in (BEND_BONES if bends is None else bends).items():
         if bone_name not in rig.pose.bones:
             continue
         bone = rig.pose.bones[bone_name]
@@ -236,9 +236,9 @@ def deformation_test(obj, rig) -> dict:
     max_stretch = max(stretch) if stretch else 1.0
     suspicious = sum(1 for s in stretch if s > 1.5 or s < 0.5)
     reasons = []
-    if max_stretch > 2.0:
-        reasons.append(f"растяжение ребра ×{max_stretch:.2f} превышает ×2")
-    if suspicious > max(1, len(edges) // 20):
+    if max_stretch > stretch_limit:
+        reasons.append(f"растяжение ребра ×{max_stretch:.2f} превышает ×{stretch_limit:g}")
+    if suspicious > max(1, int(len(edges) * suspicious_fraction)):
         reasons.append(f"{suspicious} рёбер с подозрительным растяжением из {len(edges)}")
     unweighted = sum(1 for v in mesh.vertices if not v.groups)
     if unweighted:

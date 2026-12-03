@@ -291,4 +291,6 @@ def render_asset(work, sandbox, stage, data, reference_image: bytes | None = Non
     front = ws.resolve("front.png")
     if reference_image and front.is_file():
         report["fidelity"] = measure_fidelity(front, BytesIO(reference_image))
+    with ws.open_file("scene-report.json", "w") as stream:
+        json.dump(report, stream, ensure_ascii=False)
     return ws, report

@@ -582,7 +582,7 @@ class PanelMedia:
                 content = decode_bitmap(content, "image/png")
             if name == "scene-report.json":
                 # F3.2: в сам отчёт рядом с измерениями валидности кладём поле качества.
-                content = json.dumps(report_with_quality(report),
+                content = json.dumps(report_with_quality(json.loads(content)),
                                      ensure_ascii=False).encode("utf-8")
             with artifacts.open_file(name, "wb") as stream:
                 stream.write(content)
