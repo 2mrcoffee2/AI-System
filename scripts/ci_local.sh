@@ -29,4 +29,5 @@ pip install -e '.[dev]'
 pip freeze
 ruff check . --output-format=github
 pytest -q -m 'not live and not docker' -n auto
+pytest -q -m security
 python scripts/check_state.py
