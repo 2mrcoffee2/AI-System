@@ -1,8 +1,8 @@
 # Состояние Agent-OS
 
-Актуальный цикл — 3 декабря 2026, исходный HEAD `a457f80`, после цикла G.1–G.6
-HEAD `df08a57`, после цикла H.1–H.6 HEAD `d112542` (ветка
-`sprint-canonical-studio-1`).
+Актуальный цикл — 4 декабря 2026, первый прогон конструктора 3D-1
+на ветке `sprint-3d-1`. Базовый коммит `ee8796c`, журнал в
+[3D_PROGRESS.md](3D_PROGRESS.md).
 ComfyUI теперь имеет опциональный реальный API-адаптер basic-v1, проверенный
 через тестовый HTTP-сервер. Инструкция — [COMFYUI.md](COMFYUI.md).
 Полная карта потоков и дефекты — [SYSTEM_AUDIT.md](SYSTEM_AUDIT.md).
@@ -282,3 +282,16 @@ security` → 158 passed (не изменилось); `ruff check .` → без 
 `python scripts/check_state.py` → без замечаний. `integration_tests -m
 docker` (48 тестов, включая новые 2 для H.4) прогнаны в рабочей папке — все
 прошли. Всё остальное измерено в чистом клоне `/tmp/cc`.
+
+## 3D-1 · первый прогон конструктора (4 декабря 2026)
+
+| Задача | Реализовано | Протестировано | Вживую |
+|---|---|---|---|
+| R1.1. Коммерческий профиль и аудит | да | tests/test_licenses.py, CLI на локальном реестре | нет |
+| R1.2. Покрытие признаков | да | tests/test_scene_coverage.py, tests/test_scene_asset.py | нет |
+| R1.3. CharacterSheet v2 | да | tests/test_character_sheet.py | нет |
+| R1.4. Тело и скелет | да | integration_tests/test_character_body.py | нет |
+| R1.5. Библиотека частей | да | integration_tests/test_character_parts.py | нет |
+| R1.6. Сборка и маршрут | да | tests/test_character_kit.py, tests/test_panel_character_kit.py, integration_tests/test_character_kit.py | нет |
+| R1.7. Набор и оценка | да | tests/test_eval_3d_kit.py, запуск и измерения в 3D_REPORT_RUN1.md | нет |
+| R1.8. Закрытие прогона | да | scripts/check_state.py и журнал чистого клона | нет |
