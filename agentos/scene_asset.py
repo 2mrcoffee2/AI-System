@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from .fidelity import fidelity as measure_fidelity
+from .prop_sheet import prop_kind
 from .router import AgentOSError, StructuredOutputError
 from .scene_coverage import coverage, legacy_evidence, requested_features
 from .scene_tools import ASSET_IMAGE, SceneTools
@@ -126,7 +127,6 @@ _PRINT = re.compile(r"\b(?:print(?:able|ed)?|mounting plate|bracket|through.hole
 _CHARACTER = re.compile(
     r"\b(?:characters?|humanoid|human|explorer|robot|android|creature|quadruped|animal|fox|wolf|ranger)\b"
     r"|персонаж|человек|робот|андроид|звер|существ|лис[ауы]|волк|четвероног", re.IGNORECASE)
-_GAME_PROP = re.compile(r"\b(?:lantern|crate|barrel|tree)\b|фонар[ьи]|ящик|бочк|дерево", re.IGNORECASE)
 # G.3: ключевые слова, по которым kind предметов определяется детерминированно, а не
 # ответом модели — иначе «oak tree» в режиме prop может прилетать как humanoid/quadruped.
 _PROP_KIND = (
@@ -145,7 +145,7 @@ def scene_route(backend, mode, prompt, dimensions, hole_count):
     if backend != "openscad" and _CHARACTER.search(prompt):
         return "blender", "character", backend == "auto"
     if backend == "auto":
-        return "blender", "prop" if _GAME_PROP.search(prompt) else None, True
+        return "blender", "prop" if prop_kind(prompt) else None, True
     return backend, None, False
 
 

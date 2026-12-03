@@ -43,6 +43,7 @@ from .model_versions import proposal as scene_name
 from .paths import ProjectPathError
 from .photo_scene import describe_photo
 from .privacy import scan
+from .prop_scene import PROP_FILES, prepare_prop, render_prop
 from .router import AgentOSError, ModelNotInstalled, Router
 from .scene_asset import (
     ASSET_FILES,
@@ -88,6 +89,8 @@ ARTIFACT_TYPES = {
     "preview.png": "image/png", "image.png": "image/png", "model.stl": "application/octet-stream",
     "model.glb": "model/gltf-binary", "model.blend": "application/octet-stream",
     "model.fbx": "application/octet-stream", "back.png": "image/png",
+    "lod1.glb": "model/gltf-binary", "lod2.glb": "model/gltf-binary",
+    "lod1.fbx": "application/octet-stream", "lod2.fbx": "application/octet-stream",
     "front.png": "image/png", "side.png": "image/png", "pose.png": "image/png", "scene-reference.png": "image/png",
     "scene-report.json": "application/json",
     SCAD_NAME: "application/octet-stream",
@@ -113,6 +116,7 @@ class SceneInput(MediaInput):
     backend: Literal["openscad", "blender", "auto"] = "openscad"
     asset: Literal["character", "prop"] | None = None
     character_engine: Literal["kit", "legacy"] | None = None
+    prop_preset: Literal["unity", "unreal", "godot"] = "godot"
     revision_of: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     features: list[str] = Field(default_factory=list, max_length=25)
     dimensions_mm: tuple[float, float, float] | None = None
@@ -553,6 +557,8 @@ class PanelMedia:
             self.event(task["id"], "scene_geometry", {"status": "ok", "attempt": 1})
             return {**self.prepare_scene_result(result, artifacts, stage, "openscad"), "route": job.get("route")}
         kit = job.get("asset") == "character" and job.get("character_engine") == "kit"
+        if job.get("prop_catalog"):
+            return self.prop_scene(task, job, reference, artifacts, stage, cancel)
         if kit:
             return self.kit_scene(task, job, reference, artifacts, stage, cancel)
         if not local_ollama(router) or not scene_image_available():
@@ -598,6 +604,22 @@ class PanelMedia:
         self.event(task["id"], "scene_spec", data)
         work, report = render_kit(artifacts.root.parent / "scene-work", cfg.sandbox, stage, data, reference)
         return self.prepare_asset_result(task, job, reference, artifacts, stage, work, report, list(KIT_FILES))
+
+    def prop_scene(self, task, job, reference, artifacts, stage, cancel):
+        router = self.worker.router
+        cfg = router.cfg.model_copy(deep=True)
+        cfg.cloud.enabled = False
+        options = {"dimensions_mm": job.get("dimensions_mm"), "preset": job["prop_preset"], "reference": reference}
+        prompt, features = task["request"], job["features"]
+        if local_ollama(router):
+            with self.worker.gpu.model_work(cancel=cancel), httpx.Client(trust_env=False) as client:
+                data = prepare_prop(prompt, features, Router(cfg, client), stage, **options)
+        elif reference:
+            raise ToolError("Для анализа референса нужна локальная роль vision.")
+        else:
+            data = prepare_prop(prompt, features, None, stage, **options)
+        work, report = render_prop(artifacts.root.parent / "scene-work", cfg.sandbox, stage, data)
+        return self.prepare_asset_result(task, job, reference, artifacts, stage, work, report, list(PROP_FILES))
 
     def prepare_asset_result(self, task, job, reference, artifacts, stage, work, report, files):
         stage("prepare_result", 1)
@@ -1069,19 +1091,19 @@ def media_routes(worker, authorize):
         if mode and value.dimensions_mm:
             value.features = [*value.features, "Requested XYZ millimeters: " + str(value.dimensions_mm)]
         capabilities = await run_in_threadpool(scene_capabilities)
-        if not capabilities["image_available"] and not kit:
+        if not capabilities["image_available"] and not kit and mode != "prop":
             raise HTTPException(503, f"Требуется локальный Docker-образ {SCENE_IMAGE}")
         if reference is not None and not capabilities["vision"]:
             raise HTTPException(503, "Для анализа референса требуется установленная локальная роль vision.")
-        if kit and not capabilities["asset_image"]:
+        if (kit or mode == "prop") and not capabilities["asset_image"]:
             raise HTTPException(503, f"Для конструктора требуется образ {ASSET_IMAGE}.")
-        if mode and not kit and (not capabilities["asset_image"] or not capabilities["asset_model"]):
+        if mode == "character" and not kit and (not capabilities["asset_image"] or not capabilities["asset_model"]):
             raise HTTPException(503, f"Для GLB требуется образ {ASSET_IMAGE} и локальная модель fast или coder.")
         if not mode and (not capabilities["coder"] or backend == "blender" and not capabilities["critic"]):
             raise HTTPException(503, "Нужны роли Ollama coder, heavy для Blender и vision для фото")
         value.backend, value.asset = backend, mode
         options = value.model_dump(exclude={"project_id", "chat_id", "prompt", "reference", "mime"})
-        options.update(has_reference=reference is not None, route=route)
+        options.update(has_reference=reference is not None, route=route, prop_catalog=mode == "prop")
         if selected_project:
             options["windows_path"] = selected_project["windows_path"]
         return {"id": worker.enqueue(value.prompt, "", value.project_id, "scene", options, reference)}

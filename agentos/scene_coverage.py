@@ -47,6 +47,21 @@ FEATURE_RULES = {
     "full_body": ("в полный рост", r"\bfull[- ]body\b|в полный рост"),
     "unified_mesh": ("единая сетка", r"\b(?:unified|continuous|single|seamless) mesh\b|един\w* сетк\w*"),
     "leather": ("кожа", r"\bleather\b|кожан\w*"),
+    "trunk": ("ствол", r"\btrunks?\b|ствол\w*"),
+    "roots": ("корни", r"\broots?\b|корн\w*"),
+    "canopy": ("крона", r"\b(?:canopy|foliage clusters|tree crown)\b|крон\w*"),
+    "handle": ("ручка", r"\bhandles?\b|руч(?:к|ек)\w*"),
+    "panels": ("панели", r"\b(?:glazed )?panels\b|панел\w*"),
+    "candle": ("свеча", r"\bcandles?\b|свеч\w*"),
+    "braces": ("рейки", r"\b(?:cross braces|crossed slats)\b|ре[йе]к\w*"),
+    "hoops": ("обручи", r"\bhoops?\b|обруч\w*"),
+    "bung": ("пробка", r"\b(?:bung|stopper)\b|пробк\w*"),
+    "base_flat": ("плоское основание", r"\bflat (?:base|bottom)\b|плоск\w* основан\w*"),
+    "lid": ("крышка", r"\blids?\b|крышк\w*"),
+    "hinges": ("петли", r"\bhinges?\b|петл\w*"),
+    "winch": ("ворот", r"\bwinch\b|ворот\w*"),
+    "bucket": ("ведро", r"\bbucket\b|ведр\w*"),
+    "cover": ("навес", r"\b(?:roof|awning)\b|навес\w*"),
 }
 
 FeatureName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]

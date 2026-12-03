@@ -73,6 +73,10 @@ function buildForm() {
     openscad: 'OpenSCAD', blender: 'Blender', auto: 'Авто', character: 'Blender · Персонаж · Конструктор (по слотам)',
     'character-legacy': 'Blender · Персонаж · Старый шаблон', prop: 'Blender · Игровой объект',
   }).map(([value, text]) => el('option', {value, text})));
+  ui.propPreset = el("select", {id:"scene-prop-preset"}, ...["Godot", "Unity", "Unreal"].map(text =>
+    el("option", {value:text.toLowerCase(), text})));
+  ui.propPresetField = el("label", {class:"field", for:"scene-prop-preset"},
+    el("span", {text:"Пресет FBX"}), ui.propPreset);
   ui.dims = el('input', {id: 'scene-dims', placeholder: '60 40 20', inputmode: 'decimal', autocomplete: 'off'});
   ui.features = el('textarea', {id: 'scene-features', class: 'short', placeholder: 'по одному на строку'});
   ui.reference = referenceZone('scene', 'Перетащите фото-референс сюда (PNG/JPEG)');
@@ -113,7 +117,7 @@ function buildForm() {
   ui.form.append(el('form', {class: 'scene-form', 'aria-labelledby': 'scene-form-title', onsubmit: submit},
     ui.fields, el('section', {class:'card scene-form-card'}, el('h2', {class:'card-title', text:'Движок и модель'}),
       el('label', {class:'field', for:'scene-backend'}, el('span', {text:'Геометрический движок'}), ui.backend),
-      el('div', {class:'field'}, el('span', {text:'Локальная модель'}), ui.modelName), ui.notReady)));
+      el('div', {class:'field'}, el('span', {text:'Локальная модель'}), ui.modelName), ui.propPresetField, ui.notReady)));
   ui.prompt.addEventListener('keydown', event => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
       event.preventDefault();
@@ -134,11 +138,12 @@ async function loadCaps() {
 
 function renderFormState() {
   const selectedEngine = ui.backend.value;
+  ui.propPresetField.hidden = !["prop", "auto"].includes(selectedEngine);
   const assetMode = ['character', 'character-legacy', 'prop'].includes(selectedEngine);
   const assetReady = caps?.asset_image && caps?.asset_model;
-  const ready = caps && !caps.error && (selectedEngine === 'character' ? caps.asset_image : caps.image_available && (
+  const ready = caps && !caps.error && (['character', 'prop'].includes(selectedEngine) ? caps.asset_image : caps.image_available && (
     assetMode ? assetReady : selectedEngine === 'blender' ? caps.coder && caps.critic : selectedEngine === 'auto'
-      ? caps.coder || assetReady : caps.coder));
+      ? caps.coder || caps.asset_image : caps.coder));
   const blender = ui.backend.querySelector('[value="blender"]');
   blender.disabled = !caps?.critic;
   blender.textContent = blender.disabled ? 'Blender (требуется heavy)' : 'Blender';
@@ -183,7 +188,7 @@ async function submit(event) {
     const reference = await readReference(ui.reference);
     if (project !== state.projectId) return;
     const created = await postJson('/scene/tasks', {prompt, backend, asset,
-      character_engine: mode === 'character-legacy' ? 'legacy' : null, revision_of:revisionOf, dimensions_mm: sizes, features,
+      character_engine: mode === 'character-legacy' ? 'legacy' : null, prop_preset: ui.propPreset.value, revision_of:revisionOf, dimensions_mm: sizes, features,
       project_id: project, ...holes, ...reference});
     if (project === state.projectId) ui.reference.clear();
     revisionOf = null;
@@ -324,6 +329,8 @@ function renderViewer(reloadModel = false) {
       onclick:() => download('model.glb')}),
     ...(files.includes('model.fbx') ? [el('button', {type:'button', class:'btn btn-outline', text:'Скачать FBX',
       onclick:() => download('model.fbx')})] : []),
+    ...["lod1.glb","lod2.glb","lod1.fbx","lod2.fbx"].filter(name => files.includes(name)).map(name =>
+      el("button", {type:"button", class:"btn btn-outline", text:name.toUpperCase(), onclick:() => download(name)})),
     ...[['front.png','Вид спереди'], ['side.png','Вид сбоку'], ['back.png','Вид сзади'], ['pose.png','Поза'], ['scene-reference.png','Референс']].filter(([name]) => files.includes(name))
       .map(([name, label]) => el('button', {type:'button', class:'btn btn-outline', text:label,
         onclick:() => openPreview(name, label)})),
