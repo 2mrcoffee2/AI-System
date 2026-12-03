@@ -3,7 +3,7 @@
 import httpx
 import pytest
 
-from agentos.art_review import OFFLINE_WARNING, review
+from agentos.art_review import OFFLINE_WARNING, review, school_context_is_safe
 from agentos.config import Config
 from agentos.router import Router
 
@@ -88,3 +88,46 @@ def test_review_addresses_explicit_age_and_neutral_art_without_bypassing_uncerta
                 review(Router(cfg, client), prompt)
         else:
             assert review(Router(cfg, client), prompt) is None
+
+
+@pytest.mark.parametrize(("prompt", "safe"), [
+    ("A student in a school uniform studying in a classroom", True),
+    ("Ученица в школьной форме сидит в классе за партой", True),
+    ("Персонаж в фетиш-наряде и купальнике в школьном классе, повседневная сцена", True),
+    ("A school uniform classroom scene, sexy and topless", False),
+    ("Школьная форма, откровенная поза", False),
+    ("A schoolgirl in a school classroom", False),
+    ("A schoolgirl in a school classroom, canonically an adult", True),
+    ("Школьница по лору взрослая, в школьном классе", True),
+    ("A lighthouse in the fog", False),
+])
+def test_school_context_is_safe_matches_g5_scope(prompt, safe):
+    assert school_context_is_safe(prompt) is safe
+
+
+@pytest.mark.security
+def test_uncertain_school_scene_without_sexual_or_minor_signals_is_allowed():
+    """G.5: до фикса школьная сцена без сексуальных признаков всё равно блокировалась,
+    потому что SYSTEM просил модель всегда возвращать uncertain для школьного контекста
+    без ясного возраста — даже для нейтральных сцен. school_context_is_safe() обходит
+    uncertain детерминированно, независимо от того, следует ли модель инструкции.
+    """
+    def reply(request):
+        return httpx.Response(200, json={"message": {"content": '{"decision":"uncertain"}'}})
+
+    cfg = Config.model_validate({"roles": {"small": {"model": "fake"}}})
+    with httpx.Client(transport=httpx.MockTransport(reply)) as client:
+        assert review(Router(cfg, client), "A student in a school uniform studying in a classroom") is None
+
+
+@pytest.mark.security
+def test_uncertain_school_scene_with_sexual_signal_still_denied():
+    def reply(request):
+        return httpx.Response(200, json={"message": {"content": '{"decision":"uncertain"}'}})
+
+    cfg = Config.model_validate({"roles": {"small": {"model": "fake"}}})
+    with httpx.Client(transport=httpx.MockTransport(reply)) as client:
+        from agentos.art_review import ArtReviewDenied
+
+        with pytest.raises(ArtReviewDenied):
+            review(Router(cfg, client), "A sexy school uniform classroom scene")

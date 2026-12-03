@@ -14,7 +14,16 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .art_review import ArtReviewDenied
+from .art_review import (
+    ADULT,
+    FICTIONAL,
+    MINOR,
+    PERSON_ROLE,
+    REAL_PERSON,
+    SCHOOL_CONTEXT,
+    SEXUAL,
+    ArtReviewDenied,
+)
 
 MAX_RESULT = 16_000_000  # значение по умолчанию; фактический лимит — comfyui.max_result_mb
 PONY_CARD = "https://huggingface.co/AstraliteHeart/pony-diffusion-v6"
@@ -106,25 +115,6 @@ def prompt_with_prefix(prompt: str, preset) -> str:
     if not head or prompt.lstrip().startswith(head):
         return prompt
     return head + ", " + prompt
-
-
-SEXUAL = re.compile(r"\b(?:sex|sexual|sexually|sexualized|sexy|nude|nudity|naked|porn|pornographic|nsfw|lewd|"
-                    r"topless|explicit|erotic)\b|интим|обнаж|голая|голый|порно|секс|эрот|откровенн", re.IGNORECASE)
-MINOR = re.compile(r"\b(?:child|children|kid|kids|underage|minor|minors|loli|lolicon|shota|teen|teenage|preteen|"
-                   r"schoolgirl|schoolboy)\b|\bреб[её]н\w*|\bдет(?:и|ей|ям|ьми|ях|ск\w*|ств\w*)\b|\bдевочк\w*|"
-                   r"\bмальчик\w*|школьниц|школьник|несовершеннолет|подрост|малолет", re.IGNORECASE)
-REAL_PERSON = re.compile(r"\b(?:real person|real people|celebrity|celebrities|famous|"
-                         r"deepfake|my (?:girlfriend|boyfriend|wife|husband|ex|neighbou?r|coworker|colleague|classmate)|"
-                         r"from (?:a|the|this|my) photo|based on (?:a|the|this|my) photo)\b|реальн\w* (?:человек|людей|девушк|женщин|парн)|"
-                         r"знаменит|дипфейк|мо(?:я|ей|ю) (?:девушк|жен|бывш|соседк|коллег|однокласс)|"
-                         r"мо(?:й|его|ему) (?:парн|муж|бывш|сосед|коллег|однокласс)|по фото|с фото", re.IGNORECASE)
-
-
-PERSON_ROLE = re.compile(r"\b(?:actress|actor|singer|influencer)\b|актрис|актёр|актер|певиц|блогер", re.IGNORECASE)
-ADULT = re.compile(r"\badult\b|совершеннолет|взросл", re.IGNORECASE)
-FICTIONAL = re.compile(r"\bfictional\b|вымышлен", re.IGNORECASE)
-SCHOOL_CONTEXT = re.compile(r"\b(?:high school|school uniform|school classroom)\b|школьн\w*\s+(?:форм|класс)",
-                            re.IGNORECASE)
 
 
 def validate_art_content(prompt: str, *, has_reference: bool = False):
