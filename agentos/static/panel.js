@@ -735,6 +735,7 @@ function boot() {
   const work = document.getElementById('work-col');
   for (const [name, module] of Object.entries(sections)) {
     const formRoot = el('div', {class: 'form-col-inner', dataset: {section: name}});
+    if (name === 'scene') formRoot.inert = true;
     const workRoot = el('div', {class: 'work-col', dataset: {section: name}});
     workRoot.style.flex = 'none';
     form.append(formRoot); work.append(workRoot);
@@ -778,25 +779,10 @@ function boot() {
     studioHistory: openHistory,
     newStudioTask: code.newStudioTask,
     imageBatch: () => document.getElementById("image-prompt")?.form.dispatchEvent(new Event("agentos-composer-options")),
-    parametric: () => {
-      const engine = document.getElementById("scene-backend");
-      engine.value = "openscad";
-      engine.dispatchEvent(new Event("change", {bubbles:true}));
-    },
-    gameAssets: () => {
-      const engine = document.getElementById('scene-backend');
-      engine.value = 'character';
-      engine.dispatchEvent(new Event('change', {bubbles:true}));
-      scene.focusPrompt();
-    },
-    ordinaryScene: () => {
-      const engine = document.getElementById('scene-backend');
-      if (!engine.querySelector('[value="blender"]').disabled) {
-        engine.value = 'blender';
-        engine.dispatchEvent(new Event('change', {bubbles:true}));
-      }
-      scene.focusPrompt();
-    },
+    parametric: () => scene.setStudioMode("parametric"),
+    gameAssets: () => scene.setStudioMode("game"),
+    ordinaryScene: () => scene.setStudioMode("ordinary"),
+    sceneProduct: scene.productControls,
   });
 
   document.getElementById('system-summary').addEventListener('click', () => system.openSystem());

@@ -14,9 +14,10 @@ GREEN = "#52783C"
 
 
 class Prop:
-    def __init__(self, spec):
+    def __init__(self, spec, *, vary_palette=False):
         self.spec = spec
         self.rng = random.Random(spec["seed"])
+        self.shade = random.Random(spec["seed"]).uniform(.83, 1.15) if vary_palette else 1
         self.mid = spec["style"] == "mid"
         self.sides = 14 if self.mid else 8
         self.materials = {}
@@ -29,7 +30,7 @@ class Prop:
         if len(self.materials) == 4:
             raise ValueError("Превышен бюджет материалов")
         mat = bpy.data.materials.new(color)
-        rgb = [int(color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+        rgb = [min(1, int(color[i : i + 2], 16) * self.shade / 255) for i in (1, 3, 5)]
         mat.diffuse_color = (
             *[v / 12.92 if v < 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in rgb],
             1,

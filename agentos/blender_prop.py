@@ -36,8 +36,8 @@ def size(obj):
     ]
 
 
-def prepare(spec):
-    generator = Prop(spec)
+def prepare(spec, vary_palette=False):
+    generator = Prop(spec, vary_palette=vary_palette)
     getattr(generator, spec["kind"])()
     copies = list(generator.objects)
     width = max(v.co.x for obj in copies for v in obj.data.vertices) - min(
@@ -159,7 +159,7 @@ def build():
     scene = bpy.context.scene
     scene.world = bpy.data.worlds.new("Фон")
     scene.unit_settings.system = "METRIC"
-    obj, parts = prepare(spec)
+    obj, parts = prepare(spec, data.get("vary_palette", False))
     lods = [obj, decimate(obj, 1, 0.5), decimate(obj, 2, 0.25)]
     rows = []
     for model, filename, ratio in zip(

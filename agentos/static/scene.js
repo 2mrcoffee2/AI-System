@@ -17,19 +17,20 @@ let caps = null, task = null, controller = null, poll = null, viewer = null, thr
 let geometryInfo = null, stlBlob = null, selected = null;
 let selectionVersion = 0;
 let submitting = false;
-let revisionOf = null;
+let revisionOf = null, studioMode = null, candidateItems = [];
 const viewOptions = {wire:false, grid:true, spin:false, background:'studio'};
 
 export function mount(form, work) {
   ui.form = el('div', {class:'scene-editor'});
   form.append(ui.form);
   ui.viewerCard = el('section', {class: 'scene-viewport', 'aria-label': 'Просмотр модели'});
+  ui.candidates = el("section", {class:"card scene-candidates", hidden:true, "aria-label":"Галерея вариантов"});
   ui.checksCard = el('section', {class: 'card', 'aria-labelledby': 'checks-title'});
   ui.source = el('section', {class:'card scene-source'});
   ui.sourceCard = mountSceneSource(ui.source, saveBlob);
   ui.view = el('details', {class:'v3-inspector-section', open:true});
   ui.export = el('details', {class:'v3-inspector-section'});
-  work.append(ui.viewerCard, ui.source);
+  work.append(ui.viewerCard, ui.candidates, ui.source);
   document.getElementById('scene-checks').append(ui.checksCard);
   buildForm();
   ui.templates = mountSceneTemplates(ui.form, id => {
@@ -53,7 +54,7 @@ export function focusPrompt() { ui.prompt.focus(); }
 
 export function draftSelection() { return {taskId: selected}; }
 export function resetDraft() {
-  stop(); task = selected = revisionOf = null;
+  stop(); task = selected = revisionOf = null; candidateItems = [];
   ui.reference.clear(); clearModel(); renderViewer();
 }
 export function restoreDraft(value) {
@@ -71,8 +72,15 @@ function buildForm() {
   ui.prompt = el('textarea', {id: 'scene-prompt', maxlength: '4000', placeholder: 'Кронштейн для полки, два отверстия под винт M4'});
   ui.backend = el('select', {id: 'scene-backend'}, ...Object.entries({
     openscad: 'OpenSCAD', blender: 'Blender', auto: 'Авто', character: 'Blender · Персонаж · Конструктор (по слотам)',
-    'character-legacy': 'Blender · Персонаж · Старый шаблон', prop: 'Blender · Игровой объект',
+    'character-legacy': 'Blender · Персонаж · Старый шаблон', prop: 'Blender · Игровой объект · Конструктор',
+    'prop-legacy': 'Blender · Игровой объект · Старый шаблон',
   }).map(([value, text]) => el('option', {value, text})));
+  ui.style = el("select", {id:"scene-asset-style"}, el("option", {value:"low", text:"Low-poly"}),
+    el("option", {value:"mid", text:"Mid-poly"}));
+  ui.variants = el("select", {id:"scene-variants"}, ...[1,2,3,4].map(value => el("option", {value, text:value})));
+  ui.gameOptions = el("div", {class:"grid-2 scene-game-options", hidden:true},
+    el("label", {class:"field", for:"scene-asset-style"}, el("span", {text:"Стиль"}), ui.style),
+    el("label", {class:"field", for:"scene-variants"}, el("span", {text:"Количество вариантов"}), ui.variants));
   ui.propPreset = el("select", {id:"scene-prop-preset"}, ...["Godot", "Unity", "Unreal"].map(text =>
     el("option", {value:text.toLowerCase(), text})));
   ui.propPresetField = el("label", {class:"field", for:"scene-prop-preset"},
@@ -94,9 +102,12 @@ function buildForm() {
       if (revisionOf) {
         ui.prompt.value = task.request;
         const mode = task.scene_status?.route?.mode;
-        ui.backend.value = mode === "character" && task.scene_status?.character_engine !== "kit"
-          ? "character-legacy" : mode || task.media_result?.backend || "blender";
-        ui.backend.dispatchEvent(new Event('change', {bubbles:true}));
+        const info = task.scene_status || {};
+        ui.backend.value = mode === "character" && info.character_engine !== "kit" ? "character-legacy"
+          : mode === "prop" && info.prop_engine === "legacy" ? "prop-legacy"
+          : mode || task.media_result?.backend || "blender";
+        if (info.asset_style) ui.style.value = info.asset_style;
+        ui.backend.dispatchEvent(new Event("change", {bubbles:true}));
         focusPrompt();
       }
       renderViewer();
@@ -114,10 +125,11 @@ function buildForm() {
       ui.reference.node, el('label', {class: 'field', for: 'scene-features'}, el('span', {text: 'Обязательные признаки'}), ui.features)),
     el('div', {class: 'submit-row'}, ui.submit, ui.copyPrompt, ui.revise));
   ui.modelName = el('output', {class:'scene-model-name'});
-  ui.form.append(el('form', {class: 'scene-form', 'aria-labelledby': 'scene-form-title', onsubmit: submit},
+  ui.createForm = el('form', {class: 'scene-form', 'aria-labelledby': 'scene-form-title', onsubmit: submit},
     ui.fields, el('section', {class:'card scene-form-card'}, el('h2', {class:'card-title', text:'Движок и модель'}),
       el('label', {class:'field', for:'scene-backend'}, el('span', {text:'Геометрический движок'}), ui.backend),
-      el('div', {class:'field'}, el('span', {text:'Локальная модель'}), ui.modelName), ui.propPresetField, ui.notReady)));
+      el('div', {class:'field'}, el('span', {text:'Локальная модель'}), ui.modelName), ui.gameOptions, ui.propPresetField, ui.notReady));
+  ui.form.append(ui.createForm);
   ui.prompt.addEventListener('keydown', event => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
       event.preventDefault();
@@ -136,10 +148,22 @@ async function loadCaps() {
   renderChecks();
 }
 
+const GAME_ENGINES = ["character", "character-legacy", "prop", "prop-legacy"];
+
+export function setStudioMode(mode, chooseDefault = true) {
+  studioMode = mode;
+  if (chooseDefault && mode === "game" && !GAME_ENGINES.includes(ui.backend.value)) ui.backend.value = "character";
+  if (chooseDefault && mode === "ordinary" && GAME_ENGINES.includes(ui.backend.value)) ui.backend.value = "auto";
+  if (chooseDefault && mode === "parametric") ui.backend.value = "openscad";
+  renderFormState();
+}
+
 function renderFormState() {
   const selectedEngine = ui.backend.value;
   ui.propPresetField.hidden = !["prop", "auto"].includes(selectedEngine);
-  const assetMode = ['character', 'character-legacy', 'prop'].includes(selectedEngine);
+  ui.createForm.hidden = studioMode === "parametric";
+  const assetMode = GAME_ENGINES.includes(selectedEngine);
+  ui.gameOptions.hidden = !assetMode;
   const assetReady = caps?.asset_image && caps?.asset_model;
   const ready = caps && !caps.error && (['character', 'prop'].includes(selectedEngine) ? caps.asset_image : caps.image_available && (
     assetMode ? assetReady : selectedEngine === 'blender' ? caps.coder && caps.critic : selectedEngine === 'auto'
@@ -180,7 +204,7 @@ async function submit(event) {
   const project = state.projectId;
   try {
     const mode = ui.backend.value, features = ui.features.value.split('\n').map(line => line.trim()).filter(Boolean);
-    const asset = mode === 'character-legacy' ? 'character' : ['character', 'prop'].includes(mode) ? mode : null;
+    const asset = GAME_ENGINES.includes(mode) ? mode.split("-")[0] : null;
     const backend = asset ? 'blender' : mode;
     const number = input => input.value === '' ? null : Number(input.value);
     const holes = {hole_count: number(ui.holeCount), hole_diameter_mm: number(ui.holeDiameter),
@@ -188,7 +212,10 @@ async function submit(event) {
     const reference = await readReference(ui.reference);
     if (project !== state.projectId) return;
     const created = await postJson('/scene/tasks', {prompt, backend, asset,
-      character_engine: mode === 'character-legacy' ? 'legacy' : null, prop_preset: ui.propPreset.value, revision_of:revisionOf, dimensions_mm: sizes, features,
+      character_engine: mode === 'character-legacy' ? 'legacy' : null,
+      prop_engine: mode === "prop-legacy" ? "legacy" : null,
+      general: studioMode === "ordinary", asset_style: asset ? ui.style.value : null,
+      variants: asset ? Number(ui.variants.value) : 1, prop_preset: ui.propPreset.value, revision_of:revisionOf, dimensions_mm: sizes, features,
       project_id: project, ...holes, ...reference});
     if (project === state.projectId) ui.reference.clear();
     revisionOf = null;
@@ -205,7 +232,7 @@ async function submit(event) {
 function stop() { selectionVersion++; controller?.abort(); controller = null; clearInterval(poll); }
 
 async function latest() {
-  stop(); task = null; clearModel(); renderViewer();
+  stop(); task = null; candidateItems = []; clearModel(); renderViewer();
   if (!state.connected) return;
   const project = state.projectId, version = selectionVersion;
   try {
@@ -218,7 +245,7 @@ async function latest() {
 
 async function selectTask(id) {
   if (revisionOf !== id) revisionOf = null;
-  stop(); task = null; clearModel(); renderViewer();
+  stop(); task = null; candidateItems = []; clearModel(); renderViewer();
   selected = id;
   recordDraft('scene');
   const active = new AbortController();
@@ -226,16 +253,35 @@ async function selectTask(id) {
   const refresh = async () => {
     try {
       const detail = await api('/tasks/' + encodeURIComponent(id), {signal: active.signal});
-      if (controller !== active || (detail.project_id || null) !== state.projectId) return;
+      if (controller !== active || (detail.project_id || null) !== state.projectId || detail.archived) return;
       const changed = !task || task.id !== detail.id || task.status !== detail.status;
       task = detail;
       renderViewer(changed);
+      await loadCandidates(detail, active);
     } catch (error) { if (controller === active) showError(error); }
   };
   await refresh();
   if (controller !== active) return;
-  poll = setInterval(() => { if (task && ACTIVE.includes(task.status) && !document.hidden) refresh(); }, 3000);
+  poll = setInterval(() => { if (task && (ACTIVE.includes(task.status) || candidateItems.some(item => ACTIVE.includes(item.status))) && !document.hidden) refresh(); }, 3000);
   watchEvents(id, active.signal, () => refresh());
+}
+
+async function loadCandidates(detail, active) {
+  const batch = detail.scene_status?.candidate;
+  if (!batch || batch.total < 2 || !detail.project_id) return;
+  try {
+    const query = new URLSearchParams({project_id: detail.project_id});
+    const rows = await api("/scene/variants/" + encodeURIComponent(batch.group) + "?" + query, {signal:active.signal});
+    if (controller !== active || task?.id !== detail.id) return;
+    candidateItems = rows.filter(row => !row.archived);
+    ui.candidates.hidden = candidateItems.length < 2;
+    ui.candidates.replaceChildren(el("h2", {class:"card-title", text:"Варианты модели"}),
+      el("div", {class:"actions"}, candidateItems.map(row => el("button", {type:"button", class:"btn btn-outline",
+        text:"Вариант " + row.index + " · " + statusLabel(row.status), "aria-pressed":String(row.id === detail.id),
+        onclick:() => selectTask(row.id)}))));
+  } catch (error) {
+    if (controller === active) showError(error);
+  }
 }
 
 /* ---------- Просмотр ---------- */
@@ -265,6 +311,7 @@ function syncTemplate() {
 }
 
 function renderViewer(reloadModel = false) {
+  if (!task?.scene_status?.candidate || !candidateItems.length) ui.candidates.hidden = true;
   const result = task?.media_result;
   ui.copyPrompt.disabled = !task;
   ui.revise.disabled = task?.status !== 'done' || !task?.project_id || Boolean(task?.media_result?.template);
@@ -712,17 +759,13 @@ function renderChecks() {
       (route.mode ? ' · ' + (route.mode === 'character' ? 'персонаж' : 'игровой объект') : ''));
     if (result.asset) {
       const {spec, roundtrip, reference} = result.asset;
-      row("ok", "Провайдер", result.character_engine === "kit" ? "Blender · Конструктор (по слотам)"
-        : reference ? "Blender · Старый шаблон по референсу" : "Blender · Старый шаблон");
+      row("ok", "Провайдер", result.character_engine === "kit" || result.asset.provider === "blender-props"
+        ? "Blender · Конструктор" : reference ? "Blender · Старый шаблон по референсу" : "Blender · Старый шаблон");
       if (result.asset.validity?.status === "failed") row("warn", "Валидность сборки",
         Object.entries(result.asset.validity.checks).filter(([, ok]) => !ok).map(([key]) => key).join(" · "));
       row('ok', 'Валидность · импорт GLB', roundtrip.animated ? roundtrip.bones + ' костей · веса и анимация'
         : roundtrip.triangles.toLocaleString('ru-RU') + ' треугольников · материалы');
       // F3.2: качество — отдельная строка: собранная и валидная модель не обязательно хорошая.
-      const quality = result.quality;
-      row(quality?.status === 'assessed' ? 'ok' : 'idle', 'Качество',
-        quality?.status === 'assessed' ? 'средняя оценка ' + quality.average + ' из 5 · ' + (quality.source || 'владелец')
-          : 'не оценено · «собрана и валидна» не значит «хорошая»');
       const missing = (result.coverage || []).filter(feature => feature.status === "missing");
       const approximate = (result.coverage || []).filter(feature => feature.status === "approximated");
       if (approximate.length) row("warn", "Построено приближённо", approximate.map(feature => feature.feature).join(" · "));
@@ -731,6 +774,9 @@ function renderChecks() {
       const inferred = [...new Set([...(reference?.inferred || []), ...(spec.inferred || [])])];
       if (inferred.length) row('idle', 'Допущения', inferred.join(' · '));
     }
+    const quality = result.quality;
+    row(quality?.status === "assessed" ? "ok" : "idle", 'Качество',
+      quality?.status === "assessed" ? (quality.rating ?? quality.average) + " из 5 · владелец" : 'не оценено · «собрана и валидна» не значит «хорошая»');
     if (result.status === 'geometry_only') row('warn', 'Результат', 'Только геометрическая проверка');
     const failure = result.failure;
     if (failure) {
@@ -763,7 +809,8 @@ function renderChecks() {
   ui.checksCard.replaceChildren(
     el('div', {class: 'card-head'}, el('h2', {class: 'card-title', id: 'checks-title', text: 'Проверки'}),
       task ? el('span', {class: 'card-sub', text: result?.backend || progress?.backend || ''}) : null),
-    rows.length ? el('ul', {class: 'checks'}, rows) : el('p', {class: 'empty', text: 'Проверки появятся после создания модели.'}));
+    rows.length ? el('ul', {class: 'checks'}, rows) : el('p', {class: 'empty', text: 'Проверки появятся после создания модели.'}),
+    coveragePanel(result?.coverage), ownerRating(result?.quality));
   const files = result?.files || [];
   document.dispatchEvent(new CustomEvent('agentos-scene-context', {detail: task ? {
     id:task.id, status:statusLabel(task.status), backend:result?.backend || progress?.backend,
@@ -812,4 +859,90 @@ async function saveToProject() {
     if (task?.id === id) await selectTask(id);
     toast('Файлы сохранены в папку проекта Windows.');
   } catch (error) { showError(error); }
+}
+
+function coveragePanel(rows) {
+  if (!rows?.length) return null;
+  const labels = {built:"Построено", approximated:"Приближение", missing:"Не построено"};
+  return el("section", {class:"scene-coverage", "aria-label":"Покрытие признаков"},
+    el("h3", {class:"card-title", text:"Покрытие признаков"}),
+    el("ul", {class:"checks"}, rows.map(row => el("li", {dataset:{coverage:row.status}},
+      el("span", {class:"name", text:row.feature}), el("span", {class:"value", text:labels[row.status] +
+        " · " + (row.reason || row.part || "Часть отсутствует в отчёте")})))));
+}
+
+function ownerRating(quality) {
+  if (task?.status !== "done" || !task.project_id || !task.media_result) return null;
+  const origin = task.id, project = task.project_id;
+  const field = el("select", {"aria-label":"Оценка владельца", value:quality?.rating ?? ""},
+    el("option", {value:"", text:"Выберите оценку"}), ...[1,2,3,4,5].map(value => el("option", {value, text:value})));
+  const save = el("button", {type:"button", class:"btn btn-outline", text:"Сохранить оценку", disabled:!field.value,
+    onclick:async () => {
+      save.disabled = true;
+      try {
+        const rating = await postJson("/scene/tasks/" + encodeURIComponent(origin) + "/rating", {
+          project_id:project, rating:Number(field.value),
+        });
+        if (task?.id === origin && state.projectId === project) {
+          task.media_result.quality = rating;
+          renderChecks();
+          toast("Оценка сохранена");
+        }
+      } catch (error) { showError(error); }
+      finally { save.disabled = !field.value; }
+    }});
+  field.addEventListener("change", () => { save.disabled = !field.value; });
+  return el("div", {class:"actions scene-rating"}, field, save);
+}
+
+export async function productControls(project, onQueued) {
+  if (!project) return el("p", {class:"hint", text:"Выберите проект с готовыми 3D-моделями."});
+  const query = new URLSearchParams({kind:"scene", status:"done", project_id:project, limit:"50"});
+  const options = await api("/tasks?" + query);
+  if (!options.length) return el("p", {class:"hint", text:"В этом проекте пока нет готовых 3D-моделей."});
+  const model = el("select", {"aria-label":"Исходная модель"},
+    ...options.map(item => el("option", {value:item.id, text:item.request.slice(0, 160)})));
+  if (options.some(item => item.id === task?.id)) model.value = task.id;
+  const height = el("input", {type:"number", min:25, max:220, step:"any", value:80, required:true});
+  const base = el("input", {type:"number", min:1.6, max:12, step:"any", value:3, required:true});
+  const cavity = el("input", {type:"number", min:.8, max:5, step:"any", placeholder:"Сплошная фигурка"});
+  const fields = el("div", {class:"grid-2", hidden:true},
+    el("label", {class:"field"}, "Высота, мм", height),
+    el("label", {class:"field"}, "Подставка, мм", base),
+    el("label", {class:"field"}, "Стенка полости, мм", cavity));
+  const message = el("p", {class:"hint", role:"status"});
+  const submit = el("button", {type:"submit", class:"btn btn-primary", text:"Подготовить файлы", disabled:true});
+  let action, epoch = 0;
+  async function inspectSource() {
+    const request = ++epoch;
+    submit.disabled = true;
+    action = null;
+    try {
+      const detail = await api("/tasks/" + encodeURIComponent(model.value));
+      if (request !== epoch || project !== state.projectId) return;
+      const files = detail.media_result?.files || [];
+      action = files.includes("model.glb") ? "figurine" : files.includes("model.stl") ? "inspect" : null;
+      fields.hidden = action !== "figurine";
+      message.textContent = action === "figurine" ? "Фигурка с подставкой, STL, 3MF и отчёт печати."
+        : action === "inspect" ? "Анализ STL, 3MF и отчёт печати." : "У модели нет GLB или STL.";
+      submit.disabled = !action;
+    } catch (error) { if (request === epoch) message.textContent = error.message; }
+  }
+  model.addEventListener("change", inspectSource);
+  void inspectSource();
+  return el("form", {class:"scene-form-card", onsubmit:async event => {
+    event.preventDefault();
+    if (!action || submit.disabled || project !== state.projectId) return;
+    submit.disabled = true;
+    model.disabled = true;
+    try {
+      const created = await postJson("/scene/tasks/" + encodeURIComponent(model.value) + "/product", {
+        project_id:project, action,
+        ...(action === "figurine" ? {height_mm: height.valueAsNumber, base_mm: base.valueAsNumber,
+          hollow_wall_mm:cavity.value === "" ? null : cavity.valueAsNumber} : {}),
+      });
+      onQueued(created.id);
+    } catch (error) { message.textContent = error.message; }
+    finally { submit.disabled = false; model.disabled = false; }
+  }}, el("label", {class:"field"}, "Исходная модель", model), fields, message, submit);
 }

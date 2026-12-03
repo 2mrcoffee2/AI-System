@@ -153,6 +153,9 @@ class Store:
               task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
               model_id TEXT NOT NULL REFERENCES scene_models(id), version INTEGER NOT NULL,
               fingerprint TEXT NOT NULL, parent_task TEXT, UNIQUE(model_id,version))""",
+                """CREATE TABLE IF NOT EXISTS scene_ratings(
+              task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+              rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5), updated TEXT NOT NULL)""",
                 """CREATE TABLE IF NOT EXISTS managed_media(
               task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, artifact TEXT NOT NULL,
               windows_path TEXT NOT NULL, folder TEXT NOT NULL, filename TEXT NOT NULL,

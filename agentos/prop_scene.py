@@ -40,6 +40,8 @@ def prepare_prop(
     dimensions_mm=None,
     preset="godot",
     reference=None,
+    style=None,
+    seed=None,
 ):
     kind = prop_kind(prompt)
     if kind is None:
@@ -79,9 +81,15 @@ def prepare_prop(
             interpreter = router.role("fast").model
         except (AgentOSError, OSError, httpx.HTTPError):
             pass
-    spec = PropSheet(**params.model_dump(), kind=kind, preset=preset)
+    overrides = {"kind": kind, "preset": preset}
+    if style is not None:
+        overrides["style"] = style
+    if seed is not None:
+        overrides["seed"] = seed
+    spec = PropSheet(**(params.model_dump() | overrides))
     return {
         "provider": "blender-props",
+        "vary_palette": seed is not None,
         "spec": spec.model_dump(),
         "prompt": prompt,
         "reference": observation.model_dump() if observation else None,

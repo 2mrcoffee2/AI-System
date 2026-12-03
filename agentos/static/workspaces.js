@@ -27,10 +27,6 @@ const imageTools = {
   'Удаление фона':'Требуется адаптер сегментации.',
   'Текстуры':'Требуется workflow карт материалов.',
 };
-const sceneTools = {
-  'Нейро-генерация 3D':'Требуется отдельный адаптер нейрогенерации.',
-  'Подготовка товара':'Нужен профиль проверки и упаковки товара.',
-};
 const tabsByScreen = {
   video, research:{
     "Новое исследование":"Отдельный API исследований пока не подключён. Поиск доступен инструментам агента в задачах кода.",
@@ -260,7 +256,7 @@ function drawTools(key, hooks) {
       if (requested !== mediaVersion || project !== state.projectId) return;
       const tiles = tasks.map(task => card(task.model_version?.title
           ? task.model_version.title + ' · v' + task.model_version.version : archived ? 'Модель из истории' : 'Модель',
-        archived ? note(task.request) : action(task.request, () => openTask(task)),
+        archived ? note(task.request) : action(task.request, () => { activate(2); openTask(task); }),
         project ? action(archived ? 'Восстановить версию' : 'В корзину', async () => {
           const params = new URLSearchParams({project_id:project, archived:!archived});
           try {
@@ -274,35 +270,77 @@ function drawTools(key, hooks) {
       if (requested === mediaVersion && project === state.projectId) showPane(card(title, note(error.message)));
     }
   }
+  async function neuralPane() {
+    const request = ++mediaVersion;
+    showPane(card("Нейро-генерация 3D", note("Проверка настройки…")));
+    try {
+      const status = await api("/scene/neural/status");
+      if (request === mediaVersion) showPane(card("Нейро-генерация 3D", note(status.detail)));
+    } catch (error) {
+      if (request === mediaVersion) showPane(card("Нейро-генерация 3D", note(error.message)));
+    }
+  }
+  async function productPane() {
+    const project = state.projectId, request = ++mediaVersion;
+    showPane(card("Подготовка товара", note("Загрузка моделей…")));
+    try {
+      const controls = await hooks.sceneProduct(project, id => {
+        if (request !== mediaVersion || project !== state.projectId) return;
+        activate(2);
+        openTask({id, kind:"scene", project_id:project});
+      });
+      if (request === mediaVersion && project === state.projectId) showPane(card("Подготовка товара", controls));
+    } catch (error) {
+      if (request === mediaVersion) showPane(card("Подготовка товара", note(error.message)));
+    }
+  }
   const tabs = key === 'scene' ? [
     ['Параметрика', hooks.parametric],
     ['Игровые ассеты', hooks.gameAssets],
     ['Обычные модели', hooks.ordinaryScene],
-    ['Нейро-генерация 3D', () => unavailable('Нейро-генерация 3D', sceneTools['Нейро-генерация 3D'])],
-    ['Подготовка товара', () => unavailable('Подготовка товара', sceneTools['Подготовка товара'])],
+    ['Нейро-генерация 3D', neuralPane],
+    ['Подготовка товара', productPane],
     ['Галерея', () => sceneGallery()],
     ['Корзина', () => sceneGallery(true)],
   ] : [['Text-to-Image', hooks.imageForm],
     ...Object.entries(imageTools).map(([label, reason]) => [label, () => unavailable(label, reason)]),
     ['Пакетные задачи', hooks.imageBatch], ['Галерея', hooks.gallery], ['Корзина', hooks.trash, 'Корзина изображений']];
-  const engineTab = engine => ({blender:2, character:1, prop:1})[engine] || 0;
-  const initial = key === 'scene' ? engineTab($('scene-backend').value) : 0;
-  const buttons = tabs.map(([label, run, ariaLabel], index) =>
-    el('button', {type:'button', class:'v3-tab', text:label, 'aria-label':ariaLabel, 'aria-pressed':String(index === initial), onclick:() => {
-      mediaVersion++;
-      mediaPane.hidden = true;
-      delete $('main').dataset[key + 'Pane'];
-      buttons.forEach(button => button.setAttribute('aria-pressed', String(button.textContent === label)));
-      run();
-    }}));
-  if (key === 'scene') {
+  const engineTab = engine => ["character", "character-legacy", "prop", "prop-legacy"].includes(engine) ? 1
+    : engine === "openscad" ? 0 : 2;
+  const sceneKey = "agentos-v3-scene-tab-" + (state.projectId || "none");
+  const saved = key === "scene" ? sessionStorage.getItem(sceneKey) : null;
+  const preferred = saved === null || !state.connected ? -1 : tabs.findIndex(([label]) => label === saved);
+  let selected = preferred >= 0 ? preferred : key === "scene" ? engineTab($("scene-backend").value) : 0;
+  const buttons = tabs.map(([label, , ariaLabel], index) =>
+    el("button", {type:"button", class:"v3-tab", text:label, "aria-label":ariaLabel,
+      "aria-pressed":String(index === selected), onclick:() => activate(index)}));
+  function highlight(index) {
+    selected = index;
+    buttons.forEach((button, number) => button.setAttribute("aria-pressed", String(number === index)));
+  }
+  function activate(index) {
+    mediaVersion++;
+    mediaPane.hidden = true;
+    delete $("main").dataset[key + "Pane"];
+    highlight(index);
+    if (key === "scene") sessionStorage.setItem(sceneKey, tabs[index][0]);
+    tabs[index][1]();
+  }
+  if (key === "scene") {
     sceneTabsSignal?.abort();
     sceneTabsSignal = new AbortController();
-    $('scene-backend').addEventListener('change', event => {
-      buttons.forEach((button, index) => button.setAttribute('aria-pressed', String(index === engineTab(event.target.value))));
+    $("scene-backend").addEventListener("change", event => {
+      if (!mediaPane.hidden) return;
+      const mapped = engineTab(event.target.value);
+      if (mapped === 1 || selected === 1) {
+        const index = mapped === 1 ? 1 : 2;
+        highlight(index);
+        sessionStorage.setItem(sceneKey, tabs[index][0]);
+      }
     }, {signal:sceneTabsSignal.signal});
   }
-  tools.append(el('nav', {class:'v3-tabs', 'aria-label':'Вкладки'}, buttons));
+  tools.append(el("nav", {class:"v3-tabs", "aria-label":"Вкладки"}, buttons));
+  if (preferred >= 0) activate(preferred);
 }
 
 let sceneTabsSignal;

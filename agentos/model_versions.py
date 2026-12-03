@@ -49,7 +49,8 @@ def proposal(router, prompt):
 
 
 def reserve(db, task_id, project, prompt, options, reference):
-    inputs = {key:value for key,value in options.items() if key not in {"route", "revision_of", "windows_path", "template"}}
+    inputs = {key:value for key,value in options.items() if key not in {"route", "revision_of", "windows_path", "template",
+                 "candidate_group", "candidate_index", "candidate_total", "asset_seed"}}
     if "template" in options:
         inputs["template"] = {key:value for key,value in options["template"].items() if key != "parent_task_id"}
     digest = hashlib.sha256(json.dumps([" ".join(unicodedata.normalize("NFC", prompt).split()),

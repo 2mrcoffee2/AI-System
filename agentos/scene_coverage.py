@@ -146,7 +146,10 @@ def coverage(requested, evidence: dict[str, tuple[Status, str]]) -> list[dict]:
     for feature in requested:
         label = FEATURE_RULES.get(feature, (feature, ""))[0]
         status, part = evidence.get(feature, ("missing", ""))
-        rows.append({"id": feature, "feature": label, "status": status, "part": part or None})
+        reason = {"built": "Построенная часть: " + part if part else "Признак подтверждён отчётом",
+                  "approximated": "Приближение частью: " + part if part else "Геометрическое приближение",
+                  "missing": "В отчёте сборки нет соответствующей части"}[status]
+        rows.append({"id": feature, "feature": label, "status": status, "part": part or None, "reason": reason})
     return rows
 
 

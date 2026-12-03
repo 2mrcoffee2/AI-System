@@ -16,7 +16,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from PIL import Image
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, StrictInt, ValidationError
 
 from . import stacks as stack_registry
 from .art_review import OFFLINE_WARNING, ArtReviewDenied, ArtReviewUnavailable, review
@@ -69,6 +69,15 @@ from .scene_pipeline import (
     unavailable_checks,
 )
 from .scene_source import SCAD_NAME, legacy_scad, source_files
+from .scene_studio import (
+    ProductRequest,
+    candidate,
+    candidate_jobs,
+    owner_quality,
+    prepare_product,
+    variant_rows,
+    vary_legacy,
+)
 from .scene_templates import (
     PLATE_ID,
     TEMPLATE_VERSION,
@@ -119,6 +128,10 @@ class SceneInput(MediaInput):
     backend: Literal["openscad", "blender", "auto"] = "openscad"
     asset: Literal["character", "prop"] | None = None
     character_engine: Literal["kit", "legacy"] | None = None
+    prop_engine: Literal["catalog", "legacy"] | None = None
+    asset_style: Literal["low", "mid"] | None = None
+    variants: StrictInt = Field(default=1, ge=1, le=4)
+    general: bool = False
     prop_preset: Literal["unity", "unreal", "godot"] = "godot"
     revision_of: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     features: list[str] = Field(default_factory=list, max_length=25)
@@ -129,6 +142,11 @@ class SceneInput(MediaInput):
     hole_tolerance_mm: float | None = Field(default=None, ge=0, le=1000)
     hole_diameters_mm: list[float] = Field(default_factory=list, max_length=50)
     min_wall_mm: float | None = Field(default=None, gt=0, le=1000)
+
+
+class SceneRating(BaseModel):
+    project_id: str = Field(min_length=1, max_length=80)
+    rating: StrictInt = Field(ge=1, le=5)
 
 
 class ImageInput(MediaInput):
@@ -518,7 +536,7 @@ class PanelMedia:
                 failure = scene_failure(latest.get("stage"), latest.get("attempt"), type(error).__name__)
                 if safe_detail:
                     failure["reason"] += " " + safe_detail + "."
-                if job.get("asset") and isinstance(error, ToolError):
+                if (job.get("asset") or job.get("product_source")) and isinstance(error, ToolError):
                     failure["reason"] = str(error)
                 self.event(task_id, "error", {"type": type(error).__name__})
                 result = {"status": "failed", "backend": job["backend"], "files": [],
@@ -555,6 +573,15 @@ class PanelMedia:
 
     def scene(self, task, job, reference, artifacts, stage, cancel):
         router = self.worker.router
+        if product := job.get("product_source"):
+            origin = self.worker.store.task(product)
+            if origin["project_id"] != task["project_id"] or origin["kind"] != "scene" or origin["status"] != "done":
+                raise ToolError("Исходная модель недоступна в этом проекте.")
+            settings = ProductRequest.model_validate(job["product_settings"])
+            artifact = "model.glb" if settings.action == "figurine" else "model.stl"
+            self.artifact(product, artifact)
+            source = self.read_artifact(product, artifact, EXPORT_LIMIT)
+            return prepare_product(artifacts, source, settings.action, settings, router.cfg, stage)
         if "template" in job:
             result = render_organizer(job["template"], artifacts.root.parent / "scene-work", router.cfg.sandbox, stage)
             self.event(task["id"], "scene_geometry", {"status": "ok", "attempt": 1})
@@ -588,6 +615,7 @@ class PanelMedia:
                 lambda photo: self.event(task["id"], "scene_photo", {
                     "status": "ok", "description": photo.silhouette, "observation": photo.model_dump()}))
             requested = requested_features(task["request"], job["features"], routed)
+        spec = vary_legacy(spec, job, task["request"])
         data = {"spec": spec.model_dump(), "prompt": task["request"], "features": job["features"], "provider": "blender-procedural",
                 "interpreter": model, "reference": observation.model_dump() if observation else None,
                 "requested_features": requested,
@@ -612,6 +640,12 @@ class PanelMedia:
             raise ToolError("Для анализа референса требуется локальная Ollama и роль vision.")
         else:
             data = prepare_kit(task["request"], job["features"], None, None, stage)
+        if job.get("asset_style"):
+            data["spec"]["body"]["style"] = job["asset_style"]
+        if (seed := job.get("asset_seed")) is not None:
+            data["spec"]["seed"] = seed
+            if not re.search(r"head|limb|голов|пропорц", task["request"], re.IGNORECASE):
+                data["spec"]["body"]["head_scale"] = .96 + (seed % 13) / 100
         self.event(task["id"], "scene_spec", data)
         work, report = render_kit(artifacts.root.parent / "scene-work", cfg.sandbox, stage, data, reference)
         return self.prepare_asset_result(task, job, reference, artifacts, stage, work, report, list(KIT_FILES))
@@ -621,6 +655,7 @@ class PanelMedia:
         cfg = router.cfg.model_copy(deep=True)
         cfg.cloud.enabled = False
         options = {"dimensions_mm": job.get("dimensions_mm"), "preset": job["prop_preset"], "reference": reference}
+        options.update(style=job.get("asset_style"), seed=job.get("asset_seed"))
         prompt, features = task["request"], job["features"]
         if local_ollama(router):
             with self.worker.gpu.model_work(cancel=cancel), httpx.Client(trust_env=False) as client:
@@ -754,7 +789,9 @@ class PanelMedia:
             if task["project_id"] is not None:
                 url += "?" + urlencode({"project_id": task["project_id"]})
             source = {"status": "available", "name": "model.blend", "download_url": url}
-        return {**result, "files": files, "source": source}
+        with self.worker.store.connection() as db:
+            rated = owner_quality(db, task["id"])
+        return {**result, "files": files, "source": source, **({"quality": rated} if rated else {})}
 
     @staticmethod
     def completed_openscad(task, result) -> bool:
@@ -893,6 +930,8 @@ class PanelMedia:
         return {"backend": options.get("backend"), "has_reference": options.get("has_reference"),
                 "route": options.get("route"), "version": version,
                 "character_engine": options.get("character_engine"),
+                "prop_engine": options.get("prop_engine"), "asset_style": options.get("asset_style"),
+                "candidate": candidate(options),
                 **({"template": options["template"]} if "template" in options else {}),
                 **{name: self.latest(task_id, "scene_" + name)
                    for name in ("photo", "geometry", "visual", "script")}}
@@ -1019,6 +1058,61 @@ def media_routes(worker, authorize):
             options["windows_path"] = windows_path
         return {"id": worker.enqueue(value.prompt, "", value.project_id, kind, options, reference)}
 
+    def project_scene(task_id, project_id):
+        project(project_id)
+        try:
+            scene_task = worker.store.task(task_id)
+        except KeyError as error:
+            raise HTTPException(404, "Сцена проекта не найдена.") from error
+        if (scene_task["project_id"] != project_id or scene_task["kind"] != "scene"
+                or scene_task["status"] != "done" or scene_task["archived"]):
+            raise HTTPException(404, "Готовая сцена проекта не найдена.")
+        return scene_task
+
+    @routes.get("/scene/variants/{group}")
+    def scene_variants(group: str, project_id: str):
+        project(project_id)
+        if not re.fullmatch(r"[a-f0-9]{32}", group):
+            raise HTTPException(404, "Группа вариантов не найдена.")
+        with worker.store.connection() as db:
+            rows = variant_rows(db, project_id, group)
+        if not rows:
+            raise HTTPException(404, "Группа вариантов не найдена.")
+        return rows
+
+    @routes.post("/scene/tasks/{task_id}/rating")
+    def rate_scene(task_id: str, value: SceneRating):
+        project_scene(task_id, value.project_id)
+        with worker.store.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM tasks WHERE id=? AND project_id=? AND archived=0 AND status='done'",
+                              (task_id, value.project_id)).fetchone():
+                raise HTTPException(404, "Готовая сцена проекта не найдена.")
+            db.execute("INSERT INTO scene_ratings VALUES(?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) "
+                       "ON CONFLICT(task_id) DO UPDATE SET rating=excluded.rating,updated=excluded.updated",
+                       (task_id, value.rating))
+            return owner_quality(db, task_id)
+
+    @routes.post("/scene/tasks/{task_id}/product", status_code=201)
+    def start_product(task_id: str, value: ProductRequest):
+        origin = project_scene(task_id, value.project_id)
+        selected = project(value.project_id)
+        artifact = "model.glb" if value.action == "figurine" else "model.stl"
+        try:
+            media.artifact(task_id, artifact)
+        except KeyError as error:
+            raise HTTPException(422, "У исходной задачи нет подходящего экспорта.") from error
+        image = ASSET_IMAGE if value.action == "figurine" else SCENE_IMAGE
+        if not docker_image_available(image) or not scene_image_available():
+            raise HTTPException(503, "Требуются локальные образы для обработки 3D.")
+        options = {"backend": "openscad", "product_source": task_id, "product_settings": value.model_dump(),
+                   "windows_path": selected["windows_path"], "revision_of": task_id}
+        return {"id": worker.enqueue("Подготовка товара · " + origin["request"], "", value.project_id, "scene", options)}
+
+    @routes.get("/scene/neural/status")
+    def neural_scene_status():
+        return {"status": "unconfigured", "detail": "Не настроено: модель не установлена; требуется проверка лицензии"}
+
     @routes.get("/scene/templates")
     def scene_templates(expanded: bool = False):
         return catalog(expanded=expanded)
@@ -1085,13 +1179,22 @@ def media_routes(worker, authorize):
             raise HTTPException(422, "Игровые модели требуют Blender.")
         requested = value.backend
         backend, mode, auto = scene_route(requested, value.asset, value.prompt, value.dimensions_mm, value.hole_count)
+        if value.general and not value.asset and requested != "auto":
+            backend, mode, auto = requested, None, False
+        catalog_prop = mode == "prop" and value.prop_engine != "legacy"
+        if mode == "prop":
+            value.prop_engine = "catalog" if catalog_prop else "legacy"
+        elif value.prop_engine is not None:
+            raise HTTPException(422, "Движок предметов доступен для игровых объектов.")
+        if value.variants > 1 and mode is None:
+            raise HTTPException(422, "Варианты доступны для игровых ассетов.")
         route = {"requested": requested, "engine": backend, "mode": mode, "automatic": auto}
         kit = mode == "character" and value.character_engine != "legacy"
         if mode == "character":
             value.character_engine = "kit" if kit else "legacy"
         elif value.character_engine is not None:
             raise HTTPException(422, "Движок персонажа доступен только для персонажей.")
-        if (auto and not value.revision_of and backend == "openscad" and reference is None and not value.features
+        if (auto and value.variants == 1 and not value.revision_of and backend == "openscad" and reference is None and not value.features
                 and value.min_wall_mm is None and not value.hole_diameters_mm):
             plate = plate_from_dimensions(value.prompt, value.dimensions_mm, value.hole_count, value.hole_diameter_mm)
             if plate:
@@ -1102,21 +1205,25 @@ def media_routes(worker, authorize):
         if mode and value.dimensions_mm:
             value.features = [*value.features, "Requested XYZ millimeters: " + str(value.dimensions_mm)]
         capabilities = await run_in_threadpool(scene_capabilities)
-        if not capabilities["image_available"] and not kit and mode != "prop":
+        if not capabilities["image_available"] and not kit and not catalog_prop:
             raise HTTPException(503, f"Требуется локальный Docker-образ {SCENE_IMAGE}")
         if reference is not None and not capabilities["vision"]:
             raise HTTPException(503, "Для анализа референса требуется установленная локальная роль vision.")
-        if (kit or mode == "prop") and not capabilities["asset_image"]:
+        if (kit or catalog_prop) and not capabilities["asset_image"]:
             raise HTTPException(503, f"Для конструктора требуется образ {ASSET_IMAGE}.")
-        if mode == "character" and not kit and (not capabilities["asset_image"] or not capabilities["asset_model"]):
+        if mode and not (kit or catalog_prop) and (not capabilities["asset_image"] or not capabilities["asset_model"]):
             raise HTTPException(503, f"Для GLB требуется образ {ASSET_IMAGE} и локальная модель fast или coder.")
         if not mode and (not capabilities["coder"] or backend == "blender" and not capabilities["critic"]):
             raise HTTPException(503, "Нужны роли Ollama coder, heavy для Blender и vision для фото")
         value.backend, value.asset = backend, mode
         options = value.model_dump(exclude={"project_id", "chat_id", "prompt", "reference", "mime"})
-        options.update(has_reference=reference is not None, route=route, prop_catalog=mode == "prop")
+        options.update(has_reference=reference is not None, route=route, prop_catalog=catalog_prop)
         if selected_project:
             options["windows_path"] = selected_project["windows_path"]
+        if mode and (value.variants > 1 or value.asset_style):
+            ids = worker.enqueue_many(value.project_id, "scene",
+                                      candidate_jobs(value.prompt, options, reference, value.variants))
+            return {"id": ids[0], "ids": ids}
         return {"id": worker.enqueue(value.prompt, "", value.project_id, "scene", options, reference)}
 
     @routes.post("/images/compose")
@@ -1274,6 +1381,11 @@ def media_routes(worker, authorize):
                 if task["kind"] == "scene" and (task["project_id"] != project_id or task["archived"]):
                     raise KeyError(name)
                 content = media.read_artifact(task_id, name, EXPORT_LIMIT)
+                if task["kind"] == "scene" and name == "scene-report.json":
+                    with worker.store.connection() as db:
+                        rated = owner_quality(db, task_id)
+                    if rated:
+                        content = json.dumps({**json.loads(content), "quality": rated}, ensure_ascii=False).encode()
         except (KeyError, OSError, ToolError, ProjectPathError) as error:
             raise HTTPException(404, "Файл результата недоступен") from error
         if len(content) > EXPORT_LIMIT:
