@@ -21,6 +21,8 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, create_model
 
 from .character_kit import KIT_FILES, prepare_kit, render_kit
+from .eval_print import render_print_request
+from .prop_scene import PROP_FILES, prepare_prop, render_prop
 from .router import StructuredOutputError
 from .scene_asset import (
     ASSET_FILES,
@@ -32,6 +34,7 @@ from .scene_asset import (
 )
 from .scene_pipeline import vision_available
 from .scene_tools import ASSET_IMAGE
+from .tools.workspace import Workspace
 
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{2,39}$")]
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=400)]
@@ -63,6 +66,8 @@ class Eval3DRequest(BaseModel):
     # Набор запросов менять нельзя — это только возможность для будущих запросов.
     reference: str | None = None
     dimensions_mm: tuple[float, float, float] | None = None
+    template_id: str | None = None
+    template_parameters: dict[str, int | float | str] = Field(default_factory=dict)
 
 
 def quality_score_model() -> type[BaseModel]:
@@ -104,18 +109,27 @@ def load_requests(path: str | Path) -> list[Eval3DRequest]:
     return requests
 
 
+def runs_on(request, path):
+    if path == "run2":
+        return request.mode in {"prop", "print"}
+    return request.mode != "print" and (path != "kit" or request.mode == "character")
+
+
 def dry_run(requests: list[Eval3DRequest], *, image: str = ASSET_IMAGE, vision: bool = False, path="legacy") -> list[str]:
     """План прогона без модели и Docker: что будет собрано и чем оценено."""
     lines = [(f"запросов={len(requests)} образ={image} виды={', '.join(VIEW_NAMES)} "
               f"критериев={len(CRITERION_KEYS)} оценка vision={'да' if vision else 'нет'}")]
     for request in requests:
-        if request.mode == "print" or path == "kit" and request.mode != "character":
+        if not runs_on(request, path):
             lines.append(f"{request.id}: режим={request.mode}, запланировано, без запуска")
             continue
+        count = {"character": len(KIT_FILES), "prop": len(PROP_FILES), "print": 8}[request.mode]
+        if path == "legacy":
+            count = len(ASSET_FILES) + 1
         lines.append(f"{request.id}: режим={request.mode} признаков={len(request.features)} "
-                     f"ожиданий={len(request.expect)} файлов={len(KIT_FILES) if path == 'kit' else len(ASSET_FILES) + 1} "
+                     f"ожиданий={len(request.expect)} файлов={count} "
                      f"запрос={request.prompt!r}")
-    rendered = sum(request.mode != "print" and (path != "kit" or request.mode == "character") for request in requests)
+    rendered = sum(runs_on(request, path) for request in requests)
     lines.append(f"итог: {SHEET_NAME} — {rendered} строк × {len(VIEWS)} вида, и {TABLE_NAME}")
     return lines
 
@@ -158,6 +172,8 @@ def score_row(request: Eval3DRequest, *, status: str, views: dict | None = None,
                          "unsupported": (report.get("spec") or {}).get("unsupported")},
             "quality": quality_state(owner, source="owner"),
             "coverage": report.get("coverage"), "interpreter": report.get("interpreter"),
+            "lods": report.get("lods"), "print": report.get("print"),
+            "template": report.get("template"), "shells": report.get("shells"),
             "interpreter_fallback": report.get("interpreter_fallback"),
             "vision": vision, "vision_average": vision_value(vision),
             # H.5: подсказка рядом с vision_average и оценкой владельца, не замена им.
@@ -312,16 +328,25 @@ def score_with_vision(row: dict, request: Eval3DRequest, router, root: str | Pat
 
 def render_request(request: Eval3DRequest, out_dir: str | Path, work_dir: str | Path,
                    router, sandbox, stage=lambda *args: None, requests_root: str | Path | None = None,
-                   *, path="legacy") -> dict:
+                   *, path="legacy", printer=None) -> dict:
     """Собрать одну модель существующим путём и сложить четыре вида в out_dir/<id>/.
 
     requests_root — папка, относительно которой лежит request.reference (H.5, фото для fidelity).
     """
     reference_image = None
     if request.reference:
-        reference_image = (Path(requests_root or ".") / request.reference).read_bytes()
+        with Workspace(requests_root or ".").open_file(request.reference, "rb") as stream:
+            reference_image = stream.read()
     work_path = Path(work_dir) / request.id
-    if path == "kit":
+    if path == "run2" and request.mode == "print":
+        work, report = render_print_request(request, work_path, sandbox, stage, printer)
+        observation = None
+    elif path == "run2" and request.mode == "prop":
+        data = prepare_prop(request.prompt, request.features, router, stage,
+                            dimensions_mm=request.dimensions_mm, reference=reference_image)
+        work, report = render_prop(work_path, sandbox, stage, data)
+        observation = data["reference"]
+    elif path == "kit":
         if request.mode != "character":
             raise ValueError("Конструктор собирает только персонажей")
         try:

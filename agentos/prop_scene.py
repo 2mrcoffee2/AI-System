@@ -1,6 +1,7 @@
 """Локальный подбор параметров и изолированная сборка игрового предмета."""
 
 import json
+import re
 from pathlib import Path
 
 import httpx
@@ -68,15 +69,13 @@ def prepare_prop(
                 router, "fast", messages, PropParameters, stage, "specify"
             )
             updates = proposed.model_dump(exclude_unset=True)
-            # Габариты, стиль, вариант дерева и seed берутся из явного выбора или правил.
-            if not dimensions_mm and reference:
-                params = params.model_copy(
-                    update={
-                        k: v
-                        for k, v in updates.items()
-                        if k in {"width_m", "depth_m", "height_m"}
-                    }
-                )
+            # Явный размер и выбранные правилами стиль, вариант и seed сохраняются.
+            if not dimensions_mm and not re.search(r"\d", prompt):
+                selected = {k: v for k, v in updates.items()
+                            if k in {"width_m", "depth_m", "height_m"} and .5 <= v / getattr(params, k) <= 2}
+                if "count" in updates:
+                    selected["count"] = updates["count"]
+                params = params.model_copy(update=selected)
             interpreter = router.role("fast").model
         except (AgentOSError, OSError, httpx.HTTPError):
             pass
@@ -108,6 +107,11 @@ def render_prop(work, sandbox, stage, data):
     with ws.open_file("scene-report.json") as stream:
         report = report_with_quality(json.load(stream))
     evidence = {feature: ("built", feature) for feature in report["parts"]}
+    evidence[report["spec"]["style"] + "_poly"] = ("built", "style")
+    if "canopy" in report["parts"]:
+        evidence["leaves"] = ("approximated", "canopy")
+    elif "cover" in report["parts"]:
+        evidence["canopy"] = ("built", "cover")
     report["coverage"] = coverage(data["requested_features"], evidence)
     with ws.open_file("scene-report.json", "w") as stream:
         json.dump(report, stream, ensure_ascii=False)

@@ -1,7 +1,7 @@
 # Состояние Agent-OS
 
-Актуальный цикл — 4 декабря 2026, первый прогон конструктора 3D-1
-на ветке `sprint-3d-1`. Базовый коммит `ee8796c`, журнал в
+Актуальный цикл — 4 декабря 2026, второй прогон 3D-1 на ветке
+`sprint-3d-1`. Базовый коммит прогона `782a2b8`, журнал в
 [3D_PROGRESS.md](3D_PROGRESS.md).
 ComfyUI теперь имеет опциональный реальный API-адаптер basic-v1, проверенный
 через тестовый HTTP-сервер. Инструкция — [COMFYUI.md](COMFYUI.md).
@@ -295,3 +295,13 @@ docker` (48 тестов, включая новые 2 для H.4) прогнан
 | R1.6. Сборка и маршрут | да | tests/test_character_kit.py, tests/test_panel_character_kit.py, integration_tests/test_character_kit.py | нет |
 | R1.7. Набор и оценка | да | tests/test_eval_3d_kit.py, запуск и измерения в 3D_REPORT_RUN1.md | нет |
 | R1.8. Закрытие прогона | да | scripts/check_state.py и журнал чистого клона | нет |
+
+## 3D-1 · игровые предметы и печать, 4 декабря 2026
+
+| Задача | Реализовано | Протестировано | Вживую |
+|---|---|---|---|
+| R2.1. Игровые предметы и экспорт | да | tests/test_prop_scene.py, integration_tests/test_prop_scene.py | нет |
+| R2.2. Шаблоны OpenSCAD | да | tests/test_print_templates.py, integration_tests/test_print_templates.py | нет |
+| R2.3. Анализатор и 3MF | да | tests/test_print_scene.py, integration_tests/test_print_scene.py | нет |
+| R2.4. Печатная фигурка | частично | tests/test_figurine.py, integration_tests/test_figurine.py; полый mid-poly отклонён | нет |
+| R2.5. Оценка и закрытие | да | tests/test_eval_3d_run2.py, 20 сборок, журнал чистого клона | нет |

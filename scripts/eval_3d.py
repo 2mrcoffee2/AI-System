@@ -31,6 +31,7 @@ from agentos.eval_3d import (
     load_requests,
     render_request,
     rescore,
+    runs_on,
     score_row,
     score_with_vision,
     table,
@@ -42,6 +43,7 @@ from agentos.tools.base import ToolError
 
 REQUESTS = ROOT / "evals" / "3d" / "requests.json"
 KIT_REQUESTS = ROOT / "evals" / "3d" / "run1.json"
+RUN2_REQUESTS = ROOT / "evals" / "3d" / "run2.json"
 
 
 def build_router():
@@ -58,7 +60,7 @@ def build_router():
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Набор качества 3D-персонажей")
     parser.add_argument("--requests", help="файл набора запросов")
-    parser.add_argument("--path", choices=("legacy", "kit"), default="legacy", help="движок оценки")
+    parser.add_argument("--path", choices=("legacy", "kit", "run2"), default="legacy", help="движок оценки")
     parser.add_argument("--out", default=str(ROOT / "runs" / "3d-quality"), help="папка отчёта")
     parser.add_argument("--only", nargs="*", help="только эти идентификаторы запросов")
     parser.add_argument("--dry-run", action="store_true", help="план без Ollama и Docker")
@@ -73,7 +75,8 @@ def main(argv=None) -> int:
         print("средняя оценка владельца:", data["average"], "· строк без оценки:", len(data["owner_pending"]))
         return 0
 
-    source = Path(args.requests) if args.requests else KIT_REQUESTS if args.path == "kit" else REQUESTS
+    defaults = {"legacy": REQUESTS, "kit": KIT_REQUESTS, "run2": RUN2_REQUESTS}
+    source = Path(args.requests) if args.requests else defaults[args.path]
     requests = load_requests(source)
     if args.only:
         requests = [item for item in requests if item.id in set(args.only)]
@@ -103,13 +106,13 @@ def main(argv=None) -> int:
         print("Визуальная модель недоступна или отключена: оценку vision не ставим")
     rows = []
     for request in requests:
-        if request.mode == "print" or args.path == "kit" and request.mode != "character":
+        if not runs_on(request, args.path):
             rows.append(score_row(request, status="planned", error="Маршрут запланирован."))
             continue
         print("—", request.id, flush=True)
         try:
-            built = render_request(request, out, out / "work", router, cfg.sandbox,
-                                   requests_root=source.parent, path=args.path)
+            built = render_request(request, out, out / "work", None if args.path == "run2" else router, cfg.sandbox,
+                                   requests_root=source.parent, path=args.path, printer=cfg.print)
         except (AgentOSError, ToolError, OSError, ValueError, httpx.HTTPError) as error:
             print("   не собрано:", error)
             rows.append(score_row(request, status="failed", error=str(error)))
