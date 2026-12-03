@@ -141,3 +141,9 @@ unity:
 workspace_root: workspace  # рабочие папки задач внутри проекта
 
 audit_log: logs/cloud_audit.jsonl
+
+print:
+  volume_mm: [200, 200, 200]
+  min_wall_mm: 1.2
+  min_detail_mm: 0.8
+  overhang_angle_deg: 45

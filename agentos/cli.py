@@ -635,6 +635,15 @@ def cmd_scene(router, args) -> int:
     return 0 if result.status == "done" else 1
 
 
+def cmd_print_inspect(router, args) -> int:
+    """Проанализировать STL и сохранить 3MF в рабочей папке."""
+    from .print_scene import inspect_print
+
+    report = inspect_print(args.workspace, args.stl, router.cfg.sandbox, router.cfg.print, export=args.export)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return int(report["print"]["status"] != "passed")
+
+
 def cmd_video(router, args) -> int:
     """Выполнить пакет из не более чем трёх видеозаданий последовательно."""
     from .video_pipeline import run_batch
@@ -829,6 +838,13 @@ def main(argv: list[str] | None = None) -> int:
     scene.add_argument("--feature", action="append")
     scene.add_argument("--dimensions", type=float, nargs=3, metavar=("X", "Y", "Z"))
     scene.set_defaults(fn=cmd_scene)
+
+    print_cmd = sub.add_parser("print", help="анализ STL для печати и экспорт 3MF")
+    print_inspect = print_cmd.add_subparsers(dest="print_action", required=True).add_parser("inspect")
+    print_inspect.add_argument("stl", help="путь внутри рабочей папки")
+    print_inspect.add_argument("--workspace", required=True)
+    print_inspect.add_argument("--export", default="model.3mf")
+    print_inspect.set_defaults(fn=cmd_print_inspect)
 
     video = sub.add_parser("video", help="пакет видеозаданий: клипы, озвучка, субтитры, сборка")
     video_sub = video.add_subparsers(dest="video_action", required=True)

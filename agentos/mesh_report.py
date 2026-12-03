@@ -198,7 +198,10 @@ def wall_thickness(mesh, normals_sign):
 
 
 def report(path):
-    mesh = trimesh.load(path, force="mesh")
+    return report_mesh(trimesh.load(path, force="mesh"))
+
+
+def report_mesh(mesh):
     faces = np.asarray(mesh.faces)
     data = {"bbox": mesh.bounds.tolist(), "extents": mesh.extents.tolist(), "faces": len(faces)}
     checks = {}

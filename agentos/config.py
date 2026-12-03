@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import yaml
 from pydantic import BaseModel, Field, StrictInt, ValidationError, model_validator
@@ -193,6 +193,16 @@ class StatusCfg(BaseModel):
     ttl_s: float = Field(default=60, gt=0, le=600)
 
 
+PrintLength = Annotated[float, Field(gt=0, le=5000)]
+
+
+class PrintCfg(BaseModel):
+    volume_mm: tuple[PrintLength, PrintLength, PrintLength] = (200, 200, 200)
+    min_wall_mm: float = Field(default=1.2, gt=0, le=100)
+    min_detail_mm: float = Field(default=.8, gt=0, le=100)
+    overhang_angle_deg: float = Field(default=45, gt=0, lt=90)
+
+
 class Config(BaseModel):
     status: StatusCfg = Field(default_factory=StatusCfg)
     ollama: OllamaCfg = Field(default_factory=OllamaCfg)
@@ -200,6 +210,7 @@ class Config(BaseModel):
     cloud: CloudCfg = Field(default_factory=CloudCfg)
     projects: ProjectsCfg = Field(default_factory=ProjectsCfg)
     sandbox: SandboxCfg = Field(default_factory=SandboxCfg)
+    print: PrintCfg = Field(default_factory=PrintCfg)
     dependencies: DependenciesCfg = Field(default_factory=DependenciesCfg)
     comfyui: ComfyUICfg = Field(default_factory=ComfyUICfg)
     images: ImagesCfg = Field(default_factory=ImagesCfg)

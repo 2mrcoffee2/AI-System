@@ -42,6 +42,8 @@ from .model_versions import details as scene_version
 from .model_versions import proposal as scene_name
 from .paths import ProjectPathError
 from .photo_scene import describe_photo
+from .print_scene import inspect_print
+from .print_templates import PRINT_DESIGNS
 from .privacy import scan
 from .prop_scene import PROP_FILES, prepare_prop, render_prop
 from .router import AgentOSError, ModelNotInstalled, Router
@@ -93,6 +95,7 @@ ARTIFACT_TYPES = {
     "lod1.fbx": "application/octet-stream", "lod2.fbx": "application/octet-stream",
     "front.png": "image/png", "side.png": "image/png", "pose.png": "image/png", "scene-reference.png": "image/png",
     "scene-report.json": "application/json",
+    "print-report.json": "application/json", "model.3mf": "application/octet-stream",
     SCAD_NAME: "application/octet-stream",
 }
 # T19.10: параметры, которые подставляются из истории (seed — нет: история даёт новый кадр).
@@ -555,7 +558,15 @@ class PanelMedia:
         if "template" in job:
             result = render_organizer(job["template"], artifacts.root.parent / "scene-work", router.cfg.sandbox, stage)
             self.event(task["id"], "scene_geometry", {"status": "ok", "attempt": 1})
-            return {**self.prepare_scene_result(result, artifacts, stage, "openscad"), "route": job.get("route")}
+            prepared = self.prepare_scene_result(result, artifacts, stage, "openscad")
+            if job["template"]["id"] in PRINT_DESIGNS:
+                stage("geometry", 1)
+                printed = inspect_print(artifacts, "model.stl", router.cfg.sandbox, router.cfg.print)
+                prepared["print"] = printed["print"]
+                prepared["files"].append("print-report.json")
+                if printed["3mf"]:
+                    prepared["files"].append(printed["3mf"])
+            return {**prepared, "route": job.get("route")}
         kit = job.get("asset") == "character" and job.get("character_engine") == "kit"
         if job.get("prop_catalog"):
             return self.prop_scene(task, job, reference, artifacts, stage, cancel)

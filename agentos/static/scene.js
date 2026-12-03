@@ -273,6 +273,7 @@ function renderViewer(reloadModel = false) {
   const files = result?.files || [];
   const hasStl = task && ['done', 'failed'].includes(task.status) && files.includes('model.stl');
   const hasGlb = task?.status === 'done' && files.includes('model.glb');
+  const has3mf = files.includes("model.3mf");
   const meshName = hasGlb ? 'model.glb' : 'model.stl';
   const hasMesh = hasGlb || hasStl;
   if (reloadModel) clearModel();
@@ -321,10 +322,14 @@ function renderViewer(reloadModel = false) {
   ui.export.replaceChildren(el('summary', {text:'Экспорт'}), el('div', {class:'v3-inspector-body'},
     el('div', {class:'scene-format-list'}, ['STL','PNG','3MF','STEP','OBJ','GLB','FBX'].map(format =>
       el("span", {class:"scene-format", dataset:{supported:String(format === "GLB" ? hasGlb
-        : format === "FBX" ? files.includes("model.fbx") : ["STL", "PNG"].includes(format))}, text:format}))),
+        : format === "FBX" ? files.includes("model.fbx") : format === "3MF" ? has3mf : ["STL", "PNG"].includes(format))}, text:format}))),
     el('div', {class: 'actions'},
     el('button', {type: 'button', class: 'btn btn-outline', disabled: !hasStl,
       onclick: () => download('model.stl')}, icon('download'), 'Скачать STL'),
+    ...(has3mf ? [el("button", {type:"button", class:"btn btn-outline", text:"Скачать 3MF",
+      onclick:() => download("model.3mf")})] : []),
+    ...(files.includes("print-report.json") ? [el("button", {type:"button", class:"btn btn-outline",
+      text:"Отчёт печати", onclick:() => download("print-report.json")})] : []),
     ...(hasGlb ? [el('button', {type:'button', class:'btn btn-outline', text:'Скачать GLB',
       onclick:() => download('model.glb')}),
     ...(files.includes('model.fbx') ? [el('button', {type:'button', class:'btn btn-outline', text:'Скачать FBX',
@@ -695,6 +700,13 @@ function renderChecks() {
   }
   if (result) {
     const route = result.route || progress?.route;
+    if (result.print) {
+      const recommendation = result.print.recommended_orientation;
+      row(recommendation.fits_volume ? "ok" : "warn", "Объём принтера",
+        recommendation.fits_volume ? "помещается" : "деталь превышает заданные габариты");
+      row(result.print.checks.supports_free_estimate ? "idle" : "warn", "Положение для печати",
+        recommendation.up + " вверх · нависания " + Math.round(100 * recommendation.overhang_fraction) + "%");
+    }
     if (progress?.version?.folder) row('ok', 'Версия модели', progress.version.folder + ' · v' + progress.version.version);
     if (route) row('ok', 'Маршрут', (route.automatic ? 'Авто → ' : '') + route.engine +
       (route.mode ? ' · ' + (route.mode === 'character' ? 'персонаж' : 'игровой объект') : ''));
