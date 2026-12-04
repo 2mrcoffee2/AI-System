@@ -1,0 +1,897 @@
+components:
+  - component: "Ollama qwen2.5-coder"
+    version: "7b (dae161e27b0e)"
+    spdx: "Apache-2.0"
+    source: "ollama show qwen2.5-coder:7b --license"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-03"
+    notes: "Локальный текст лицензии модели."
+    use: "model"
+  - component: "Ollama qwen3-coder"
+    version: "30b (06c1097efce0)"
+    spdx: "Apache-2.0"
+    source: "ollama show qwen3-coder:30b --license"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-03"
+    notes: "Локальный текст лицензии модели."
+    use: "model"
+  - component: "Ollama qwen3.6"
+    version: "latest (3899b1c0e7c5)"
+    spdx: "Apache-2.0"
+    source: "ollama show qwen3.6:latest --license"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-03"
+    notes: "Локальный текст лицензии модели."
+    use: "model"
+  - component: "Ollama qwen3"
+    version: "1.7b (8f68893c685c)"
+    spdx: "Apache-2.0"
+    source: "ollama show qwen3:1.7b --license"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-03"
+    notes: "Локальный текст лицензии модели."
+    use: "model"
+  - component: "Ollama qwen3-vl"
+    version: "4b (a1b29c246319)"
+    spdx: "Apache-2.0"
+    source: "ollama show qwen3-vl:4b --license"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-03"
+    notes: "Локальный текст лицензии модели."
+    use: "model"
+  - component: "Ollama qwen3-embedding"
+    version: "0.6b (ac6da0dfba84)"
+    spdx: "unknown"
+    source: "ollama show qwen3-embedding:0.6b --license"
+    commercial_ok: "unknown"
+    verified: false
+    checked_on: "2026-12-03"
+    notes: "Локальная команда вернула пустой текст."
+    use: "model"
+  - component: "Pony Diffusion V6 XL"
+    version: "v6StartWithThisOne"
+    spdx: "unknown"
+    source: "evals/comfyui/pony_basic_api.json"
+    commercial_ok: "unknown"
+    verified: false
+    checked_on: "2026-12-03"
+    notes: "Имя чекпойнта известно, текст условий дистрибутива отсутствует."
+    use: "model"
+  - component: "Wan 2.2 TI2V-5B"
+    version: "wan2.2_ti2v_5B_fp16"
+    spdx: "unknown"
+    source: "agentos/comfy_video.py"
+    commercial_ok: "unknown"
+    verified: false
+    checked_on: "2026-12-03"
+    notes: "Нет локального текста условий конкретного файла."
+    use: "model"
+  - component: "Wan UMT5"
+    version: "umt5_xxl_fp8_e4m3fn_scaled"
+    spdx: "unknown"
+    source: "agentos/comfy_video.py"
+    commercial_ok: "unknown"
+    verified: false
+    checked_on: "2026-12-03"
+    notes: "Происхождение и условия преобразованных весов требуют подтверждения."
+    use: "model"
+  - component: "Wan VAE"
+    version: "wan2.2_vae"
+    spdx: "unknown"
+    source: "agentos/comfy_video.py"
+    commercial_ok: "unknown"
+    verified: false
+    checked_on: "2026-12-03"
+    notes: "Нет локального текста условий конкретного файла."
+    use: "model"
+  - component: "Kokoro (пакет)"
+    version: "0.9.4"
+    spdx: "Apache-2.0"
+    source: "kokoro-0.9.4.dist-info/licenses/LICENSE"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-03"
+    notes: "Проверен видео-venv."
+    use: "bundled"
+  - component: "Kokoro (веса и голос)"
+    version: "f3ff3571791e3"
+    spdx: "unknown"
+    source: "HF cache hexgrad/Kokoro-82M"
+    commercial_ok: "unknown"
+    verified: false
+    checked_on: "2026-12-03"
+    notes: "В кеше есть kokoro-v1_0.pth и af_heart.pt, отсутствует лицензионный текст."
+    use: "model"
+  - component: "Silero Stress (пакет)"
+    version: "1.5"
+    spdx: "MIT"
+    source: "silero_stress-1.5.dist-info/licenses/LICENSE"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-03"
+    notes: "Проверен видео-venv."
+    use: "bundled"
+  - component: "Silero CIS (веса)"
+    version: "v5_cis_base_nostress.pt"
+    spdx: "unknown"
+    source: "agentos/video_worker.py, docs/VIDEO_WEB.md"
+    commercial_ok: "unknown"
+    verified: false
+    checked_on: "2026-12-03"
+    notes: "Локальный SHA256 совпадает. Проект указывает MIT, но текста лицензии рядом с весами нет."
+    use: "model"
+  - component: "Silero legacy (веса)"
+    version: "v5_ru.pt"
+    spdx: "unknown"
+    source: "docs/VIDEO_WEB.md"
+    commercial_ok: "no"
+    verified: false
+    checked_on: "2026-12-03"
+    notes: "Проект помечает эту версию как некоммерческую. Текст и SPDX локально не подтверждены."
+    use: "model"
+  - component: "faster-whisper (пакет)"
+    version: "1.2.1"
+    spdx: "MIT"
+    source: "faster_whisper-1.2.1.dist-info/LICENSE"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-03"
+    notes: "Проверен видео-venv."
+    use: "bundled"
+  - component: "faster-whisper-small (веса)"
+    version: "536b0662742c"
+    spdx: "unknown"
+    source: "HF cache Systran/faster-whisper-small"
+    commercial_ok: "unknown"
+    verified: false
+    checked_on: "2026-12-03"
+    notes: "В локальном снимке нет текста условий весов."
+    use: "model"
+  - component: "FFmpeg"
+    version: "6.1.1-3ubuntu5"
+    spdx: "GPL-2.0-or-later"
+    source: "/usr/share/doc/ffmpeg/copyright"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-03"
+    notes: "Системная WSL-сборка с --enable-gpl."
+    use: "external"
+  - component: "Blender"
+    version: "4.3.2+dfsg-2"
+    spdx: "GPL-2.0-or-later"
+    source: "agentos-sandbox:3d-assets /usr/share/doc/blender/copyright"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-03"
+    notes: "Отдельный локальный контейнер."
+    use: "external"
+  - component: "OpenSCAD"
+    version: "2021.01-8"
+    spdx: "GPL-2.0-or-later"
+    source: "agentos-sandbox:3d-assets /usr/share/doc/openscad/copyright"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-03"
+    notes: "Отдельный локальный контейнер. У пакета есть исключение для CGAL."
+    use: "external"
+  - component: "CadQuery"
+    version: "2.8.0"
+    spdx: "Apache-2.0"
+    source: "agentos-sandbox:3d-assets cadquery-2.8.0.dist-info/licenses/LICENSE"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-03"
+    notes: "Лицензия пакета без транзитивных компонентов."
+    use: "bundled"
+  - component: "trimesh"
+    version: "5.2.2"
+    spdx: "MIT"
+    source: "agentos-sandbox:3d-assets trimesh-5.2.2.dist-info/licenses/LICENSE.md"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-03"
+    notes: "Лицензия пакета."
+    use: "bundled"
+  - component: "three.js three.module.min.js"
+    version: "r160"
+    spdx: "MIT"
+    source: "agentos/static/vendor/three.license.txt"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-03"
+    notes: "Включён файл three.module.min.js."
+    use: "bundled"
+  - component: "three.js gltf-loader.js"
+    version: "r160"
+    spdx: "MIT"
+    source: "agentos/static/vendor/three.license.txt"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-03"
+    notes: "Включён файл gltf-loader.js."
+    use: "bundled"
+  - component: "three.js buffer-geometry-utils.js"
+    version: "r160"
+    spdx: "MIT"
+    source: "agentos/static/vendor/three.license.txt"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-03"
+    notes: "Включён файл buffer-geometry-utils.js."
+    use: "bundled"
+  - component: "ui1-inter (latin/cyrillic)"
+    version: "вендорный снимок"
+    spdx: "OFL-1.1"
+    source: "agentos/static/vendor/ui1-fonts-OFL.txt"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-03"
+    notes: "Текст OFL прилагается. Версия шрифтов не указана."
+    use: "font"
+  - component: "ui1-jetbrains-mono (latin/cyrillic)"
+    version: "вендорный снимок"
+    spdx: "OFL-1.1"
+    source: "agentos/static/vendor/ui1-fonts-OFL.txt"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-03"
+    notes: "Текст OFL прилагается. Версия шрифтов не указана."
+    use: "font"
+  - component: "VTK"
+    version: "9.6.2"
+    spdx: "BSD-3-Clause"
+    source: "agentos-sandbox:3d-assets vtk-9.6.2.dist-info/licenses/LICENSE"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Уже установленная транзитивная зависимость среды CadQuery, используется для опциональной полости."
+    use: "bundled"
+
+  # Прогон 4. Компоненты проверены для указанного способа использования.
+  - component: "Step1X-3D code"
+    version: "cb5ac944709c6c913109070c7b90c3447f57f3d4"
+    spdx: "Apache-2.0"
+    source: "https://github.com/stepfun-ai/Step1X-3D/blob/cb5ac944709c6c913109070c7b90c3447f57f3d4/LICENSE"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Верхнеуровневый LICENSE. Вложенный код и весовые файлы проверяются отдельно."
+    use: "bundled"
+  - component: "Step1X-3D Geometry 1300m weights"
+    version: "bf7084495b3a72222f36549b7942948aa4d9daa7"
+    spdx: "Apache-2.0"
+    source: "https://huggingface.co/stepfun-ai/Step1X-3D/blob/bf7084495b3a72222f36549b7942948aa4d9daa7/README.md"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Заявление издателя в локальной карточке весов. Самих файлов 1300m нет."
+    use: "model"
+  - component: "Step1X-3D Texture weights"
+    version: "bf7084495b3a72222f36549b7942948aa4d9daa7"
+    spdx: "Apache-2.0"
+    source: "https://huggingface.co/stepfun-ai/Step1X-3D/blob/bf7084495b3a72222f36549b7942948aa4d9daa7/README.md"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Заявление издателя в локальной карточке. Лицензия базовой модели SDXL проверяется отдельно."
+    use: "model"
+  - component: "Step1X-3D Hunyuan volume decoders"
+    version: "cb5ac944709c6c913109070c7b90c3447f57f3d4"
+    spdx: "LicenseRef-Tencent-Hunyuan-NC"
+    source: "https://github.com/stepfun-ai/Step1X-3D/blob/cb5ac944709c6c913109070c7b90c3447f57f3d4/step1x3d_geometry/models/autoencoders/volume_decoders.py"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Обязательный импорт MichelangeloAutoencoder. В исходнике явно указаны условия Tencent для некоммерческого использования."
+    use: "bundled"
+  - component: "custom_rasterizer"
+    version: "0.1 (cb5ac944709c6c913109070c7b90c3447f57f3d4)"
+    spdx: "LicenseRef-Tencent-Hunyuan-NC"
+    source: "https://github.com/stepfun-ai/Step1X-3D/blob/cb5ac944709c6c913109070c7b90c3447f57f3d4/step1x3d_texture/custom_rasterizer/custom_rasterizer/render.py"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Условия NC в Python-обёртках расширения CUDA."
+    use: "bundled"
+  - component: "differentiable_renderer"
+    version: "cb5ac944709c6c913109070c7b90c3447f57f3d4"
+    spdx: "LicenseRef-Tencent-Hunyuan-NC"
+    source: "https://github.com/stepfun-ai/Step1X-3D/blob/cb5ac944709c6c913109070c7b90c3447f57f3d4/step1x3d_texture/differentiable_renderer/setup.py"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Условия NC в нескольких модулях и setup.py, отдельной лицензии mesh_processor нет."
+    use: "bundled"
+  - component: "UniRig code"
+    version: "6793c6640ff01c8fb389f3993434124bb43d2933"
+    spdx: "MIT"
+    source: "https://github.com/VAST-AI-Research/UniRig/blob/6793c6640ff01c8fb389f3993434124bb43d2933/LICENSE"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Верхнеуровневый LICENSE. Michelangelo и Pointcept проверяются отдельно."
+    use: "bundled"
+  - component: "UniRig Michelangelo"
+    version: "6793c6640ff01c8fb389f3993434124bb43d2933"
+    spdx: "GPL-3.0-only"
+    source: "https://github.com/VAST-AI-Research/UniRig/blob/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/michelangelo/LICENSE"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Встроенный энкодер скелета и skin, GPLv3 в дереве компонента. Профиль исключает встраивание."
+    use: "bundled"
+  - component: "UniRig Pointcept"
+    version: "6793c6640ff01c8fb389f3993434124bb43d2933"
+    spdx: "MIT"
+    source: "https://github.com/VAST-AI-Research/UniRig/blob/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/LICENSE"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Лицензия вложенного кода. Требования к GPU-расширениям проверяются отдельно."
+    use: "bundled"
+  - component: "UniRig skeleton Articulation-XL weights"
+    version: "36842e2b5947e9e60f89275b83208c8e74071c63"
+    spdx: "MIT"
+    source: "https://huggingface.co/VAST-AI/UniRig/blob/36842e2b5947e9e60f89275b83208c8e74071c63/README.md"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Локальная карточка напрямую указывает на опубликованный skeleton Articulation-XL."
+    use: "model"
+  - component: "UniRig skeleton RigNet weights"
+    version: "36842e2b5947e9e60f89275b83208c8e74071c63"
+    spdx: "unknown"
+    source: "https://huggingface.co/VAST-AI/UniRig/tree/36842e2b5947e9e60f89275b83208c8e74071c63/skeleton"
+    commercial_ok: "unknown"
+    verified: false
+    checked_on: "2026-12-04"
+    notes: "Есть в метаданных дерева. Карточка описывает другой набор обучения, локального чекпойнта нет."
+    use: "model"
+  - component: "UniRig skin weights"
+    version: "36842e2b5947e9e60f89275b83208c8e74071c63"
+    spdx: "unknown"
+    source: "https://huggingface.co/VAST-AI/UniRig/blob/36842e2b5947e9e60f89275b83208c8e74071c63/README.md"
+    commercial_ok: "unknown"
+    verified: false
+    checked_on: "2026-12-04"
+    notes: "Файл skin существует, карточка относит выпуск собственно весов к будущим. Охват конкретного файла не подтверждён."
+    use: "model"
+  - component: "nvdiffrast"
+    version: "upstream main (0.4.0 в pyproject)"
+    spdx: "LicenseRef-NVIDIA-Source-Code-1-Way-Commercial"
+    source: "https://github.com/NVlabs/nvdiffrast/blob/main/LICENSE.txt"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "§3.3 — третьим сторонам некоммерческое использование. Точная установленная версия отсутствует."
+    use: "bundled"
+  - component: "nvdiffrec"
+    version: "upstream main"
+    spdx: "LicenseRef-NVIDIA-Source-Code"
+    source: "https://github.com/NVlabs/nvdiffrec/blob/main/LICENSE.txt"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "§3.3 — третьим сторонам некоммерческое использование. Отдельный импорт в обоих кандидатах не найден."
+    use: "bundled"
+  - component: "BRIA RMBG"
+    version: "1.4"
+    spdx: "LicenseRef-BRIA-RMBG-1.4"
+    source: "https://huggingface.co/briaai/RMBG-1.4"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Опубликованные веса NC. Геометрия по умолчанию вызывает BRIA через rembg для RGB."
+    use: "model"
+  - component: "DINOv2 code"
+    version: "upstream main"
+    spdx: "Apache-2.0"
+    source: "https://github.com/facebookresearch/dinov2/blob/main/LICENSE"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Geometry 1300m использует DINOv2. Состав отдельного локального снапшота энкодера надо сверить."
+    use: "bundled"
+  - component: "DINOv3"
+    version: "2025-08-19"
+    spdx: "LicenseRef-Meta-DINOv3"
+    source: "https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Кастомное соглашение для кода и весов вне профиля. В проверенном пути Geometry 1300m импортов DINOv3 нет."
+    use: "model"
+  - component: "SDXL base"
+    version: "1.0"
+    spdx: "LicenseRef-CreativeML-OpenRAIL++-M"
+    source: "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/main/LICENSE.md"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Лицензия с ограничениями использования вне списка commercial AgentOS."
+    use: "model"
+  - component: "sdxl-vae-fp16-fix"
+    version: "unpinned"
+    spdx: "unknown"
+    source: "https://huggingface.co/madebyollin/sdxl-vae-fp16-fix"
+    commercial_ok: "unknown"
+    verified: false
+    checked_on: "2026-12-04"
+    notes: "Компонент указан в конфиге текстур, точная ревизия не закреплена."
+    use: "model"
+  - component: "BiRefNet"
+    version: "unpinned"
+    spdx: "unknown"
+    source: "https://huggingface.co/ZhengPeng7/BiRefNet"
+    commercial_ok: "unknown"
+    verified: false
+    checked_on: "2026-12-04"
+    notes: "Тестовый путь текстур допускает trust_remote_code, конкретные веса и код не закреплены."
+    use: "model"
+  - component: "uv"
+    version: "0.13.12"
+    spdx: "MIT"
+    source: "https://pypi.org/project/uv/0.13.12/"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Локальное колесо содержит LICENSE-MIT и LICENSE-APACHE. Из MIT OR Apache-2.0 выбран MIT. Requires-Dist отсутствует."
+    use: "external"
+
+  # Пакеты из requirements. Источник — метаданные релиза на PyPI или LICENSE исходников.
+  - &r4_apache {component: "datasets", version: "2.19.0", spdx: "Apache-2.0",
+    source: "https://pypi.org/project/datasets/2.19.0/", commercial_ok: "yes", verified: true,
+    checked_on: "2026-12-04", notes: "Лицензия проекта из метаданных. Состав бинарного окружения не зафиксирован.", use: "bundled"}
+  - &r4_mit {component: "einops", version: "0.8.0", spdx: "MIT",
+    source: "https://pypi.org/project/einops/0.8.0/", commercial_ok: "yes", verified: true,
+    checked_on: "2026-12-04", notes: "Лицензия проекта из метаданных. Состав бинарного окружения не зафиксирован.", use: "bundled"}
+  - &r4_bsd {component: "joblib", version: "1.4.0", spdx: "BSD-3-Clause",
+    source: "https://pypi.org/project/joblib/1.4.0/", commercial_ok: "yes", verified: true,
+    checked_on: "2026-12-04", notes: "Лицензия проекта из метаданных. Состав бинарного окружения не зафиксирован.", use: "bundled"}
+  - &r4_unknown {component: "mosaicml-streaming", version: "0.11.0", spdx: "unknown",
+    source: "https://pypi.org/project/mosaicml-streaming/0.11.0/", commercial_ok: "unknown", verified: false,
+    checked_on: "2026-12-04", notes: "Метаданных публикации недостаточно для допуска конкретной версии и сборки.", use: "bundled"}
+  - {<<: *r4_apache, component: "diffusers", version: "0.32.2", source: "https://pypi.org/project/diffusers/0.32.2/"}
+  - {<<: *r4_apache, component: "huggingface-hub", version: "0.26.2", source: "https://pypi.org/project/huggingface-hub/0.26.2/"}
+  - {<<: *r4_bsd, component: "imageio", version: "2.34.1", spdx: "BSD-2-Clause", source: "https://pypi.org/project/imageio/2.34.1/"}
+  - {<<: *r4_mit, component: "jaxtyping", version: "0.2.28", source: "https://pypi.org/project/jaxtyping/0.2.28/"}
+  - {<<: *r4_apache, component: "lightning-utilities", version: "0.11.2", source: "https://pypi.org/project/lightning-utilities/0.11.2/"}
+  - {<<: *r4_unknown, component: "matplotlib", version: "3.8.4", source: "https://matplotlib.org/3.8.4/project/license.html",
+    notes: "Материнская лицензия Matplotlib основана на PSF. Применимый SPDX и состав компонентов wheel не подтверждены."}
+  - {<<: *r4_bsd, component: "numpy", version: "1.26.4", source: "https://pypi.org/project/numpy/1.26.4/"}
+  - {<<: *r4_bsd, component: "omegaconf", version: "2.3.0", source: "https://github.com/omry/omegaconf/blob/v2.3.0/LICENSE"}
+  - {<<: *r4_apache, component: "opencv-python-headless", version: "4.10.0.84", source: "https://pypi.org/project/opencv-python-headless/4.10.0.84/",
+    notes: "Код OpenCV Apache-2.0, обёртка MIT. Сторонние компоненты точного wheel требуют проверки."}
+  - {<<: *r4_bsd, component: "pandas", version: "2.2.2", source: "https://pypi.org/project/pandas/2.2.2/"}
+  - {<<: *r4_unknown, component: "Pillow", version: "10.3.0", spdx: "HPND", verified: true, commercial_ok: "no",
+    source: "https://pypi.org/project/Pillow/10.3.0/", notes: "Метаданные HPND. Лицензия вне списка профиля AgentOS для нового компонента."}
+  - {<<: *r4_unknown, component: "plyfile", version: "1.0.3", spdx: "GPL-3.0-or-later", verified: true, commercial_ok: "no",
+    source: "https://pypi.org/project/plyfile/1.0.3/", notes: "GPLv3+ как библиотека вне профиля."}
+  - {<<: *r4_bsd, component: "PyMCubes", version: "0.1.4", source: "https://pypi.org/project/PyMCubes/0.1.4/"}
+  - {<<: *r4_mit, component: "pyparsing", version: "3.1.2", source: "https://pypi.org/project/pyparsing/3.1.2/"}
+  - {<<: *r4_apache, component: "pytorch-lightning", version: "2.2.4", source: "https://pypi.org/project/pytorch-lightning/2.2.4/"}
+  - {<<: *r4_mit, component: "PyYAML", version: "6.0.1", source: "https://pypi.org/project/PyYAML/6.0.1/"}
+  - {<<: *r4_apache, component: "safetensors", version: "0.4.3", source: "https://pypi.org/project/safetensors/0.4.3/"}
+  - {<<: *r4_bsd, component: "scikit-image", version: "0.23.2", source: "https://pypi.org/project/scikit-image/0.23.2/",
+    notes: "BSD-3-Clause основной части. Отдельные темы документации и сторонние файлы перечислены в лицензии."}
+  - {<<: *r4_bsd, component: "scipy", version: "1.13.0", source: "https://pypi.org/project/scipy/1.13.0/"}
+  - {<<: *r4_apache, component: "tensorboard", version: "2.16.2", source: "https://pypi.org/project/tensorboard/2.16.2/"}
+  - {<<: *r4_mit, component: "tensorboardX", version: "2.6.2.2", source: "https://pypi.org/project/tensorboardX/2.6.2.2/"}
+  - {<<: *r4_apache, component: "timm", version: "0.9.16", source: "https://pypi.org/project/timm/0.9.16/"}
+  - {<<: *r4_apache, component: "tokenizers", version: "0.21.0", source: "https://pypi.org/project/tokenizers/0.21.0/"}
+  - {<<: *r4_unknown, component: "tqdm", version: "4.66.2", spdx: "MPL-2.0 AND MIT", commercial_ok: "yes", verified: true,
+    source: "https://pypi.org/project/tqdm/4.66.2/", notes: "Обе лицензии в списке, автоматический проверяющий ещё не принимает выражение AND."}
+  - {<<: *r4_apache, component: "transformers", version: "4.48.0", source: "https://pypi.org/project/transformers/4.48.0/"}
+  - {<<: *r4_mit, component: "trimesh", version: "4.3.2", source: "https://pypi.org/project/trimesh/4.3.2/"}
+  - {<<: *r4_apache, component: "spaces", version: "0.28.3", source: "https://pypi.org/project/spaces/0.28.3/"}
+  - {<<: *r4_apache, component: "accelerate", version: "1.5.2", source: "https://pypi.org/project/accelerate/1.5.2/"}
+  - {<<: *r4_mit, component: "rembg", version: "2.0.65", source: "https://pypi.org/project/rembg/2.0.65/",
+    notes: "MIT для кода, лицензия BRIA RMBG проверяется отдельно."}
+  - {<<: *r4_apache, component: "gradio", version: "5.5.0", source: "https://pypi.org/project/gradio/5.5.0/"}
+  - {<<: *r4_mit, component: "wandb", version: "0.18.6", source: "https://pypi.org/project/wandb/0.18.6/"}
+  - {<<: *r4_apache, component: "deepspeed", version: "0.16.4", source: "https://pypi.org/project/deepspeed/0.16.4/"}
+  - {<<: *r4_bsd, component: "sageattention", version: "1.0.6", source: "https://pypi.org/project/sageattention/1.0.6/"}
+  - {<<: *r4_unknown, component: "easydict", version: "1.13", spdx: "LGPL-3.0-only", commercial_ok: "unknown", verified: true,
+    source: "https://pypi.org/project/easydict/1.13/", notes: "LGPLv3. Отдельное динамическое подключение и исполнение обязательств ещё не проверены."}
+  - {<<: *r4_mit, component: "open3d", version: "0.19.0", source: "https://pypi.org/project/open3d/0.19.0/"}
+  - {<<: *r4_mit, component: "prodigyopt", version: "1.1.2", source: "https://pypi.org/project/prodigyopt/1.1.2/"}
+  - {<<: *r4_apache, component: "peft", version: "0.15.1", source: "https://pypi.org/project/peft/0.15.1/"}
+  - {<<: *r4_apache, component: "sentencepiece", version: "0.2.0", source: "https://pypi.org/project/sentencepiece/0.2.0/"}
+  - {<<: *r4_unknown, component: "pymeshlab", version: "2023.12.post3", spdx: "GPL-3.0-only", verified: true, commercial_ok: "no",
+    source: "https://pypi.org/project/pymeshlab/2023.12.post3/", notes: "GPLv3 как импортируемая Python-библиотека вне профиля."}
+  - {<<: *r4_mit, component: "onnxruntime", version: "1.21.0", source: "https://pypi.org/project/onnxruntime/1.21.0/"}
+  - {<<: *r4_mit, component: "bs4", version: "0.0.2", source: "https://pypi.org/project/bs4/0.0.2/",
+    notes: "MIT у пакета-переадресации, нужен отдельный аудит фактического beautifulsoup4."}
+  - {<<: *r4_mit, component: "xatlas", version: "0.0.10", source: "https://pypi.org/project/xatlas/0.0.10/"}
+  - {<<: *r4_bsd, component: "pybind11", version: "2.13.6", source: "https://github.com/pybind/pybind11/blob/v2.13.6/LICENSE"}
+  - {<<: *r4_mit, component: "pygltflib", version: "1.16.4", source: "https://pypi.org/project/pygltflib/1.16.4/"}
+  - {<<: *r4_apache, component: "kornia", version: "0.8.0", source: "https://pypi.org/project/kornia/0.8.0/"}
+  - {<<: *r4_mit, component: "cupy-cuda12x", version: "13.4.1", source: "https://pypi.org/project/cupy-cuda12x/13.4.1/",
+    notes: "MIT у кода CuPy. CUDA runtime и остальные бинарные части проверяются отдельно."}
+  - {<<: *r4_bsd, component: "PyTorch3D code", version: "upstream stable", source: "https://github.com/facebookresearch/pytorch3d/blob/stable/LICENSE"}
+  - {<<: *r4_apache, component: "Kaolin code", version: "0.17.0", source: "https://github.com/NVIDIAGameWorks/kaolin/blob/v0.17.0/LICENSE"}
+  - {<<: *r4_bsd, component: "torch code", version: "2.5.1", source: "https://pypi.org/project/torch/2.5.1/",
+    notes: "Исходники BSD-3-Clause. Колесо cu124, указанное upstream, ниже требования Blackwell."}
+  - {<<: *r4_bsd, component: "torchvision code", version: "0.20.1", source: "https://github.com/pytorch/vision/blob/v0.20.1/LICENSE"}
+  - {<<: *r4_bsd, component: "torchaudio code", version: "2.5.1", source: "https://github.com/pytorch/audio/blob/v2.5.1/LICENSE"}
+  - {<<: *r4_bsd, component: "torch code", version: "2.7.1", source: "https://pypi.org/project/torch/2.7.1/",
+    notes: "Код BSD-3-Clause. Предложенный upstream PyTorch cu128 для Blackwell. Состав CUDA wheel не допущен."}
+  - {<<: *r4_unknown, component: "PyTorch CUDA wheel dependencies", version: "cu128 (без lock)", spdx: "LicenseRef-NVIDIA-Proprietary",
+    source: "https://docs.nvidia.com/cuda/eula/index.html", notes: "Дата и состав wheel runtime, cuDNN, cuBLAS и других частей не закреплены."}
+  - {<<: *r4_mit, component: "torch-cluster", version: "не закреплена (1.6.3 на PyPI)", source: "https://github.com/rusty1s/pytorch_cluster/blob/master/LICENSE",
+    notes: "MIT у исходников. Точный CUDA wheel ещё не закреплён."}
+  - {<<: *r4_apache, component: "setuptools", version: "unpinned", spdx: "MIT", source: "https://github.com/pypa/setuptools/blob/main/LICENSE",
+    notes: "MIT у исходников сборщика двух расширений. Точная сборочная версия не закреплена."}
+
+  # UniRig: эти версии отражают проверенные публикации, без утверждения lock-файла.
+  - {<<: *r4_apache, component: "transformers", version: "4.51.3", source: "https://pypi.org/project/transformers/4.51.3/"}
+  - {<<: *r4_mit, component: "python-box", version: "8.1.0", source: "https://pypi.org/project/python-box/8.1.0/"}
+  - {<<: *r4_mit, component: "einops", version: "0.8.2", source: "https://pypi.org/project/einops/0.8.2/"}
+  - {<<: *r4_bsd, component: "omegaconf", version: "2.4.0", source: "https://github.com/omry/omegaconf/blob/v2.4.0/LICENSE"}
+  - {<<: *r4_apache, component: "pytorch-lightning", version: "2.6.6", source: "https://pypi.org/project/pytorch-lightning/2.6.6/"}
+  - {<<: *r4_apache, component: "lightning", version: "2.6.6", source: "https://pypi.org/project/lightning/2.6.6/"}
+  - {<<: *r4_mit, component: "addict", version: "2.4.0", source: "https://pypi.org/project/addict/2.4.0/"}
+  - {<<: *r4_apache, component: "timm", version: "1.0.31", source: "https://pypi.org/project/timm/1.0.31/"}
+  - {<<: *r4_mit, component: "fast-simplification", version: "0.2.0", source: "https://pypi.org/project/fast-simplification/0.2.0/"}
+  - {<<: *r4_unknown, component: "bpy", version: "4.2.0", spdx: "GPL-3.0-only", verified: true, commercial_ok: "no",
+    source: "https://pypi.org/project/bpy/4.2.0/", notes: "Импортируемый модуль. Допуск Blender как внешнего процесса на этот способ использования не переносится."}
+  - {<<: *r4_bsd, component: "flash-attn", version: "2.8.3.post2", source: "https://github.com/Dao-AILab/flash-attention/blob/main/LICENSE",
+    notes: "BSD-3-Clause в исходниках, совместимый wheel и состав расширений для sm_120 не закреплены."}
+  - {<<: *r4_mit, component: "open3d", version: "0.20.0", source: "https://pypi.org/project/open3d/0.20.0/"}
+  - {<<: *r4_mit, component: "pyrender", version: "0.1.45", source: "https://pypi.org/project/pyrender/0.1.45/"}
+  - {<<: *r4_apache, component: "huggingface-hub", version: "2.5.0", source: "https://pypi.org/project/huggingface-hub/2.5.0/"}
+  - {<<: *r4_mit, component: "wandb", version: "0.31.3", source: "https://pypi.org/project/wandb/0.31.3/"}
+  - {<<: *r4_apache, component: "spconv code", version: "2.3.8", source: "https://pypi.org/project/spconv/2.3.8/",
+    notes: "Apache-2.0 для ядра. Проверен также проект spconv-cu126: метаданные Apache-2.0, конкретная CUDA-сборка не выбрана."}
+  - {<<: *r4_mit, component: "cumm code", version: "0.8.2", source: "https://pypi.org/project/cumm/0.8.2/"}
+  - {<<: *r4_mit, component: "torch-scatter", version: "2.1.2", source: "https://pypi.org/project/torch-scatter/2.1.2/",
+    notes: "MIT у исходников. Точный CUDA wheel ещё не закреплён."}
+
+  # Дополнительно: requirements инструмента рендера обучающих данных Step1X.
+  - {<<: *r4_apache, component: "boto3", version: "1.38.32", source: "https://pypi.org/project/boto3/1.38.32/"}
+  - {<<: *r4_unknown, component: "bpy", version: "4.0.0", spdx: "GPL-3.0-only", commercial_ok: "no",
+    source: "https://www.blender.org/about/license/", notes: "Точный дистрибутив отсутствует на PyPI. Штатный код рендера требует прямого импорта."}
+  - {<<: *r4_bsd, component: "imageio", version: "2.37.0", spdx: "BSD-2-Clause", source: "https://pypi.org/project/imageio/2.37.0/"}
+  - {<<: *r4_unknown, component: "mathutils", version: "3.3.0", spdx: "GPL-3.0-or-later", verified: true, commercial_ok: "no",
+    source: "https://pypi.org/project/mathutils/3.3.0/", notes: "GPLv3+ как импортируемая библиотека вне профиля."}
+  - {<<: *r4_apache, component: "megfile", version: "4.1.7", source: "https://pypi.org/project/megfile/4.1.7/"}
+  - {<<: *r4_bsd, component: "numpy", version: "2.2.6", source: "https://pypi.org/project/numpy/2.2.6/",
+    notes: "В requirements написано numpy=2.2.6 с одним знаком равенства. Проверены метаданные указанного релиза."}
+  - {<<: *r4_apache, component: "opencv-python", version: "4.11.0.86", source: "https://pypi.org/project/opencv-python/4.11.0.86/",
+    notes: "Код OpenCV Apache-2.0, обёртка MIT. Сторонние компоненты точного wheel требуют проверки."}
+  - {<<: *r4_unknown, component: "Pillow", version: "11.2.1", spdx: "MIT-CMU", verified: true, commercial_ok: "no",
+    source: "https://pypi.org/project/Pillow/11.2.1/", notes: "Заявленный SPDX MIT-CMU вне списка AgentOS для нового компонента."}
+  - {<<: *r4_unknown, component: "beautifulsoup4", version: "unpinned", source: "https://pypi.org/project/beautifulsoup4/",
+    notes: "Транзитивная зависимость метапакета bs4. Точная версия и lock не заданы."}
+
+  # Наборы данных. Записи относятся только к указанному уровню происхождения.
+  - {<<: *r4_apache, component: "Step1X-3D-obj-data UID list", version: "public card",
+    source: "https://huggingface.co/datasets/stepfun-ai/Step1X-3D-obj-data", notes: "Apache-2.0 по карточке списка. Не устанавливает лицензии мешей."}
+  - {<<: *r4_unknown, component: "Objaverse objects", version: "1.0 (training subset unknown)",
+    source: "https://huggingface.co/datasets/allenai/objaverse", notes: "Карточка указывает ODC-By для базы, отдельные условия CC для объектов, включая NC."}
+  - {<<: *r4_unknown, component: "Objaverse-XL objects", version: "training subset unknown",
+    source: "https://huggingface.co/datasets/allenai/objaverse-xl", notes: "Карточка указывает ODC-By для базы и разные лицензии исходных объектов."}
+  - {<<: *r4_unknown, component: "Amazon Berkeley Objects", version: "training release unknown",
+    source: "https://amazon-berkeley-objects.s3.amazonaws.com/index.html", notes: "Публичная страница указывает CC-BY-4.0, статья первого релиза NC. Релиз для обучения не установлен."}
+  - {<<: *r4_unknown, component: "3D-FUTURE", version: "training release unknown",
+    source: "https://arxiv.org/html/2505.07747v1#S3.SS1", notes: "Указан как обучающий набор Step1X. Коммерческие условия точного выпуска не подтверждены."}
+  - {<<: *r4_unknown, component: "Step1X proprietary collections", version: "training release unknown",
+    source: "https://arxiv.org/html/2505.07747v1#S3.SS1", notes: "Внутренние данные упомянуты авторами, условия недоступны."}
+  - {<<: *r4_unknown, component: "Articulation-XL2.0", version: "2.0", spdx: "CC-BY-4.0", verified: true, commercial_ok: "no",
+    source: "https://huggingface.co/datasets/Seed3D/Articulation-XL2.0",
+    notes: "Тег карточки. Вне списка AgentOS. Лицензии исходных мешей из Objaverse-XL различаются."}
+  - {<<: *r4_unknown, component: "Rig-XL and VRoid source assets", version: "training release unknown",
+    source: "https://github.com/VAST-AI-Research/UniRig/blob/6793c6640ff01c8fb389f3993434124bb43d2933/README.md",
+    notes: "Упомянуты в документации UniRig. Лицензии исходных мешей для текущего прогона не верифицированы."}
+  - {<<: *r4_unknown, component: "RigNet processed data", version: "36842e2b5947e9e60f89275b83208c8e74071c63",
+    source: "https://huggingface.co/VAST-AI/UniRig/tree/36842e2b5947e9e60f89275b83208c8e74071c63/data/rignet",
+    notes: "Отдельный архив и тренировочные настройки присутствуют в метаданных. Лицензия точного архива не подтверждена."}
+
+# Прогон 6. Записи о коде и весах не являются допуском всего пайплайна.
+  - component: "TripoSR code"
+    version: "107cefdc244c39106fa830359024f6a2f1c78871"
+    spdx: "MIT"
+    source: "https://github.com/VAST-AI-Research/TripoSR/blob/107cefdc244c39106fa830359024f6a2f1c78871/LICENSE"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "bundled"
+  - component: "TripoSR weights"
+    version: "5b521936b01fbe1890f6f9baed0254ab6351c04a"
+    spdx: "MIT"
+    source: "https://huggingface.co/api/models/stabilityai/TripoSR?blobs=true"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "model"
+  - component: "Direct3D-S2 code"
+    version: "a1cf235b2881cff04a91900060a9546b40e7ee5d"
+    spdx: "MIT"
+    source: "https://github.com/DreamTechAI/Direct3D-S2/blob/a1cf235b2881cff04a91900060a9546b40e7ee5d/LICENSE.txt"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "bundled"
+  - component: "Direct3D-S2 weights"
+    version: "5289882b0f22e7ba377ddd4e82bd378eb82deb89"
+    spdx: "MIT"
+    source: "https://huggingface.co/api/models/wushuang98/Direct3D-S2?blobs=true"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "model"
+  - component: "InstantMesh code"
+    version: "08822c52fdc399b93ea00e4fa9e596344ed52ccc"
+    spdx: "Apache-2.0"
+    source: "https://github.com/TencentARC/InstantMesh/blob/08822c52fdc399b93ea00e4fa9e596344ed52ccc/LICENSE"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "bundled"
+  - component: "InstantMesh weights"
+    version: "b785b4ecfb6636ef34a08c748f96f6a5686244d0"
+    spdx: "Apache-2.0"
+    source: "https://huggingface.co/api/models/TencentARC/InstantMesh?blobs=true"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "model"
+  - component: "Zero123++ v1.2 weights"
+    version: "2da07e89919e1a130c9b5add1584c70c7aa065fd"
+    spdx: "unknown"
+    source: "https://huggingface.co/api/models/sudo-ai/zero123plus-v1.2?blobs=true"
+    commercial_ok: "unknown"
+    verified: false
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "model"
+  - component: "Unique3D code"
+    version: "6311af200ee197544e82e0f2557cd890edd60416"
+    spdx: "MIT"
+    source: "https://github.com/AiuniAI/Unique3D/blob/6311af200ee197544e82e0f2557cd890edd60416/LICENSE"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "bundled"
+  - component: "Unique3D ckpt"
+    version: "Space main"
+    spdx: "unknown"
+    source: "https://huggingface.co/spaces/Wuvin/Unique3D/tree/main/ckpt"
+    commercial_ok: "unknown"
+    verified: false
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "model"
+  - component: "Hi3DGen code"
+    version: "c29f668ecec44b197275e9bf77f823c0c8a21076"
+    spdx: "MIT"
+    source: "https://github.com/Stable-X/Hi3DGen/blob/c29f668ecec44b197275e9bf77f823c0c8a21076/LICENSE"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "bundled"
+  - component: "Hi3DGen geometry weights"
+    version: "fdfac1d0e0cb3f86adcac69239c1abdd82228e17"
+    spdx: "MIT"
+    source: "https://huggingface.co/api/models/Stable-X/trellis-normal-v0-1?blobs=true"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "model"
+  - component: "YOSO normals weights"
+    version: "4dd7d000d76febb68254ebe27251c2cb79dc1c2a"
+    spdx: "Apache-2.0"
+    source: "https://huggingface.co/api/models/Stable-X/yoso-normal-v1-8-1?blobs=true"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "model"
+  - component: "StableNormal torch.hub code"
+    version: "unpinned"
+    spdx: "unknown"
+    source: "https://github.com/hugoycj/StableNormal"
+    commercial_ok: "unknown"
+    verified: false
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "bundled"
+  - component: "Stable Fast 3D code"
+    version: "ff21fc491b4dc5314bf6734c7c0dabd86b5f5bb2"
+    spdx: "LicenseRef-Stability-Community"
+    source: "https://github.com/Stability-AI/stable-fast-3d/blob/ff21fc491b4dc5314bf6734c7c0dabd86b5f5bb2/LICENSE.md"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "bundled"
+  - component: "Stable Fast 3D weights"
+    version: "f0c9a8ffd62cb1bbc8a7a53c9f87a0be1b6be778"
+    spdx: "LicenseRef-Stability-Community"
+    source: "https://huggingface.co/stabilityai/stable-fast-3d"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "model"
+  - component: "SPAR3D code"
+    version: "fdc311b16809e6a8adc2f5a3407ebb3db1a95bd1"
+    spdx: "LicenseRef-Stability-Community"
+    source: "https://github.com/Stability-AI/stable-point-aware-3d/blob/fdc311b16809e6a8adc2f5a3407ebb3db1a95bd1/LICENSE.md"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "bundled"
+  - component: "SPAR3D weights"
+    version: "5699918cb34f55cd7d828493d2725f3038313761"
+    spdx: "LicenseRef-Stability-Community"
+    source: "https://huggingface.co/stabilityai/stable-point-aware-3d"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "model"
+  - component: "TRELLIS.2 code"
+    version: "75fbf0183001ed9876c8dbb35de6b68552ee08bd"
+    spdx: "MIT"
+    source: "https://github.com/microsoft/TRELLIS.2/blob/75fbf0183001ed9876c8dbb35de6b68552ee08bd/LICENSE"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "bundled"
+  - component: "TRELLIS.2 weights"
+    version: "af44b45f2e35a493886929c6d786e563ec68364d"
+    spdx: "MIT"
+    source: "https://huggingface.co/api/models/microsoft/TRELLIS.2-4B?blobs=true"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "model"
+  - component: "Pixal3D code"
+    version: "f7cf38429b0bd264f1995f0f8743a88b1c728b94"
+    spdx: "MIT"
+    source: "https://github.com/TencentARC/Pixal3D/blob/f7cf38429b0bd264f1995f0f8743a88b1c728b94/LICENSE"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "bundled"
+  - component: "Pixal3D weights"
+    version: "b0cb2e1b794cab9aa0ac38a95d794a4d9337437f"
+    spdx: "MIT"
+    source: "https://huggingface.co/api/models/TencentARC/Pixal3D?blobs=true"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "model"
+  - component: "Hunyuan3D 2.0 code"
+    version: "f8db63096c8282cb27354314d896feba5ba6ff8a"
+    spdx: "LicenseRef-Tencent-Hunyuan-Community"
+    source: "https://github.com/Tencent-Hunyuan/Hunyuan3D-2/blob/f8db63096c8282cb27354314d896feba5ba6ff8a/LICENSE"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "bundled"
+  - component: "Hunyuan3D 2.0 weights"
+    version: "9cd649ba6913f7a852e3286bad86bfa9a2d83dcf"
+    spdx: "LicenseRef-Tencent-Hunyuan-Community"
+    source: "https://huggingface.co/tencent/Hunyuan3D-2/blob/main/LICENSE"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "model"
+  - component: "Hunyuan3D 2.1 code"
+    version: "82920d643c0dc2f7bfd7255f45f62d386edfe60c"
+    spdx: "LicenseRef-Tencent-Hunyuan-Community"
+    source: "https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1/blob/82920d643c0dc2f7bfd7255f45f62d386edfe60c/LICENSE"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "bundled"
+  - component: "Hunyuan3D 2.1 weights"
+    version: "0b94677654c57bb9a6b6845cd7b704ccf551d327"
+    spdx: "LicenseRef-Tencent-Hunyuan-Community"
+    source: "https://huggingface.co/tencent/Hunyuan3D-2.1/blob/main/LICENSE"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "model"
+  - component: "SAM 3D Objects code"
+    version: "f91db411c50efee93d8db7aeb323885650f6f722"
+    spdx: "LicenseRef-Meta-SAM"
+    source: "https://github.com/facebookresearch/sam-3d-objects/blob/f91db411c50efee93d8db7aeb323885650f6f722/LICENSE"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "bundled"
+  - component: "SAM 3D Objects weights"
+    version: "2e73555018d2741ccd486e56c24fac41155a1dc6"
+    spdx: "LicenseRef-Meta-SAM"
+    source: "https://huggingface.co/facebook/sam-3d-objects/blob/main/LICENSE"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "model"
+  - component: "DINOv3 ViT-L/16 weights"
+    version: "ea8dc2863c51be0a264bab82070e3e8836b02d51"
+    spdx: "LicenseRef-Meta-DINOv3"
+    source: "https://huggingface.co/facebook/dinov3-vitl16-pretrain-lvd1689m"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "model"
+  - component: "BRIA RMBG 2.0 weights"
+    version: "6a88d6a65119856a743be87ec1e6bee6f08e1f93"
+    spdx: "LicenseRef-BRIA-RMBG"
+    source: "https://huggingface.co/briaai/RMBG-2.0"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "model"
+  - component: "Pillow TripoSR pin"
+    version: "10.1.0"
+    spdx: "HPND"
+    source: "https://pypi.org/pypi/Pillow/10.1.0/json"
+    commercial_ok: "no"
+    verified: true
+    checked_on: "2026-12-04"
+    notes: "Скрининг R6, статус всего этапа в docs/NEURAL_SCREENING.md."
+    use: "bundled"
+  - component: "MakeHuman system assets: base OBJ and three targets"
+    version: "a8bc2d54ff0ac92e78ff71431b1023eda42bf482"
+    spdx: "CC0-1.0"
+    source: "https://github.com/makehumancommunity/makehuman/blob/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/LICENSE.md"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-05"
+    notes: "GREEN для четырёх закреплённых файлов. Импорт опциональный."
+  - component: "Quaternius Universal Base Characters"
+    version: "Universal Base Characters"
+    spdx: "CC0-1.0"
+    source: "https://quaternius.com/packs/universalbasecharacters"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-05"
+    notes: "YELLOW для интеграции. Конкретный архив и карта костей не испытаны."
+  - component: "Kenney Animated Characters Protagonists"
+    version: "1.0"
+    spdx: "CC0-1.0"
+    source: "https://kenney.nl/assets/animated-characters-protagonists"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-05"
+    notes: "YELLOW для интеграции. Анатомия кистей и Humanoid не проверены."
+  - component: "KayKit Character Pack Adventurers Free"
+    version: "2.0"
+    spdx: "CC0-1.0"
+    source: "https://kaylousberg.itch.io/kaykit-adventurers"
+    commercial_ok: "yes"
+    verified: true
+    checked_on: "2026-12-05"
+    notes: "YELLOW для интеграции. FBX и glTF подтверждены автором. Базовая анатомия не проверена."

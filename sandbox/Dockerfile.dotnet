@@ -34,7 +34,11 @@ RUN set -eux; \
     cp /opt/agentos/NuGet.Config /opt/agentos/cli-home/.nuget/NuGet/NuGet.Config; \
     cd /opt/agentos/dotnet/reference; \
     # Только здесь, при сборке образа, разрешён nuget.org; офлайн-NuGet.Config выше по дереву его скрыл бы.
-    dotnet restore Reference.sln --packages /opt/agentos/nuget --source https://api.nuget.org/v3/index.json; \
+    for attempt in 1 2 3; do \
+        if timeout 180 dotnet restore Reference.sln --disable-parallel --packages /opt/agentos/nuget --source https://api.nuget.org/v3/index.json; then break; fi; \
+        test "$attempt" -lt 3; \
+        sleep "$((attempt * 5))"; \
+    done; \
     dotnet build Reference.sln --no-restore -warnaserror -nologo; \
     dotnet test Reference.sln --no-build --nologo; \
     find . \( -name bin -o -name obj \) -prune -exec rm -rf {} +; \

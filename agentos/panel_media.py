@@ -16,11 +16,12 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from PIL import Image
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, StrictBool, StrictInt, ValidationError
 
 from . import stacks as stack_registry
 from .art_review import OFFLINE_WARNING, ArtReviewDenied, ArtReviewUnavailable, review
 from .bitmaps import MAX_UPLOAD, decode_bitmap
+from .character_kit import KIT_FILES, prepare_kit, render_kit
 from .comfyui import (
     CYRILLIC,
     MAX_RESULT,
@@ -35,13 +36,22 @@ from .comfyui import (
 )
 from .image_providers import provider_ready, require_provider
 from .image_trash import ImageTrash
+from .kit_review import rank_kit, review_kit
+from .licenses import load_registry, violation
 from .managed_media import ManagedMedia
 from .model_versions import assign as assign_scene_version
 from .model_versions import details as scene_version
 from .model_versions import proposal as scene_name
+from .neural_3d import NEURAL_PROVIDERS, NeuralRequest
+from .neural_config import ProviderId
+from .neural_rank import neural_score
+from .part_forge import approve, audit_timestamp, generate_candidate
 from .paths import ProjectPathError
 from .photo_scene import describe_photo
+from .print_scene import inspect_print
+from .print_templates import PRINT_DESIGNS
 from .privacy import scan
+from .prop_scene import PROP_FILES, prepare_prop, render_prop
 from .router import AgentOSError, ModelNotInstalled, Router
 from .scene_asset import (
     ASSET_FILES,
@@ -51,6 +61,7 @@ from .scene_asset import (
     report_with_quality,
     scene_route,
 )
+from .scene_coverage import requested_features
 from .scene_diagnostics import (
     archived_model_failure,
     recorded_blender_failure,
@@ -61,9 +72,19 @@ from .scene_pipeline import (
     SceneRequirements,
     build_scene,
     hole_feedback,
+    review_image,
     unavailable_checks,
 )
 from .scene_source import SCAD_NAME, legacy_scad, source_files
+from .scene_studio import (
+    ProductRequest,
+    candidate,
+    candidate_jobs,
+    owner_quality,
+    prepare_product,
+    variant_rows,
+    vary_legacy,
+)
 from .scene_templates import (
     PLATE_ID,
     TEMPLATE_VERSION,
@@ -85,8 +106,14 @@ EXPORT_LIMIT = 32_000_000
 ARTIFACT_TYPES = {
     "preview.png": "image/png", "image.png": "image/png", "model.stl": "application/octet-stream",
     "model.glb": "model/gltf-binary", "model.blend": "application/octet-stream",
+    "model.fbx": "application/octet-stream", "back.png": "image/png",
+    "left.png": "image/png", "face.png": "image/png", "hands.png": "image/png",
+    "lod1.glb": "model/gltf-binary", "lod2.glb": "model/gltf-binary",
+    "lod1.fbx": "application/octet-stream", "lod2.fbx": "application/octet-stream",
     "front.png": "image/png", "side.png": "image/png", "pose.png": "image/png", "scene-reference.png": "image/png",
     "scene-report.json": "application/json",
+    "scene-manifest.json": "application/json",
+    "print-report.json": "application/json", "model.3mf": "application/octet-stream",
     SCAD_NAME: "application/octet-stream",
 }
 # T19.10: параметры, которые подставляются из истории (seed — нет: история даёт новый кадр).
@@ -109,6 +136,12 @@ class MediaInput(BaseModel):
 class SceneInput(MediaInput):
     backend: Literal["openscad", "blender", "auto"] = "openscad"
     asset: Literal["character", "prop"] | None = None
+    character_engine: Literal["kit", "legacy"] | None = None
+    prop_engine: Literal["catalog", "legacy"] | None = None
+    asset_style: Literal["low", "mid"] | None = None
+    variants: StrictInt = Field(default=1, ge=1, le=4)
+    general: bool = False
+    prop_preset: Literal["unity", "unreal", "godot"] = "godot"
     revision_of: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     features: list[str] = Field(default_factory=list, max_length=25)
     dimensions_mm: tuple[float, float, float] | None = None
@@ -118,6 +151,37 @@ class SceneInput(MediaInput):
     hole_tolerance_mm: float | None = Field(default=None, ge=0, le=1000)
     hole_diameters_mm: list[float] = Field(default_factory=list, max_length=50)
     min_wall_mm: float | None = Field(default=None, gt=0, le=1000)
+
+
+class ForgeRequest(BaseModel):
+    project_id: str = Field(min_length=1, max_length=80)
+    prompt: str = Field(min_length=2, max_length=160)
+    slot: Literal["head", "back", "hand"]
+
+
+class ForgeApproval(BaseModel):
+    project_id: str
+    confirmed: StrictBool
+
+
+class NeuralSceneInput(MediaInput):
+    provider: ProviderId = "step1x-3d"
+    variants: StrictInt = Field(default=3, ge=1, le=4)
+    rig: bool = True
+
+
+class RatingCriteria(BaseModel):
+    face: StrictInt = Field(ge=1, le=5)
+    hands: StrictInt = Field(ge=1, le=5)
+    proportions: StrictInt = Field(ge=1, le=5)
+    clothing: StrictInt = Field(ge=1, le=5)
+    pose: StrictInt = Field(ge=1, le=5)
+
+
+class SceneRating(BaseModel):
+    project_id: str = Field(min_length=1, max_length=80)
+    rating: StrictInt = Field(ge=1, le=5)
+    criteria: RatingCriteria | None = None
 
 
 class ImageInput(MediaInput):
@@ -507,7 +571,7 @@ class PanelMedia:
                 failure = scene_failure(latest.get("stage"), latest.get("attempt"), type(error).__name__)
                 if safe_detail:
                     failure["reason"] += " " + safe_detail + "."
-                if job.get("asset") and isinstance(error, ToolError):
+                if (job.get("asset") or job.get("product_source") or job.get("neural_provider")) and isinstance(error, ToolError):
                     failure["reason"] = str(error)
                 self.event(task_id, "error", {"type": type(error).__name__})
                 result = {"status": "failed", "backend": job["backend"], "files": [],
@@ -542,12 +606,98 @@ class PanelMedia:
             db.execute("BEGIN IMMEDIATE")
             assign_scene_version(db, task["id"], title, existing)
 
+    def neural_review(self, output, prompt, reference, cancel):
+        router = self.worker.router
+        role = router.cfg.roles.get("vision")
+        if not local_ollama(router) or not role or role.model != "qwen3-vl:4b":
+            return {"status": "unavailable"}
+        try:
+            entry = next((entry for entry in load_registry() if entry.component == "Ollama qwen3-vl"
+                          and entry.version == "4b (a1b29c246319)" and entry.use == "model"
+                          and not violation(entry, "commercial")), None)
+            if entry is None:
+                return {"status": "unavailable"}
+            cfg = router.cfg.model_copy(deep=True)
+            cfg.cloud.enabled = False
+            cfg.ollama.timeout_s = min(cfg.ollama.timeout_s, 30)
+            with self.worker.gpu.model_work(cancel=cancel), httpx.Client(trust_env=False) as client:
+                inventory = client.get(cfg.ollama.base_url.rstrip("/") + "/api/tags", timeout=2)
+                inventory.raise_for_status()
+                if not any(item.get("name") == role.model and str(item.get("digest")).startswith("a1b29c246319")
+                           for item in inventory.json()["models"]):
+                    return {"status": "unavailable"}
+                review = review_image(output.resolve("front.png"), SceneRequirements(description=prompt),
+                                      Router(cfg, client), reference=reference)
+            if review.assessable:
+                return {"status": "assessed", "score": 5 if review.passed else 1,
+                        "detail": review.explanation}
+        except (AgentOSError, ToolError, OSError, ValueError, TypeError, KeyError, httpx.HTTPError):
+            pass
+        return {"status": "unavailable"}
+
     def scene(self, task, job, reference, artifacts, stage, cancel):
         router = self.worker.router
+        if provider := job.get("neural_provider"):
+            work = Workspace(artifacts.root.parent / "neural")
+            with work.open_file("reference.png", "wb") as stream:
+                stream.write(reference)
+            request = NeuralRequest(provider=provider, reference="reference.png", seed=job["asset_seed"],
+                                    rig=job["rig"])
+            report = NEURAL_PROVIDERS.run(
+                request, work.root, router.cfg, self.worker.gpu, cancel=cancel,
+                progress=lambda name, percent: stage("neural_" + name, percent),
+            )
+            output = Workspace(work.resolve(request.request_id))
+            files = ["model.glb", "model.blend", "front.png", "scene-report.json"]
+            for original, target in (("finished.glb", "model.glb"), ("finished.blend", "model.blend")):
+                output.resolve(original).rename(output.resolve(target, writable=True))
+            after = report["finish"]["after"]
+            report["validity"] = {"checks": {"watertight": after["watertight"], "single_shell": after["shells"] == 1}}
+            report["validity"]["status"] = "passed" if all(report["validity"]["checks"].values()) else "failed"
+            report["critic"] = self.neural_review(output, task["request"], reference, cancel)
+            report["ranking"] = neural_score(report)
+            with output.open_file("scene-report.json", "w") as stream:
+                json.dump(report, stream, ensure_ascii=False)
+            usage = {key: report[key] for key in ("profile", "commercial_ok", "license_reasons") if key in report}
+            if job.get("personal_only"):
+                usage.update(profile="personal", commercial_ok=False,
+                             license_reasons=list(dict.fromkeys(usage.get("license_reasons", []) + job["personal_only"])))
+            if usage:
+                files.append("scene-manifest.json")
+                report.update(usage, files=files)
+                for filename, data in (("scene-report.json", report), ("scene-manifest.json", usage | {"files": files})):
+                    with output.open_file(filename, "w") as stream:
+                        json.dump(data, stream, ensure_ascii=False)
+            result = self.prepare_asset_result(task, job, reference, artifacts, stage, output, report, files)
+            return result | {"ranking": report["ranking"]} | usage
+        if product := job.get("product_source"):
+            origin = self.worker.store.task(product)
+            if origin["project_id"] != task["project_id"] or origin["kind"] != "scene" or origin["status"] != "done":
+                raise ToolError("Исходная модель недоступна в этом проекте.")
+            if reason := self.sale_restriction(product):
+                raise ToolError(reason)
+            settings = ProductRequest.model_validate(job["product_settings"])
+            artifact = "model.glb" if settings.action == "figurine" else "model.stl"
+            self.artifact(product, artifact)
+            source = self.read_artifact(product, artifact, EXPORT_LIMIT)
+            return prepare_product(artifacts, source, settings.action, settings, router.cfg, stage)
         if "template" in job:
             result = render_organizer(job["template"], artifacts.root.parent / "scene-work", router.cfg.sandbox, stage)
             self.event(task["id"], "scene_geometry", {"status": "ok", "attempt": 1})
-            return {**self.prepare_scene_result(result, artifacts, stage, "openscad"), "route": job.get("route")}
+            prepared = self.prepare_scene_result(result, artifacts, stage, "openscad")
+            if job["template"]["id"] in PRINT_DESIGNS:
+                stage("geometry", 1)
+                printed = inspect_print(artifacts, "model.stl", router.cfg.sandbox, router.cfg.print)
+                prepared["print"] = printed["print"]
+                prepared["files"].append("print-report.json")
+                if printed["3mf"]:
+                    prepared["files"].append(printed["3mf"])
+            return {**prepared, "route": job.get("route")}
+        kit = job.get("asset") == "character" and job.get("character_engine") == "kit"
+        if job.get("prop_catalog"):
+            return self.prop_scene(task, job, reference, artifacts, stage, cancel)
+        if kit:
+            return self.kit_scene(task, job, reference, artifacts, stage, cancel)
         if not local_ollama(router) or not scene_image_available():
             raise RuntimeError("Требуются локальная Ollama и Docker-образ 3D")
         cfg = router.cfg.model_copy(deep=True)
@@ -563,12 +713,70 @@ class PanelMedia:
                 task["request"], job["features"], reference, job["asset"], routed, stage,
                 lambda photo: self.event(task["id"], "scene_photo", {
                     "status": "ok", "description": photo.silhouette, "observation": photo.model_dump()}))
+            requested = requested_features(task["request"], job["features"], routed)
+        spec = vary_legacy(spec, job, task["request"])
         data = {"spec": spec.model_dump(), "prompt": task["request"], "features": job["features"], "provider": "blender-procedural",
                 "interpreter": model, "reference": observation.model_dump() if observation else None,
+                "requested_features": requested,
                 "reference_sha256": hashlib.sha256(reference).hexdigest() if reference else None}
         self.event(task["id"], "scene_spec", data)
-        work, report = render_asset(artifacts.root.parent / "scene-work", cfg.sandbox, stage, data)
+        work, report = render_asset(artifacts.root.parent / "scene-work", cfg.sandbox, stage, data, reference)
         files = [*ASSET_FILES, *(["pose.png"] if spec.rigged else [])]
+        return self.prepare_asset_result(task, job, reference, artifacts, stage, work, report, files)
+
+    def kit_scene(self, task, job, reference, artifacts, stage, cancel):
+        router = self.worker.router
+        cfg = router.cfg.model_copy(deep=True)
+        cfg.cloud.enabled = False
+        if local_ollama(router):
+            with self.worker.gpu.model_work(cancel=cancel), httpx.Client(trust_env=False) as client:
+                data = prepare_kit(task["request"], job["features"], reference, Router(cfg, client), stage,
+                                   lambda photo: self.event(task["id"], "scene_photo", {
+                                       "status": "ok", "description": photo.silhouette,
+                                       "observation": photo.model_dump(),
+                                   }))
+        elif reference:
+            raise ToolError("Для анализа референса требуется локальная Ollama и роль vision.")
+        else:
+            data = prepare_kit(task["request"], job["features"], None, None, stage)
+        if job.get("asset_style"):
+            data["spec"]["body"]["style"] = job["asset_style"]
+        if (seed := job.get("asset_seed")) is not None:
+            data["spec"]["seed"] = seed
+            if not data["spec"]["body"].get("chunky") and not re.search(
+                    r"head|limb|голов|пропорц", task["request"], re.IGNORECASE):
+                data["spec"]["body"]["head_scale"] = .96 + (seed % 13) / 100
+        self.event(task["id"], "scene_spec", data)
+        work, report = render_kit(artifacts.root.parent / "scene-work", cfg.sandbox, stage, data, reference)
+        report["kit_review"] = {"status": "not_configured"}
+        if local_ollama(router) and cfg.roles.get("vision") and cfg.roles["vision"].model == "qwen3-vl:4b":
+            stage("vision", 1)
+            with self.worker.gpu.model_work(cancel=cancel), httpx.Client(trust_env=False) as client:
+                report["kit_review"] = review_kit(work, report, Router(cfg, client), client)
+        report["ranking"] = rank_kit(report)
+        with work.open_file("scene-report.json", "w") as stream:
+            json.dump(report, stream, ensure_ascii=False)
+        result = self.prepare_asset_result(task, job, reference, artifacts, stage, work, report, list(KIT_FILES))
+        return result | {"ranking": report["ranking"], "kit_review": report["kit_review"]}
+
+    def prop_scene(self, task, job, reference, artifacts, stage, cancel):
+        router = self.worker.router
+        cfg = router.cfg.model_copy(deep=True)
+        cfg.cloud.enabled = False
+        options = {"dimensions_mm": job.get("dimensions_mm"), "preset": job["prop_preset"], "reference": reference}
+        options.update(style=job.get("asset_style"), seed=job.get("asset_seed"))
+        prompt, features = task["request"], job["features"]
+        if local_ollama(router):
+            with self.worker.gpu.model_work(cancel=cancel), httpx.Client(trust_env=False) as client:
+                data = prepare_prop(prompt, features, Router(cfg, client), stage, **options)
+        elif reference:
+            raise ToolError("Для анализа референса нужна локальная роль vision.")
+        else:
+            data = prepare_prop(prompt, features, None, stage, **options)
+        work, report = render_prop(artifacts.root.parent / "scene-work", cfg.sandbox, stage, data)
+        return self.prepare_asset_result(task, job, reference, artifacts, stage, work, report, list(PROP_FILES))
+
+    def prepare_asset_result(self, task, job, reference, artifacts, stage, work, report, files):
         stage("prepare_result", 1)
         for name in files:
             with work.open_file(name, "rb") as stream:
@@ -587,11 +795,16 @@ class PanelMedia:
             with artifacts.open_file("scene-reference.png", "wb") as stream:
                 stream.write(reference)
             files.append("scene-reference.png")
-        self.event(task["id"], "scene_geometry", {"status": "ok", "attempt": 1})
+        checks = report.get("validity", {}).get("checks", {})
+        failed = [key for key, ok in checks.items() if not ok]
+        self.event(task["id"], "scene_geometry", {"status": "failed" if failed else "ok", "attempt": 1,
+                                                "detail": ", ".join(failed) if failed else ""})
         # F3.2: валидность и качество — разные поля. Сборка и импорт GLB не говорят,
         # что модель хорошая: оценку ставит набор evals/3d и владелец.
         return {"status": "done", "backend": "blender", "files": files, "attempts": 1, "asset": report,
-                "route": job.get("route"), "visual_review": False, "quality": quality_state()}
+                "coverage": report["coverage"], "route": job.get("route"),
+                "character_engine": job.get("character_engine"),
+                "visual_review": False, "quality": quality_state()}
 
     def render_scene(self, task, job, reference, artifacts, stage, cancel, router):
         requirements = SceneRequirements(description=task["request"], features=job["features"],
@@ -660,6 +873,17 @@ class PanelMedia:
         with self.worker.store.connection() as db:
             self.worker.store._event(db, task_id, component, payload)
 
+    def sale_restriction(self, task_id):
+        result = self.result(task_id) or {}
+        asset = result.get("asset") or {}
+        if any(item.get("commercial_ok") is False or item.get("profile") == "personal"
+               for item in (result, asset)):
+            reasons = result.get("license_reasons") or asset.get("license_reasons") or []
+            return "Только личное использование. Продажа запрещена." + (" " + " ".join(reasons) if reasons else "")
+        if (result.get("route") or {}).get("mode") == "neural" and result.get("commercial_ok") is not True:
+            return "Коммерческий допуск этой нейро-версии не подтверждён."
+        return None
+
     def result(self, task_id):
         return self.latest(task_id, "media_result")
 
@@ -685,7 +909,9 @@ class PanelMedia:
             if task["project_id"] is not None:
                 url += "?" + urlencode({"project_id": task["project_id"]})
             source = {"status": "available", "name": "model.blend", "download_url": url}
-        return {**result, "files": files, "source": source}
+        with self.worker.store.connection() as db:
+            rated = owner_quality(db, task["id"])
+        return {**result, "files": files, "source": source, "sale_restriction": self.sale_restriction(task["id"]), **({"quality": rated} if rated else {})}
 
     @staticmethod
     def completed_openscad(task, result) -> bool:
@@ -823,6 +1049,9 @@ class PanelMedia:
         options = json.loads(job["options"]) if job else {}
         return {"backend": options.get("backend"), "has_reference": options.get("has_reference"),
                 "route": options.get("route"), "version": version,
+                "character_engine": options.get("character_engine"),
+                "prop_engine": options.get("prop_engine"), "asset_style": options.get("asset_style"),
+                "candidate": candidate(options),
                 **({"template": options["template"]} if "template" in options else {}),
                 **{name: self.latest(task_id, "scene_" + name)
                    for name in ("photo", "geometry", "visual", "script")}}
@@ -949,9 +1178,170 @@ def media_routes(worker, authorize):
             options["windows_path"] = windows_path
         return {"id": worker.enqueue(value.prompt, "", value.project_id, kind, options, reference)}
 
+    def project_scene(task_id, project_id):
+        project(project_id)
+        try:
+            scene_task = worker.store.task(task_id)
+        except KeyError as error:
+            raise HTTPException(404, "Сцена проекта не найдена.") from error
+        if (scene_task["project_id"] != project_id or scene_task["kind"] != "scene"
+                or scene_task["status"] != "done" or scene_task["archived"]):
+            raise HTTPException(404, "Готовая сцена проекта не найдена.")
+        return scene_task
+
+    @routes.get("/scene/variants/{group}")
+    def scene_variants(group: str, project_id: str):
+        project(project_id)
+        if not re.fullmatch(r"[a-f0-9]{32}", group):
+            raise HTTPException(404, "Группа вариантов не найдена.")
+        with worker.store.connection() as db:
+            rows = variant_rows(db, project_id, group)
+        if not rows:
+            raise HTTPException(404, "Группа вариантов не найдена.")
+        if rows[0].get("neural") or rows[0].get("kit"):
+            for row in rows:
+                row["ranking"] = (media.result(row["id"]) or {}).get("ranking") if row["status"] == "done" else None
+            rows.sort(key=lambda row: (row["archived"], row["ranking"] is None,
+                                       -(row["ranking"] or {}).get("total", 0), row["index"]))
+            if rows[0].get("kit") and all(row["archived"] or row["status"] in {"done", "failed", "cancelled"} for row in rows):
+                best = next((row for row in rows if not row["archived"] and row["ranking"]), None)
+                if best:
+                    best["best"] = True
+        return rows
+
+    @routes.post("/scene/tasks/{task_id}/rating")
+    def rate_scene(task_id: str, value: SceneRating):
+        critic = ((media.result(task_id) or {}).get("kit_review") or {}).get("overall")
+        critic = ((media.result(task_id) or {}).get("kit_review") or {}).get("overall")
+        project_scene(task_id, value.project_id)
+        with worker.store.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM tasks WHERE id=? AND project_id=? AND archived=0 AND status='done'",
+                              (task_id, value.project_id)).fetchone():
+                raise HTTPException(404, "Готовая сцена проекта не найдена.")
+            db.execute("INSERT INTO scene_ratings VALUES(?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) "
+                       "ON CONFLICT(task_id) DO UPDATE SET rating=excluded.rating,updated=excluded.updated",
+                       (task_id, value.rating))
+            if value.criteria is not None or type(critic) is int:
+                delta = value.rating - critic if type(critic) is int else None
+                db.execute("INSERT INTO scene_rating_details VALUES(?,?,?) ON CONFLICT(task_id) DO UPDATE SET "
+                           "criteria=CASE WHEN excluded.criteria='null' THEN criteria ELSE excluded.criteria END, "
+                           "critic_delta=excluded.critic_delta",
+                           (task_id, value.criteria.model_dump_json() if value.criteria else "null", delta))
+            return owner_quality(db, task_id)
+
+    @routes.post("/scene/tasks/{task_id}/product", status_code=201)
+    def start_product(task_id: str, value: ProductRequest):
+        origin = project_scene(task_id, value.project_id)
+        if reason := media.sale_restriction(task_id):
+            raise HTTPException(403, reason)
+        selected = project(value.project_id)
+        artifact = "model.glb" if value.action == "figurine" else "model.stl"
+        try:
+            media.artifact(task_id, artifact)
+        except KeyError as error:
+            raise HTTPException(422, "У исходной задачи нет подходящего экспорта.") from error
+        image = ASSET_IMAGE if value.action == "figurine" else SCENE_IMAGE
+        if not docker_image_available(image) or not scene_image_available():
+            raise HTTPException(503, "Требуются локальные образы для обработки 3D.")
+        options = {"backend": "openscad", "product_source": task_id, "product_settings": value.model_dump(),
+                   "windows_path": selected["windows_path"], "revision_of": task_id}
+        return {"id": worker.enqueue("Подготовка товара · " + origin["request"], "", value.project_id, "scene", options)}
+
+    forge_root = worker.data_dir / "part-forge"
+
+    def forge_record(identifier, project_id):
+        project(project_id)
+        if not re.fullmatch(r"forge-[a-f0-9]{32}", identifier):
+            raise HTTPException(404, "Кандидат не найден.")
+        try:
+            ws = Workspace(forge_root / identifier, create=False)
+            with ws.open_file("candidate.json") as stream:
+                record = json.load(stream)
+        except (OSError, ToolError) as error:
+            raise HTTPException(404, "Кандидат не найден.") from error
+        if record["project_id"] != project_id:
+            raise HTTPException(404, "Кандидат не найден.")
+        return ws, record
+
+    @routes.post("/scene/forge", status_code=201)
+    def create_forge(value: ForgeRequest):
+        project(value.project_id)
+        router = worker.router
+        role = router.cfg.roles.get("coder")
+        if not local_ollama(router) or not role or role.model != "qwen3-coder:30b":
+            raise HTTPException(503, "Требуется локальный аудированный Qwen3-Coder.")
+        try:
+            licensed = any(entry.component == "Ollama qwen3-coder" and entry.version == "30b (06c1097efce0)"
+                           and not violation(entry, "commercial") for entry in load_registry())
+            cfg = router.cfg.model_copy(deep=True)
+            cfg.cloud.enabled = False
+            cfg.roles["coder"].timeout_s = min(role.timeout_s, 120)
+            with worker.gpu.model_work(), httpx.Client(trust_env=False) as client:
+                inventory = client.get(cfg.ollama.base_url.rstrip("/") + "/api/tags", timeout=2)
+                inventory.raise_for_status()
+                if not licensed or not any(item.get("name") == role.model and str(item.get("digest")).startswith("06c1097efce0")
+                                           for item in inventory.json()["models"]):
+                    raise HTTPException(503, "Ревизия Qwen3-Coder не прошла допуск.")
+                source = Router(cfg, client).chat("coder", [
+                    {"role":"system", "content": "Reply with raw Python only. One function def generate(): with a single "
+                     "return list of literal tuples. First operation box/oval, then optional transforms. "
+                     "Allowed: (box or oval, centerX,Y,Z,sizeX,Y,Z), (bevel,offset), (mirror,), "
+                     "(array,count,dx,dy,dz), (subdivide,1), (displace,value). Sizes in fractions of height. "
+                     "Fit entirely in +/-0.09 on each axis. No imports, comments, calls or loops."},
+                    {"role":"user", "content": value.slot + ": " + value.prompt},
+                ], num_predict=450, max_retries=0).content.strip()
+            ws, record = generate_candidate(forge_root, value.project_id, value.prompt, value.slot, source,
+                                            role.model, audit_timestamp(), cfg.sandbox)
+            record["review"] = media.neural_review(ws, value.prompt, None, None)
+            with ws.open_file("candidate.json", "xb") as stream:
+                stream.write(json.dumps(record, ensure_ascii=False).encode("utf-8"))
+            return record
+        except (AgentOSError, SyntaxError, OSError, TypeError, ValueError, ToolError, httpx.HTTPError) as error:
+            raise HTTPException(422, "Кандидат отклонён генератором, геометрией или окружением.") from error
+
+    @routes.get("/scene/forge/{identifier}/preview")
+    def forge_preview(identifier: str, project_id: str):
+        ws, _ = forge_record(identifier, project_id)
+        with ws.open_file("front.png", "rb") as stream:
+            return Response(decode_bitmap(stream.read(MAX_UPLOAD+1), "image/png"), media_type="image/png")
+
+    @routes.post("/scene/forge/{identifier}/approve")
+    def approve_forge(identifier: str, value: ForgeApproval):
+        _, record = forge_record(identifier, value.project_id)
+        try:
+            return approve(record, value.confirmed)
+        except RuntimeError as error:
+            raise HTTPException(409, "Публикация кандидата недоступна.") from error
+        except (PermissionError, ValueError, OSError, ToolError) as error:
+            raise HTTPException(409, str(error)) from error
+
+    @routes.get("/scene/neural/status")
+    def neural_scene_status():
+        return NEURAL_PROVIDERS.status(worker.router.cfg)
+
+    @routes.post("/scene/neural/tasks", status_code=201)
+    async def enqueue_neural(request: Request):
+        value, reference = await media_input(request, NeuralSceneInput)
+        selected = project(value.project_id)
+        if not selected or reference is None or not value.prompt.strip():
+            raise HTTPException(422, "Выберите проект, название и референс.")
+        reasons, _folder, detail = NEURAL_PROVIDERS.provider_state(value.provider, worker.router.cfg)
+        if reasons:
+            raise HTTPException(503, detail)
+        options = {"backend": "blender", "windows_path": selected["windows_path"],
+                   "neural_provider": value.provider, "rig": value.rig,
+                   "route": {"mode": "neural", "engine": "blender"}}
+        usage = NEURAL_PROVIDERS.usage(value.provider, worker.router.cfg)
+        if not usage["commercial_ok"]:
+            options["personal_only"] = usage["license_reasons"]
+        jobs = candidate_jobs(value.prompt, options, reference, value.variants)
+        ids = worker.enqueue_many(value.project_id, "scene", jobs)
+        return {"id": ids[0], "ids": ids}
+
     @routes.get("/scene/templates")
-    def scene_templates():
-        return catalog()
+    def scene_templates(expanded: bool = False):
+        return catalog(expanded=expanded)
 
     def enqueue_template(project_id, parameters, template_id, parent=None, *, route=None, prompt=None):
         selected_project = project(project_id)
@@ -1015,8 +1405,22 @@ def media_routes(worker, authorize):
             raise HTTPException(422, "Игровые модели требуют Blender.")
         requested = value.backend
         backend, mode, auto = scene_route(requested, value.asset, value.prompt, value.dimensions_mm, value.hole_count)
+        if value.general and not value.asset and requested != "auto":
+            backend, mode, auto = requested, None, False
+        catalog_prop = mode == "prop" and value.prop_engine != "legacy"
+        if mode == "prop":
+            value.prop_engine = "catalog" if catalog_prop else "legacy"
+        elif value.prop_engine is not None:
+            raise HTTPException(422, "Движок предметов доступен для игровых объектов.")
+        if value.variants > 1 and mode is None:
+            raise HTTPException(422, "Варианты доступны для игровых ассетов.")
         route = {"requested": requested, "engine": backend, "mode": mode, "automatic": auto}
-        if (auto and not value.revision_of and backend == "openscad" and reference is None and not value.features
+        kit = mode == "character" and value.character_engine != "legacy"
+        if mode == "character":
+            value.character_engine = "kit" if kit else "legacy"
+        elif value.character_engine is not None:
+            raise HTTPException(422, "Движок персонажа доступен только для персонажей.")
+        if (auto and value.variants == 1 and not value.revision_of and backend == "openscad" and reference is None and not value.features
                 and value.min_wall_mm is None and not value.hole_diameters_mm):
             plate = plate_from_dimensions(value.prompt, value.dimensions_mm, value.hole_count, value.hole_diameter_mm)
             if plate:
@@ -1027,19 +1431,25 @@ def media_routes(worker, authorize):
         if mode and value.dimensions_mm:
             value.features = [*value.features, "Requested XYZ millimeters: " + str(value.dimensions_mm)]
         capabilities = await run_in_threadpool(scene_capabilities)
-        if not capabilities["image_available"]:
+        if not capabilities["image_available"] and not kit and not catalog_prop:
             raise HTTPException(503, f"Требуется локальный Docker-образ {SCENE_IMAGE}")
         if reference is not None and not capabilities["vision"]:
             raise HTTPException(503, "Для анализа референса требуется установленная локальная роль vision.")
-        if mode and (not capabilities["asset_image"] or not capabilities["asset_model"]):
+        if (kit or catalog_prop) and not capabilities["asset_image"]:
+            raise HTTPException(503, f"Для конструктора требуется образ {ASSET_IMAGE}.")
+        if mode and not (kit or catalog_prop) and (not capabilities["asset_image"] or not capabilities["asset_model"]):
             raise HTTPException(503, f"Для GLB требуется образ {ASSET_IMAGE} и локальная модель fast или coder.")
         if not mode and (not capabilities["coder"] or backend == "blender" and not capabilities["critic"]):
             raise HTTPException(503, "Нужны роли Ollama coder, heavy для Blender и vision для фото")
         value.backend, value.asset = backend, mode
         options = value.model_dump(exclude={"project_id", "chat_id", "prompt", "reference", "mime"})
-        options.update(has_reference=reference is not None, route=route)
+        options.update(has_reference=reference is not None, route=route, prop_catalog=catalog_prop)
         if selected_project:
             options["windows_path"] = selected_project["windows_path"]
+        if mode and (value.variants > 1 or value.asset_style):
+            ids = worker.enqueue_many(value.project_id, "scene",
+                                      candidate_jobs(value.prompt, options, reference, value.variants))
+            return {"id": ids[0], "ids": ids}
         return {"id": worker.enqueue(value.prompt, "", value.project_id, "scene", options, reference)}
 
     @routes.post("/images/compose")
@@ -1184,7 +1594,8 @@ def media_routes(worker, authorize):
             "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
 
     @routes.get("/media/{task_id}/{name}")
-    def download(task_id: str, name: str, project_id: str | None = None):
+    def download(task_id: str, name: str, project_id: str | None = None,
+                 purpose: Literal["personal", "sale"] = "personal"):
         try:
             if name == SCAD_NAME:
                 task = worker.store.task(task_id)
@@ -1196,9 +1607,18 @@ def media_routes(worker, authorize):
                 task = media.artifact(task_id, name)
                 if task["kind"] == "scene" and (task["project_id"] != project_id or task["archived"]):
                     raise KeyError(name)
+                if task["kind"] == "scene" and purpose == "sale" and (reason := media.sale_restriction(task_id)):
+                    raise HTTPException(403, reason)
                 content = media.read_artifact(task_id, name, EXPORT_LIMIT)
+                if task["kind"] == "scene" and name == "scene-report.json":
+                    with worker.store.connection() as db:
+                        rated = owner_quality(db, task_id)
+                    if rated:
+                        content = json.dumps({**json.loads(content), "quality": rated}, ensure_ascii=False).encode()
         except (KeyError, OSError, ToolError, ProjectPathError) as error:
             raise HTTPException(404, "Файл результата недоступен") from error
+        if task["kind"] == "scene" and purpose == "sale" and (reason := media.sale_restriction(task_id)):
+            raise HTTPException(403, reason)
         if len(content) > EXPORT_LIMIT:
             raise HTTPException(413, "Файл результата превышает лимит")
         return Response(content, media_type=ARTIFACT_TYPES[name], headers={
@@ -1292,11 +1712,13 @@ def media_routes(worker, authorize):
         return {"ok": True}
 
     @routes.post("/media/{task_id}/publish")
-    def publish_result(task_id: str):
+    def publish_result(task_id: str, purpose: Literal["personal", "sale"] = "personal"):
         try:
             task = worker.store.task(task_id)
             result = media.result(task_id)
             target = project(task["project_id"])
+            if task["kind"] == "scene" and purpose == "sale" and (reason := media.sale_restriction(task_id)):
+                raise HTTPException(403, reason)
             saving = media.latest(task_id, "media_save") or {}
             if (not target or not result or result["status"] not in {"done", "geometry_only"}
                     or not result.get("files") or task["status"] not in {"done", "failed", "interrupted"}):
@@ -1320,13 +1742,15 @@ def media_routes(worker, authorize):
             raise HTTPException(409, str(error)) from error
 
     @routes.post("/media/{task_id}/save")
-    def save_image(task_id: str, value: SaveImage):
+    def save_image(task_id: str, value: SaveImage, purpose: Literal["personal", "sale"] = "personal"):
         if value.filename.rsplit(".", 1)[1] != value.artifact.rsplit(".", 1)[1]:
             raise HTTPException(422, "Расширение имени должно совпадать с типом результата")
         limit = media.result_limit if value.artifact == "image.png" else EXPORT_LIMIT
         try:
             task = media.artifact(task_id, value.artifact)
             target = project(task["project_id"])
+            if task["kind"] == "scene" and purpose == "sale" and (reason := media.sale_restriction(task_id)):
+                raise HTTPException(403, reason)
             if not target or target["mode_sync"] != "mirror":
                 raise HTTPException(409, "Сохранение доступно в связанном проекте mirror")
             workspace = Workspace(worker.projects.workspace_path(target))

@@ -1026,6 +1026,7 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
                 item = {**dict(row), "ui_status": public_status(row["status"], stage)}
                 if kind == "scene":
                     item["model_version"] = scene_version(db, row["id"])
+                    item["sale_restriction"] = worker.media.sale_restriction(row["id"])
                 result.append(item)
             return result
 

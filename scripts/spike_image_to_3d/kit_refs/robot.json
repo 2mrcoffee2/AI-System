@@ -1,0 +1,25 @@
+{
+  "spec": {
+    "version": 2,
+    "name": "Робот",
+    "body": {
+      "height_m": 1.62, "build": "balanced", "head_scale": 1.15,
+      "limb_scale": 0.93, "style": "low", "chibi": false, "skin": "#66858F"
+    },
+    "pose": "A",
+    "hair": null,
+    "headwear": {"id": "cap", "color": "#384F58", "material": "metal", "scale": 1},
+    "torso": {"id": "chest_armor", "color": "#238A9D", "material": "metal", "scale": 1},
+    "cloak": null,
+    "belt": {"id": "belt", "color": "#34474F", "material": "metal", "scale": 1},
+    "bag": {"id": "backpack", "color": "#384F58", "material": "metal", "scale": 1},
+    "legs": {"id": "trousers", "color": "#526674", "material": "metal", "scale": 1},
+    "footwear": {"id": "boots", "color": "#465E69", "material": "metal", "scale": 1},
+    "hands": {"id": "gloves", "color": "#238A9D", "material": "metal", "scale": 1},
+    "accessories": [
+      {"id": "pauldron", "color": "#C78A3D", "material": "metal", "scale": 1}
+    ],
+    "seed": 403,
+    "white_background": true
+  }
+}

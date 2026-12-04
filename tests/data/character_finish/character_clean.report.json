@@ -1,0 +1,46 @@
+{
+  "before": {
+    "triangles": 3916,
+    "shells": 181,
+    "watertight": false,
+    "open_edges": 1550,
+    "bbox": {
+      "min": [
+        -0.4529670178890228,
+        -0.16516482830047607,
+        0.0
+      ],
+      "max": [
+        0.4529670476913452,
+        0.1493406593799591,
+        1.7564834356307983
+      ]
+    }
+  },
+  "after": {
+    "triangles": 1500,
+    "shells": 8,
+    "watertight": true,
+    "open_edges": 0,
+    "bbox": {
+      "min": [
+        -0.4807332754135132,
+        -0.16154059767723083,
+        0.0
+      ],
+      "max": [
+        0.4807332754135132,
+        0.16154059767723083,
+        1.8000000715255737
+      ]
+    }
+  },
+  "removed_small_shells": 173,
+  "rig_quality": {
+    "status": "ok",
+    "reasons": [],
+    "max_edge_stretch": 1.2983,
+    "suspicious_vertices": 0,
+    "unweighted_vertices": 0
+  }
+}

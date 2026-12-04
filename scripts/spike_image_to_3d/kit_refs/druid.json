@@ -1,0 +1,26 @@
+{
+  "spec": {
+    "version": 2,
+    "name": "Лесной друид",
+    "body": {
+      "height_m": 1.75, "build": "balanced", "head_scale": 1,
+      "limb_scale": 1, "style": "mid", "chibi": false, "skin": "#BA8267"
+    },
+    "pose": "A",
+    "hair": {"id": "hair_bun", "color": "#613B2B", "material": "cloth", "scale": 1},
+    "headwear": null,
+    "torso": {"id": "tunic", "color": "#895C3E", "material": "leather", "scale": 1},
+    "cloak": {
+      "id": "cloak_long", "color": "#3D5748", "material": "cloth", "scale": 1,
+      "leaves": true, "leaf_count": 44, "leaf_size": 1, "leaf_color": "#718848"
+    },
+    "belt": {"id": "belt", "color": "#493729", "material": "leather", "scale": 1},
+    "bag": {"id": "belt_pouch", "color": "#AF7343", "material": "leather", "scale": 1},
+    "legs": {"id": "trousers", "color": "#554F42", "material": "cloth", "scale": 1},
+    "footwear": {"id": "boots", "color": "#493729", "material": "leather", "scale": 1},
+    "hands": null,
+    "accessories": [],
+    "seed": 401,
+    "white_background": true
+  }
+}

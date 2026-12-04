@@ -1,0 +1,26 @@
+{
+  "spec": {
+    "version": 2,
+    "name": "Рыцарь",
+    "body": {
+      "height_m": 1.8, "build": "stocky", "head_scale": 1,
+      "limb_scale": 1, "style": "low", "chibi": false, "skin": "#B77F62"
+    },
+    "pose": "A",
+    "hair": {"id": "hair_short", "color": "#594437", "material": "cloth", "scale": 1},
+    "headwear": null,
+    "torso": {"id": "chest_armor", "color": "#80909C", "material": "metal", "scale": 1},
+    "cloak": null,
+    "belt": {"id": "belt", "color": "#47342C", "material": "leather", "scale": 1},
+    "bag": null,
+    "legs": {"id": "trousers", "color": "#514752", "material": "cloth", "scale": 1},
+    "footwear": {"id": "boots", "color": "#6B7D8B", "material": "metal", "scale": 1},
+    "hands": {"id": "bracers", "color": "#80909C", "material": "metal", "scale": 1},
+    "accessories": [
+      {"id": "pauldron", "color": "#80909C", "material": "metal", "scale": 1},
+      {"id": "shield", "color": "#76555A", "material": "wood", "scale": 1}
+    ],
+    "seed": 402,
+    "white_background": true
+  }
+}

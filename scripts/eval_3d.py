@@ -16,6 +16,9 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -28,20 +31,23 @@ from agentos.eval_3d import (
     load_requests,
     render_request,
     rescore,
+    runs_on,
     score_row,
     score_with_vision,
     table,
     write_table,
 )
+from agentos.router import AgentOSError
 from agentos.scene_pipeline import vision_available
 from agentos.tools.base import ToolError
 
 REQUESTS = ROOT / "evals" / "3d" / "requests.json"
+KIT_REQUESTS = ROOT / "evals" / "3d" / "run1.json"
+RUN2_REQUESTS = ROOT / "evals" / "3d" / "run2.json"
 
 
 def build_router():
     """Роутер по конфигурации владельца; облако выключено принудительно."""
-    import httpx
 
     from agentos.config import load_config
     from agentos.router import Router
@@ -53,7 +59,8 @@ def build_router():
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Набор качества 3D-персонажей")
-    parser.add_argument("--requests", default=str(REQUESTS), help="файл набора запросов")
+    parser.add_argument("--requests", help="файл набора запросов")
+    parser.add_argument("--path", choices=("legacy", "kit", "run2"), default="legacy", help="движок оценки")
     parser.add_argument("--out", default=str(ROOT / "runs" / "3d-quality"), help="папка отчёта")
     parser.add_argument("--only", nargs="*", help="только эти идентификаторы запросов")
     parser.add_argument("--dry-run", action="store_true", help="план без Ollama и Docker")
@@ -68,7 +75,9 @@ def main(argv=None) -> int:
         print("средняя оценка владельца:", data["average"], "· строк без оценки:", len(data["owner_pending"]))
         return 0
 
-    requests = load_requests(args.requests)
+    defaults = {"legacy": REQUESTS, "kit": KIT_REQUESTS, "run2": RUN2_REQUESTS}
+    source = Path(args.requests) if args.requests else defaults[args.path]
+    requests = load_requests(source)
     if args.only:
         requests = [item for item in requests if item.id in set(args.only)]
         if not requests:
@@ -76,7 +85,7 @@ def main(argv=None) -> int:
             return 2
     out = Path(args.out)
     if args.dry_run:
-        for line in dry_run(requests, vision=not args.no_vision):
+        for line in dry_run(requests, vision=not args.no_vision, path=args.path):
             print(line)
         rows = [score_row(request, status="not_rendered", error="--dry-run: без Docker и Ollama")
                 for request in requests]
@@ -84,15 +93,27 @@ def main(argv=None) -> int:
         return 0
 
     router, cfg = build_router()
-    use_vision = not args.no_vision and vision_available(router)
+    if urlsplit(cfg.ollama.base_url).hostname not in {"localhost", "127.0.0.1", "::1"}:
+        if args.path == "legacy":
+            print("Для старого шаблона нужна локальная Ollama.")
+            return 1
+        router = None
+    try:
+        use_vision = router is not None and not args.no_vision and vision_available(router)
+    except (AgentOSError, OSError, httpx.HTTPError):
+        use_vision = False
     if not use_vision:
         print("Визуальная модель недоступна или отключена: оценку vision не ставим")
     rows = []
     for request in requests:
+        if not runs_on(request, args.path):
+            rows.append(score_row(request, status="planned", error="Маршрут запланирован."))
+            continue
         print("—", request.id, flush=True)
         try:
-            built = render_request(request, out, out / "work", router, cfg.sandbox)
-        except (ToolError, OSError, ValueError) as error:
+            built = render_request(request, out, out / "work", None if args.path == "run2" else router, cfg.sandbox,
+                                   requests_root=source.parent, path=args.path, printer=cfg.print)
+        except (AgentOSError, ToolError, OSError, ValueError, httpx.HTTPError) as error:
             print("   не собрано:", error)
             rows.append(score_row(request, status="failed", error=str(error)))
             continue
@@ -100,14 +121,21 @@ def main(argv=None) -> int:
         if use_vision:
             try:
                 row = score_row(request, status="rendered", views=built["views"], report=built["report"],
-                                vision=score_with_vision(row, request, router, out))
-            except (ToolError, OSError, ValueError) as error:
+                                vision=score_with_vision(row, request, router, out, path=args.path))
+            except (AgentOSError, ToolError, OSError, ValueError, httpx.HTTPError) as error:
                 print("   оценка vision не получена:", error)
+                row["vision_error"] = str(error)
         rows.append(row)
-    print("лист:", contact_sheet(rows, out / SHEET_NAME, out))
-    print("таблица:", write_table(table(rows), out / TABLE_NAME))
+    print("лист:", contact_sheet([row for row in rows if row["status"] != "planned"], out / SHEET_NAME, out))
+    data = table(rows)
+    data["path"] = args.path
+    data["vision_model"] = router.role("vision").model if use_vision else None
+    print("таблица:", write_table(data, out / TABLE_NAME))
+    print("vision_average:", data["vision_average"], "· fidelity_average (IoU силуэта):",
+          data["fidelity_average"], "· оценка владельца:", data["average"])
+    print("fidelity — подсказка для выбора кандидата, не замена оценки владельца.")
     print("Заполните поле owner в каждой строке: без него качество считается неоценённым.")
-    return 0
+    return int(any(row["status"] == "failed" or row["validity"]["status"] == "failed" for row in rows))
 
 
 if __name__ == "__main__":

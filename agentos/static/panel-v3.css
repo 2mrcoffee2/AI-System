@@ -390,3 +390,13 @@ body[data-workspace="code"] .dock { padding:9px 14px 10px; }
 .v3-video-side .card dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:6px 12px; margin:0 0 10px; font-size:12px; }
 .v3-video-side .card dt { color:var(--muted); }
 .v3-video-side .card dd { margin:0; text-align:right; font-family:var(--mono); overflow-wrap:anywhere; }
+
+/* Карточки 3D Studio наследуют раскладку и просмотрщик панели. */
+.scene-editor [hidden], .scene-candidates[hidden], .scene-form-card [hidden] { display:none !important; }
+.scene-candidates { padding:12px; min-width:0; }
+.scene-candidates .actions, .scene-rating { display:flex; flex-wrap:wrap; gap:6px; }
+.scene-candidates [aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
+.scene-coverage { margin-top:14px; overflow-wrap:anywhere; }
+.scene-rating { margin-top:14px; }
+.scene-rating select { max-width:100%; }
+body[data-workspace="scene"] #main[data-scene-pane="secondary"] .scene-candidates { display:none; }

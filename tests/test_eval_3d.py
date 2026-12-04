@@ -59,6 +59,18 @@ def test_dry_run_plans_every_request_without_docker_or_ollama():
         assert any(line.startswith(request.id + ":") for line in lines)
 
 
+def test_score_row_and_table_carry_fidelity_as_a_hint_not_a_replacement():
+    """H.5: fidelity рядом с vision_average и owner, не заменяет их."""
+    with_fidelity = score_row(make_request("robot-a"), status="rendered",
+                              report={"fidelity": {"silhouette_iou": 0.8, "color_delta": 12.5}})
+    without_fidelity = score_row(make_request("robot-b"), status="rendered", report={})
+    assert with_fidelity["fidelity"] == {"silhouette_iou": 0.8, "color_delta": 12.5}
+    assert without_fidelity["fidelity"] is None
+    data = table([with_fidelity, without_fidelity])
+    assert data["fidelity_average"] == 0.8
+    assert data["average"] is None  # оценка владельца не заполнена — не fidelity её не заменяет
+
+
 def test_dry_run_script_writes_empty_table(tmp_path, monkeypatch):
     import importlib.util
 
@@ -173,7 +185,7 @@ def test_render_request_asks_for_the_back_view_and_collects_four_files(tmp_path,
         captured.update(prompt=prompt, features=features, reference=reference, mode=mode)
         return Spec(), None, "fake-coder"
 
-    def fake_render(work, sandbox, stage, data):
+    def fake_render(work, sandbox, stage, data, reference_image=None):
         captured["data"] = data
         work = Path(work)
         work.mkdir(parents=True, exist_ok=True)

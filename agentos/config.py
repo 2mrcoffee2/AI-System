@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import yaml
 from pydantic import BaseModel, Field, StrictInt, ValidationError, model_validator
+
+from .neural_config import Neural3DCfg
 
 
 class OllamaCfg(BaseModel):
@@ -193,6 +195,34 @@ class StatusCfg(BaseModel):
     ttl_s: float = Field(default=60, gt=0, le=600)
 
 
+PrintLength = Annotated[float, Field(gt=0, le=5000)]
+
+
+class PrintProfile(BaseModel):
+    volume_mm: tuple[PrintLength, PrintLength, PrintLength] = (220, 220, 250)
+    nozzle_mm: float = Field(default=.4, gt=0, le=10)
+    layer_mm: float = Field(default=.2, gt=0, le=10)
+    min_wall_mm: float = Field(default=.8, gt=0, le=100)
+
+
+class PrintCfg(BaseModel):
+    profile: PrintProfile | None = None
+    volume_mm: tuple[PrintLength, PrintLength, PrintLength] = (200, 200, 200)
+    min_wall_mm: float = Field(default=1.2, gt=0, le=100)
+    min_detail_mm: float = Field(default=.8, gt=0, le=100)
+    overhang_angle_deg: float = Field(default=45, gt=0, lt=90)
+
+    def analysis_settings(self):
+        values = self.model_dump(exclude={"profile"})
+        if not self.profile:
+            return values
+        profile = self.profile.model_dump()
+        for setting in ("volume_mm", "min_wall_mm"):
+            if setting in self.model_fields_set:
+                profile[setting] = values[setting]
+        return values | profile
+
+
 class Config(BaseModel):
     status: StatusCfg = Field(default_factory=StatusCfg)
     ollama: OllamaCfg = Field(default_factory=OllamaCfg)
@@ -200,6 +230,8 @@ class Config(BaseModel):
     cloud: CloudCfg = Field(default_factory=CloudCfg)
     projects: ProjectsCfg = Field(default_factory=ProjectsCfg)
     sandbox: SandboxCfg = Field(default_factory=SandboxCfg)
+    print: PrintCfg = Field(default_factory=PrintCfg)
+    neural_3d: Neural3DCfg = Field(default_factory=Neural3DCfg)
     dependencies: DependenciesCfg = Field(default_factory=DependenciesCfg)
     comfyui: ComfyUICfg = Field(default_factory=ComfyUICfg)
     images: ImagesCfg = Field(default_factory=ImagesCfg)
@@ -269,13 +301,16 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
     data = _read_config(cfg_path)
     local_path = cfg_path.with_name("config.local.yaml")
     source = str(cfg_path)
+    local = {}
     if path is None and not os.environ.get("AGENTOS_CONFIG") and local_path.is_file():
-        data = _merge_config(data, _read_config(local_path))
+        local = _read_config(local_path)
+        data = _merge_config(data, local)
         source += f" и {local_path}"
     try:
         cfg = Config.model_validate(data)
     except ValidationError:
         raise ValueError(f"Некорректная конфигурация {source}. Проверьте типы и допустимые значения параметров.") from None
     cfg.root = cfg_path.parent
+    cfg.neural_3d.read_local_enablement(local)
     _load_dotenv(cfg.root / ".env")
     return cfg

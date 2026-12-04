@@ -635,6 +635,25 @@ def cmd_scene(router, args) -> int:
     return 0 if result.status == "done" else 1
 
 
+def cmd_print_figurine(router, args) -> int:
+    """Подготовить GLB персонажа к печати в контейнере."""
+    from .figurine import FigurineSettings, prepare_figurine
+
+    settings = FigurineSettings(height_mm=args.height_mm, base_mm=args.base_mm, hollow_wall_mm=args.hollow_wall_mm)
+    report = prepare_figurine(args.workspace, args.glb, router.cfg.sandbox, router.cfg.print, settings)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return int(report["print"]["status"] != "passed")
+
+
+def cmd_print_inspect(router, args) -> int:
+    """Проанализировать STL и сохранить 3MF в рабочей папке."""
+    from .print_scene import inspect_print
+
+    report = inspect_print(args.workspace, args.stl, router.cfg.sandbox, router.cfg.print, export=args.export)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return int(report["print"]["status"] != "passed")
+
+
 def cmd_video(router, args) -> int:
     """Выполнить пакет из не более чем трёх видеозаданий последовательно."""
     from .video_pipeline import run_batch
@@ -830,6 +849,21 @@ def main(argv: list[str] | None = None) -> int:
     scene.add_argument("--dimensions", type=float, nargs=3, metavar=("X", "Y", "Z"))
     scene.set_defaults(fn=cmd_scene)
 
+    print_cmd = sub.add_parser("print", help="анализ STL для печати и экспорт 3MF")
+    print_actions = print_cmd.add_subparsers(dest="print_action", required=True)
+    print_inspect = print_actions.add_parser("inspect")
+    print_inspect.add_argument("stl", help="путь внутри рабочей папки")
+    print_inspect.add_argument("--workspace", required=True)
+    print_inspect.add_argument("--export", default="model.3mf")
+    print_inspect.set_defaults(fn=cmd_print_inspect)
+    figurine = print_actions.add_parser("figurine", help="подготовить GLB персонажа к печати")
+    figurine.add_argument("glb", help="путь внутри рабочей папки")
+    figurine.add_argument("--workspace", required=True)
+    figurine.add_argument("--height-mm", type=float, default=80)
+    figurine.add_argument("--base-mm", type=float, default=3)
+    figurine.add_argument("--hollow-wall-mm", type=float)
+    figurine.set_defaults(fn=cmd_print_figurine)
+
     video = sub.add_parser("video", help="пакет видеозаданий: клипы, озвучка, субтитры, сборка")
     video_sub = video.add_subparsers(dest="video_action", required=True)
     video_batch = video_sub.add_parser("batch", help="до трёх заданий последовательно")
@@ -925,8 +959,17 @@ def main(argv: list[str] | None = None) -> int:
                      help="build: все образы реестра стеков; check: отсутствие образа стека считается ошибкой")
     sbx.set_defaults(fn=cmd_sandbox)
 
+    licenses = sub.add_parser("licenses", help="аудит лицензий")
+    license_check = licenses.add_subparsers(dest="license_action", required=True).add_parser("check")
+    license_check.add_argument("--profile", choices=("commercial", "personal"), default="commercial")
+
     args = p.parse_args(argv)
     try:
+        if args.cmd == "licenses":
+            from .licenses import check
+
+            return check(args.profile)
+
         router = Router(load_config(args.config))
         return args.fn(router, args)
     except (AgentOSError, ToolError, ValueError, PermissionError, KeyError, RuntimeError) as e:

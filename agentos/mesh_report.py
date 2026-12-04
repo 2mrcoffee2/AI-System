@@ -177,12 +177,12 @@ def ray_distances(origins, directions, triangles):
     return result
 
 
-def wall_thickness(mesh, normals_sign):
+def wall_thickness(mesh, normals_sign, min_wall=None):
     if len(mesh.faces) == 0:
         return None
     rng = np.random.default_rng(0)  # одинаковый отчёт на одной сетке
     areas = mesh.area_faces
-    chosen = rng.choice(len(mesh.faces), size=min(WALL_SAMPLES, len(mesh.faces) * 4), p=areas / areas.sum())
+    chosen = rng.choice(len(mesh.faces), size=max(WALL_SAMPLES, 1024) if min_wall is not None else min(WALL_SAMPLES, len(mesh.faces) * 4), p=areas / areas.sum())
     weights = rng.random((len(chosen), 2))
     flip = weights.sum(axis=1) > 1
     weights[flip] = 1 - weights[flip]
@@ -190,15 +190,31 @@ def wall_thickness(mesh, normals_sign):
     points = tri[:, 0] + weights[:, :1] * (tri[:, 1] - tri[:, 0]) + weights[:, 1:] * (tri[:, 2] - tri[:, 0])
     inward = -mesh.face_normals[chosen] * normals_sign
     distances = ray_distances(points + inward * 1e-4, inward, mesh.triangles)
-    distances = distances[np.isfinite(distances)]
-    if not len(distances):
+    valid = np.isfinite(distances)
+    thin = valid & (distances < (min_wall or 0))
+    measured = distances[valid]
+    if not len(measured):
         return None
-    return {"min_mm": round(float(np.min(distances)), 3), "p05_mm": round(float(np.percentile(distances, 5)), 3),
-            "median_mm": round(float(np.median(distances)), 3), "samples": len(distances)}
+    result = {"min_mm": round(float(np.min(measured)), 3), "p05_mm": round(float(np.percentile(measured, 5)), 3),
+            "median_mm": round(float(np.median(measured)), 3), "samples": len(measured)}
+    if min_wall is not None:
+        fraction = float(thin.mean() * 100)
+        coverage = float(valid.mean())
+        status = ("not_ready" if fraction > 3 else "unavailable" if coverage < .97
+                  else "warn" if fraction >= .5 else "ok")
+        locations = points[thin]
+        stride = max(1, len(locations) // 24)
+        result.update(min_wall_mm=min_wall, thin_area_percent=round(fraction, 4),
+                      sampled_area_percent=round(coverage * 100, 4), thin_status=status,
+                      thin_points_mm=locations[::stride][:24].round(3).tolist())
+    return result
 
 
 def report(path):
-    mesh = trimesh.load(path, force="mesh")
+    return report_mesh(trimesh.load(path, force="mesh"))
+
+
+def report_mesh(mesh, min_wall=None):
     faces = np.asarray(mesh.faces)
     data = {"bbox": mesh.bounds.tolist(), "extents": mesh.extents.tolist(), "faces": len(faces)}
     checks = {}
@@ -245,7 +261,7 @@ def report(path):
         checks["holes"] = check("ok", f"дыр {len(data['holes'])} (сквозных {through}), полостей {len(data['cavities'])}, "
                                       f"род поверхности {data['genus']}")
         sign = 1 if data["normals"] != "inward" else -1
-        data["wall"] = wall_thickness(mesh, sign)
+        data["wall"] = wall_thickness(mesh, sign, min_wall)
         checks["wall"] = check("ok" if data["wall"] else "unavailable",
                                "" if data["wall"] else "лучи не нашли противоположную стенку")
     data["checks"] = checks

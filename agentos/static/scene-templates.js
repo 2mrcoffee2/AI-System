@@ -39,8 +39,11 @@ export function mountSceneTemplates(root, onQueued, openScene, onControlsChanged
   function resetFields() {
     fields.replaceChildren(...Object.entries(picked?.schema.properties || {}).map(([key, spec]) => {
       const label = spec.title + (spec.unit ? ', ' + spec.unit : '');
+      if (spec.type === "string") return el("label", {class:"field"}, el("span", {text:label}),
+        el("input", {type:"text", name:key, required:true, maxlength:24,
+          value:original()?.parameters[key] ?? spec.default}));
       return el('label', {class:'field'}, el('span', {text:label}),
-        el('input', {type:'number', name:key, min:spec.minimum, max:spec.maximum, step:'1', required:true,
+        el('input', {type:'number', name:key, min:spec.minimum, max:spec.maximum, step:spec.type === 'integer' ? '1' : 'any', required:true,
           value:original()?.parameters[key] ?? spec.default, title:`${spec.minimum}–${spec.maximum}`}),
         el('small', {class:'hint', text:`${spec.minimum}–${spec.maximum}`}));
     }));
@@ -66,7 +69,7 @@ export function mountSceneTemplates(root, onQueued, openScene, onControlsChanged
 
   async function load() {
     if (!state.connected || templates.length || loading) return;
-    loading = api('/scene/templates', {isolated:true});
+    loading = api('/scene/templates?expanded=true', {isolated:true});
     try {
       templates = await loading;
       picker.replaceChildren(el('option', {value:'', text:'Выберите шаблон'}),
@@ -88,7 +91,7 @@ export function mountSceneTemplates(root, onQueued, openScene, onControlsChanged
     if (submit.disabled) return;
     const {key, project, task} = context;
     const rebuild = Boolean(original());
-    const parameters = Object.fromEntries([...fields.querySelectorAll('input')].map(input => [input.name, input.valueAsNumber]));
+    const parameters = Object.fromEntries([...fields.querySelectorAll('input')].map(input => [input.name, input.type === 'text' ? input.value : input.valueAsNumber]));
     pending = true;
     buttons();
     onControlsChanged();

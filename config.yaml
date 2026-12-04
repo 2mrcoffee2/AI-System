@@ -141,3 +141,21 @@ unity:
 workspace_root: workspace  # рабочие папки задач внутри проекта
 
 audit_log: logs/cloud_audit.jsonl
+
+print:
+  profile:
+    volume_mm: [220, 220, 250]
+    nozzle_mm: 0.4
+    layer_mm: 0.2
+    min_wall_mm: 0.8
+  min_detail_mm: 0.8
+  overhang_angle_deg: 45
+
+# Включение адаптера допустимо в config.local.yaml после проверки весов и лицензии.
+neural_3d:
+  providers:
+    step1x-3d:
+      enabled: false
+      model_dir: ~/aipipe3d/models/Step1X-3D
+      timeout_s: 600
+      memory_gb: 12

@@ -1,0 +1,44 @@
+from types import SimpleNamespace
+
+import httpx
+from PIL import Image
+
+from agentos.config import Config
+from agentos.kit_review import KIT_VIEWS, KitReview, rank_kit, review_kit
+from agentos.tools.workspace import Workspace
+
+
+def test_reviews_six_views_and_ranks(tmp_path):
+    workspace = Workspace(tmp_path)
+    for _, name in KIT_VIEWS:
+        Image.new("RGB", (16, 16), "teal").save(tmp_path / name)
+    config = Config.model_validate({"roles": {"vision": {"model": "qwen3-vl:4b"}}})
+    report = {"prompt": "друид", "coverage": [{"feature": "листья", "status": "built"}],
+              "body": {"checks": {"head_ratio": True}}, "rig_quality": {"status": "ok"}}
+
+    def chat(role, messages, **options):
+        assert role == "vision" and messages[0]["images"] and options["think"]
+        return SimpleNamespace(content=KitReview(features=5, anatomy=4, silhouette=4, overall=4,
+                                                defects=["не видна пряжка"], comment="Читаемый силуэт.").model_dump_json())
+
+    router = SimpleNamespace(cfg=config, chat=chat)
+    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(
+            200, json={"models": [{"name": "qwen3-vl:4b", "digest": "a1b29c246319abc"}]}))) as client:
+        review = review_kit(workspace, report, router, client)
+    assert review["status"] == "assessed" and review["overall"] == 4
+    rank = rank_kit(report | {"kit_review": review})
+    assert rank["total"] == 92 and rank["vision"] == 4
+    router.cfg.roles.clear()
+    assert review_kit(workspace, report, router, None) == {"status": "not_configured"}
+
+
+def test_checklist_rejects_missing_anatomy_and_counts_uncertainty():
+    from agentos.kit_review import KitChecklist, checklist_score
+
+    keys = ("face", "hands", "grip", "clothing", "proportions", "pose")
+    scores = dict.fromkeys(keys, "yes") | {"defects": [], "comment": ""}
+    assert checklist_score(KitChecklist.model_validate(scores), has_grip=True) == 5
+    assert checklist_score(KitChecklist.model_validate(scores | {"face": "no"}), has_grip=False) == 2
+    assert checklist_score(KitChecklist.model_validate(scores | {"grip": "no"}), has_grip=True) == 2
+    uncertain = dict.fromkeys(keys, "unclear") | {"defects": [], "comment": ""}
+    assert checklist_score(KitChecklist.model_validate(uncertain), has_grip=True) == 2

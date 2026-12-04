@@ -1,5 +1,6 @@
 """Регрессии выбора маршрута и ограниченного разбора ответа Ollama."""
 
+from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
@@ -11,6 +12,7 @@ from agentos.scene_asset import (
     ReferenceObservation,
     build_asset_spec,
     explicit_design,
+    render_asset,
     scene_route,
     structured_scene,
 )
@@ -130,3 +132,31 @@ def test_spec_requires_all_geometry_values_and_plate_rejects_collision():
     assert plate_from_dimensions("Mounting plate, hole spacing 48 mm", (80.0, 36.0, 6.0), 2, 6.0) == {
         "width_mm": 80, "depth_mm": 36, "height_mm": 6, "spacing_mm": 48, "diameter_mm": 6,
     }
+
+
+def test_render_asset_adds_fidelity_against_reference_photo(tmp_path, monkeypatch):
+    """H.5: с референсным фото report несёт fidelity рядом с валидностью; без фото — не несёт."""
+    from PIL import Image
+
+    def fake_scene_tools(ws, executor):
+        assert executor.image == "agentos-sandbox:3d-assets" and not executor.allow_network
+
+        class Scene:
+            def render_asset(self, generator):
+                Image.new("RGB", (32, 32), (255, 255, 255)).save(ws.root / "front.png")
+                (ws.root / "scene-report.json").write_text(
+                    '{"triangles": 10, "roundtrip": {"ok": true}}', encoding="utf-8")
+        return Scene()
+
+    monkeypatch.setattr("agentos.scene_asset.SceneTools", fake_scene_tools)
+    sandbox = SimpleNamespace(memory="1g", cpus=1.0)
+    reference = Image.new("RGB", (32, 32), (255, 255, 255))
+    reference_bytes = BytesIO()
+    reference.save(reference_bytes, "PNG")
+
+    _ws, report = render_asset(tmp_path / "with-ref", sandbox, lambda *a: None,
+                               {"spec": {}}, reference_bytes.getvalue())
+    assert report["fidelity"] == {"silhouette_iou": 1.0, "color_delta": None}
+
+    _, report_no_ref = render_asset(tmp_path / "without-ref", sandbox, lambda *a: None, {"spec": {}})
+    assert "fidelity" not in report_no_ref
