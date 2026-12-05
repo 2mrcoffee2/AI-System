@@ -118,6 +118,10 @@ class Parts:
                     break
                 vertex.co += normal * (gap * .62 - signed)
         obj.data.update()
+        if not self.smooth and len(obj.data.polygons) > 45:
+            modifier = obj.modifiers.new("Крупные грани ткани", "DECIMATE")
+            modifier.ratio = .34
+            self.apply(obj, modifier)
         self.solidify(obj, self.h * .003)
         self.shells.append(obj)
         return obj
@@ -256,7 +260,7 @@ class Parts:
             z = top - length*v - self.h*(.025*u*u + .016*v*abs(u))
             return Vector((x, y, z))
 
-        columns, rows = 16, 12
+        columns, rows = (16, 12) if self.smooth else (8, 5)
         verts = [drape(i*2/columns - 1, j/rows) for j in range(rows+1) for i in range(columns+1)]
         faces = [(a, a+1, a+columns+2, a+columns+1)
                  for j in range(rows) for i in range(columns) for a in (j*(columns+1)+i,)]

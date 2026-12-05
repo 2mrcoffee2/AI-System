@@ -43,6 +43,28 @@ def test_kit_optional_digit_chains_export_and_bend(tmp_path):
     assert report["validity"]["status"] == "passed", report["validity"]
 
 
+def test_druid_style_changes_mesh_and_silhouette(tmp_path):
+    from PIL import Image
+
+    from agentos.fidelity import silhouette_iou
+
+    def stage(*_args):
+        pass
+
+    data = prepare_kit(DRUID, [], None, None, stage)
+    for style, low, high in (("low", 1500, 4000), ("mid", 8000, 20000)):
+        data["spec"]["body"]["style"] = style
+        _, report = render_kit(tmp_path / style, SandboxCfg(), stage, data)
+        assert low <= report["triangles"] <= high, report["triangles"]
+        assert report["validity"]["status"] == "passed" and len(report["materials"]) == 1
+        assert report["meshes"] == 1 if style == "low" else report["meshes"] > 1
+        assert report["body"]["anatomy"]["fingers"] == {"L": 5, "R": 5}
+    with Image.open(tmp_path / "low/front.png") as low_view, Image.open(tmp_path / "mid/front.png") as mid_view:
+        difference = 1 - silhouette_iou(low_view, mid_view)
+    assert difference > .01
+    (tmp_path / "style-comparison.json").write_text(json.dumps({"silhouette_difference": difference}))
+
+
 @pytest.mark.parametrize(("prompt", "parts"), [
     ("Knight in idle pose with armor, sword and shield", {"sword", "shield"}),
     ("Elf with bow and a separate staff in an A-pose", {"staff", "bow"}),

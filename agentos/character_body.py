@@ -9,7 +9,7 @@ from character_finish import deformation_test, mesh_stats
 from mathutils import Vector
 from mathutils.kdtree import KDTree
 
-BUDGETS = {"low": (600, 2500), "mid": (3000, 12000)}
+BUDGETS = {"low": (600, 1150), "mid": (3000, 12000)}
 BODY_WIDTHS = {"slim": .86, "balanced": 1., "stocky": 1.18, "heavy": 1.34, "tall": .94, "feminine": .92}
 
 

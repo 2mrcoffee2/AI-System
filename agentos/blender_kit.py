@@ -14,6 +14,7 @@ from blender_asset import camera, check_export, mesh_metrics, render
 from blender_cc0_body import build_cc0
 from blender_cloth_checks import measure_cloth
 from blender_forge import build_recipe
+from blender_kit_style import export_slots, mark_slot, palette
 from blender_quadruped import build_quadruped
 from character_body import build_body
 from character_parts import MAX_MATERIALS, Parts, build_part
@@ -66,7 +67,7 @@ def facial_features(parts):
             parts.beam("Клык", tusk, tusk + Vector(parts.size(0, -.009, .021)),
                        (.005*parts.h, .001*parts.h), bone, "Head", 6)
     mouth = []
-    for index in range(-2, 3):
+    for index in (range(-2, 3) if parts.smooth else (-2, 0, 2)):
         curve = {"smile": .004, "neutral": 0, "stern": -.003}[expression]
         p = surface(index*.010, jaw.z + parts.h*(.006+curve*(index/2)**2))
         if p is not None:
@@ -175,6 +176,7 @@ def build_character(sheet, generated=()):
     scene.render.fps = 24
     scene.frame_start, scene.frame_end = 1, 16
     bends = None
+    slot_names = ["Тело"]
     if sheet.get("creature"):
         body, rig, metrics, parts, rows, bends = build_quadruped(sheet)
     else:
@@ -185,6 +187,9 @@ def build_character(sheet, generated=()):
         eyes(parts)
         facial_features(parts)
         finger_counts = hands(parts, rig, sheet["body"])
+        mark_slot([body], 0)
+        mark_slot(parts.objects, len(slot_names))
+        slot_names.append("Лицо и кисти")
         metrics["bones"] = len(rig.data.bones)
         names = {obj.name.split(".")[0] for obj in parts.objects}
         detail_budget = {}
@@ -201,6 +206,8 @@ def build_character(sheet, generated=()):
         for part in chosen:
             start = len(parts.objects)
             rows.append(build_part(parts, part))
+            mark_slot(parts.objects[start:], len(slot_names))
+            slot_names.append(part["id"])
             if part.get("leaves"):
                 leaves = [obj for obj in parts.objects[start:] if obj.name.split(".")[0] == "Лист"]
                 rows.append(build_part(parts, {"id": "cloak_leaves", "material": "foliage", "color": part["leaf_color"],
@@ -214,6 +221,8 @@ def build_character(sheet, generated=()):
             obj.data.materials.append(parts.material("#796E57", "leather"))
             parts.skin(obj, part["bone"])
             parts.objects.append(obj)
+            mark_slot([obj], len(slot_names))
+            slot_names.append(part["id"])
             rows.append({"id": part["id"], "feature": part["prompt"], "triangles": geometry["triangles"],
                          "budget_ok": geometry["valid"], "material": obj.data.materials[0].name,
                          "license": part["license"]})
@@ -236,12 +245,6 @@ def build_character(sheet, generated=()):
         scene.world.color = (1, 1, 1)
     orient((1.15, -2.45, .58))
     rig.select_set(True)
-    bpy.ops.wm.save_as_mainfile(filepath="/work/model.blend", compress=True)
-    bpy.ops.export_scene.gltf(filepath="/work/model.glb", export_format="GLB",
-                              use_selection=True, export_animations=True)
-    bpy.ops.export_scene.fbx(filepath="/work/model.fbx", use_selection=True, add_leaf_bones=False,
-                             axis_forward="-Z", axis_up="Y", global_scale=1.0, apply_unit_scale=True,
-                             bake_anim_use_all_actions=False, bake_anim_use_nla_strips=False)
     for filename, direction in (("preview.png", (1.15, -2.45, .58)), ("front.png", (0, -1, 0)),
                                 ("side.png", (1, 0, 0)), ("back.png", (0, 1, 0)), ("left.png", (-1.15, -2.45, .58))):
         orient(direction)
@@ -265,8 +268,26 @@ def build_character(sheet, generated=()):
         scene.camera.rotation_euler = (focus - scene.camera.location).to_track_quat("-Z", "Y").to_euler()
         scene.camera.data.ortho_scale = parts.h*.18
     render(scene, "hands.png")
-    materials = [mat.name for mat in body.data.materials]
     dimensions = list(body.dimensions)
+    orient((1.15, -2.45, .58))
+    scene.camera.data.ortho_scale = body.dimensions.length * 1.06
+    meshes = [body]
+    if not sheet.get("creature"):
+        palette(body.data)
+        scene.display.shading.color_type = "VERTEX"
+        if sheet["body"]["style"] == "mid":
+            meshes = export_slots(body, slot_names)
+    materials = sorted({mat.name for obj in meshes for mat in obj.data.materials})
+    bpy.ops.object.select_all(action="DESELECT")
+    for obj in [rig, *meshes]:
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.wm.save_as_mainfile(filepath="/work/model.blend", compress=True)
+    bpy.ops.export_scene.gltf(filepath="/work/model.glb", export_format="GLB",
+                              use_selection=True, export_animations=True)
+    bpy.ops.export_scene.fbx(filepath="/work/model.fbx", use_selection=True, add_leaf_bones=False,
+                             axis_forward="-Z", axis_up="Y", global_scale=1.0, apply_unit_scale=True,
+                             bake_anim_use_all_actions=False, bake_anim_use_nla_strips=False)
     imported = check_export(True)
     checks = {
         **metrics["checks"], "part_budgets": all(row["budget_ok"] for row in rows),
@@ -277,7 +298,7 @@ def build_character(sheet, generated=()):
         "body": metrics, "rig_quality": metrics["rig_quality"], "parts": rows,
         "grip_sockets": parts.sockets,
         "clothing": cloth,
-        "triangles": triangles, "dimensions_m": dimensions, "meshes": 1, "materials": materials,
+        "triangles": triangles, "dimensions_m": dimensions, "meshes": len(meshes), "materials": materials,
         "roundtrip": imported, "validity": {"status": "passed" if all(checks.values()) else "failed", "checks": checks},
     }
 

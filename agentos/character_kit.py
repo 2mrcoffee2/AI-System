@@ -33,7 +33,7 @@ from .tools.sandbox import DockerExecutor
 from .tools.workspace import Workspace
 
 KIT_FILES = (*ASSET_FILES, "model.fbx", "back.png", "left.png", "face.png", "hands.png", "scene-manifest.json")
-KIT_SCRIPTS = ("blender_asset.py", "character_body.py", "character_finish.py", "character_parts.py", "blender_quadruped.py", "blender_forge.py", "blender_cc0_body.py", "blender_cloth_checks.py")
+KIT_SCRIPTS = ("blender_asset.py", "character_body.py", "character_finish.py", "character_parts.py", "blender_quadruped.py", "blender_forge.py", "blender_cc0_body.py", "blender_cloth_checks.py", "blender_kit_style.py")
 PART_FEATURE = {
     "hair_short": "hair", "hair_long": "hair", "hair_bun": "hair", "hood": "hood", "cap": "cap",
     "tunic": "tunic", "jacket": "jacket", "chest_armor": "armor", "pauldron": "shoulder",
