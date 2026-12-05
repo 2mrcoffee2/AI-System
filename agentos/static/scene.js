@@ -852,6 +852,9 @@ function renderChecks() {
   const verdict = visual || result?.checks?.vision;
   const visualPassed = verdict?.status === 'ok' && (!progress?.has_reference || Boolean(verdict.detail?.trim()));
   const kitReview = result?.kit_review;
+  const unity = result?.asset?.unity_readiness;
+  if (unity) row(unity.passed ? "ok" : "warn", "Unity-готовность",
+    unity.passed ? "Пройдено для GLB и FBX" : unity.reasons.join(" · "));
   if (kitReview?.checklist) row("idle", "Визуальный критик", kitReview.overall + "/5 · ненадёжный · " +
     Object.entries(kitReview.checklist).map(([key,value]) => ({face:"лицо",hands:"кисти",grip:"хват",clothing:"одежда",
       proportions:"пропорции",pose:"поза"}[key] + " " + ({yes:"да",no:"нет",unclear:"неясно"}[value]))).join(" · ")

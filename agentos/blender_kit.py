@@ -16,6 +16,7 @@ from blender_cloth_checks import measure_cloth
 from blender_forge import build_recipe
 from blender_kit_style import export_slots, mark_slot, palette
 from blender_quadruped import build_quadruped
+from blender_unity_checks import check_unity
 from character_body import build_body
 from character_parts import MAX_MATERIALS, Parts, build_part
 
@@ -278,6 +279,17 @@ def build_character(sheet, generated=()):
         if sheet["body"]["style"] == "mid":
             meshes = export_slots(body, slot_names)
     materials = sorted({mat.name for obj in meshes for mat in obj.data.materials})
+    joint_height = None if sheet.get("creature") else (
+        rig.data.bones["Head"].head_local.z - rig.data.bones["Foot.L"].head_local.z)
+    if joint_height is not None:
+        soles = []
+        for obj in meshes:
+            groups = {g.index for g in obj.vertex_groups if g.name in {"Foot.L", "Foot.R", "Toes.L", "Toes.R"}}
+            soles.extend((obj.matrix_world @ v.co).z for v in obj.data.vertices
+                         if any(g.group in groups and g.weight > .45 for g in v.groups))
+        if soles:
+            rig.location.z -= min(soles)
+            bpy.context.view_layer.update()
     bpy.ops.object.select_all(action="DESELECT")
     for obj in [rig, *meshes]:
         obj.select_set(True)
@@ -289,6 +301,7 @@ def build_character(sheet, generated=()):
                              axis_forward="-Z", axis_up="Y", global_scale=1.0, apply_unit_scale=True,
                              bake_anim_use_all_actions=False, bake_anim_use_nla_strips=False)
     imported = check_export(True)
+    unity = check_unity(joint_height) if joint_height is not None else None
     checks = {
         **metrics["checks"], "part_budgets": all(row["budget_ok"] for row in rows),
         "roundtrip": imported["bones"] == metrics["bones"] and imported["triangles"] == triangles,
@@ -298,6 +311,7 @@ def build_character(sheet, generated=()):
         "body": metrics, "rig_quality": metrics["rig_quality"], "parts": rows,
         "grip_sockets": parts.sockets,
         "clothing": cloth,
+        "unity_readiness": unity,
         "triangles": triangles, "dimensions_m": dimensions, "meshes": len(meshes), "materials": materials,
         "roundtrip": imported, "validity": {"status": "passed" if all(checks.values()) else "failed", "checks": checks},
     }

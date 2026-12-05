@@ -24,6 +24,8 @@ def test_build_druid_and_export(tmp_path):
     assert report["validity"]["status"] == "passed", report["validity"]
     assert report["quality"]["status"] == "not_assessed"
     assert report["roundtrip"]["bones"] == 21
+    assert report["unity_readiness"]["passed"], report["unity_readiness"]["reasons"]
+    assert set(report["unity_readiness"]["formats"]) == {"glb", "fbx"}
     assert len(report["materials"]) <= 12
     assert not [row for row in report["coverage"] if row["status"] == "missing"]
     assert {row["id"] for row in report["parts"]} >= {"cloak_long", "cloak_leaves", "tunic", "belt_pouch"}
@@ -79,3 +81,4 @@ def test_kit_grips_and_measured_pose(tmp_path, prompt, parts):
         assert socket["attached"] and socket["distance_m"] <= socket["eps_m"], socket
     if "shield" in parts:
         assert report["grip_sockets"]["shield"]["bone"] == "LowerArm.L"
+        assert report["unity_readiness"]["passed"], report["unity_readiness"]["reasons"]
