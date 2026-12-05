@@ -61,3 +61,21 @@ def test_hollow_mid_poly_druid_keeps_drain_and_one_surface(tmp_path):
     assert cavity["drain_mm"] >= 1.3 and cavity["hollow_volume_mm3"] < cavity["solid_volume_mm3"] * .9
     assert result["wall"]["p05_mm"] >= 1.0
     assert all((work / name).stat().st_size > 0 for name in FIGURINE_FILES)
+
+
+def test_hollow_roundtrip_3mf_matches_stl(tmp_path, input_kit):
+    """Обе сериализации сохраняют треугольники полой фигурки другого размера."""
+    import struct
+    import xml.etree.ElementTree as ET
+    from zipfile import ZipFile
+
+    copyfile(input_kit, tmp_path / "model.glb")
+    report = prepare_figurine(tmp_path, "model.glb", SandboxCfg(), PrintCfg(),
+                              FigurineSettings(height_mm=58, hollow_wall_mm=1.3))
+    assert report["watertight"] and report["shells"] == 1 and report["normals"] == "outward"
+    with (tmp_path / "figurine.stl").open("rb") as stream:
+        stream.seek(80)
+        triangles, = struct.unpack("<I", stream.read(4))
+    with ZipFile(tmp_path / "figurine.3mf") as archive:
+        model = ET.fromstring(archive.read("3D/3dmodel.model"))
+    assert model.get("unit") == "millimeter" and len(model.findall(".//{*}triangle")) == triangles

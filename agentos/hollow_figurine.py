@@ -99,6 +99,9 @@ def export(mask, image, name="hollow.stl", *, preserve_slices=0, base_z=None):
     inside = field >= .5
     connected = connected_material(inside)
     field[connected != inside] = np.where(connected[connected != inside], 1., 0.)
+    # Значения почти на изопороге дают совпадающие вершины в STL float32.
+    # Оставляем классификацию вокселей и отделяем сечения от узлов сетки.
+    field = np.where(connected, np.maximum(field, .52), np.minimum(field, .48))
     scalars = numpy_to_vtk(np.ascontiguousarray(field.ravel()), deep=True)
     image.GetPointData().SetScalars(scalars)
     surface = vtk.vtkFlyingEdges3D()
@@ -106,7 +109,26 @@ def export(mask, image, name="hollow.stl", *, preserve_slices=0, base_z=None):
     surface.SetValue(0, 0.5)
     surface.Update()
     output = surface.GetOutput()
-    if output.GetNumberOfPolys() > 125_000:
+    if name == "hollow.stl" and output.GetNumberOfPolys() > 190_000:
+        # Схлопывание рёбер может склеить близкие внутреннюю и внешнюю стенки.
+        # Вместо этого строим изоповерхность сразу на сетке выходного разрешения.
+        spacing = image.GetSpacing()
+        ratio = (output.GetNumberOfPolys() / 145_000) ** .5
+        coarse = vtk.vtkImageResample()
+        coarse.SetInputData(image)
+        coarse.SetInterpolationModeToLinear()
+        coarse.SetOutputSpacing(*(step * ratio for step in spacing))
+        coarse.Update()
+        sampled = coarse.GetOutput()
+        values = vtk_to_numpy(sampled.GetPointData().GetScalars()).reshape(sampled.GetDimensions()[::-1])
+        inside = values >= .5
+        material = connected_material(inside)
+        values[:] = np.where(material, np.maximum(values, .52), np.minimum(values, .48))
+        sampled.Modified()
+        surface.SetInputData(sampled)
+        surface.Update()
+        output = surface.GetOutput()
+    elif name != "hollow.stl" and output.GetNumberOfPolys() > 125_000:
         reduce = vtk.vtkDecimatePro()
         reduce.SetInputData(output)
         reduce.PreserveTopologyOn()
