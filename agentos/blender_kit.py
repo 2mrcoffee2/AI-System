@@ -198,6 +198,14 @@ def build_character(sheet, generated=()):
                             ("hands", ("Палец ",))):
             detail_budget[key] = sum(len(face.vertices) - 2 for obj in parts.objects
                                      if obj.name.startswith(prefix) for face in obj.data.polygons)
+        if sheet.get("cc0_preset"):
+            # Пальцы CC0 входят в базовую сетку. Считаем грани кисти по весам рига.
+            hand_groups = {g.index for g in body.vertex_groups
+                           if g.name.startswith(("Hand.", "Thumb.", "Index.", "Middle.", "Ring.", "Little."))}
+            hand_vertices = {v.index for v in body.data.vertices
+                             if sum(g.weight for g in v.groups if g.group in hand_groups) >= .5}
+            detail_budget["hands"] = sum(len(f.vertices) - 2 for f in body.data.polygons
+                                         if all(i in hand_vertices for i in f.vertices))
         metrics["anatomy"] = {"fingers": finger_counts,
                               "detail_triangles": detail_budget,
                               "face": {key: key in names for key in ("Глаз", "Нос", "Бровь", "Рот", "Ухо")}}

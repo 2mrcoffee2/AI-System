@@ -61,6 +61,7 @@ def test_druid_style_changes_mesh_and_silhouette(tmp_path):
         assert report["validity"]["status"] == "passed" and len(report["materials"]) == 1
         assert report["meshes"] == 1 if style == "low" else report["meshes"] > 1
         assert report["body"]["anatomy"]["fingers"] == {"L": 5, "R": 5}
+        assert all(row["intersection_area_percent"] < 1 for row in report["clothing"] if row["name"] == "Штаны")
     with Image.open(tmp_path / "low/front.png") as low_view, Image.open(tmp_path / "mid/front.png") as mid_view:
         difference = 1 - silhouette_iou(low_view, mid_view)
     assert difference > .01

@@ -44,6 +44,29 @@ def test_offline_ollama_reports_missing_resource_without_score(tmp_path):
     assert "overall" not in result
 
 
+def test_calibrated_checklist_keeps_owner_rating_separate(tmp_path):
+    import json
+
+    workspace = Workspace(tmp_path)
+    for _, name in KIT_VIEWS:
+        Image.new("RGB", (16, 16), "white").save(tmp_path / name)
+    fields = ("face", "hands", "grip", "clothing", "proportions", "pose")
+    answers = dict.fromkeys(fields, "yes") | {"defects": [], "comment": ""}
+
+    def chat(role, messages, **options):
+        assert options["num_ctx"] == 4096
+        return SimpleNamespace(content=json.dumps(answers))
+
+    router = SimpleNamespace(cfg=Config.model_validate({"roles": {"vision": {"model": "qwen3-vl:4b"}}}), chat=chat)
+    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(
+            200, json={"models": [{"name": "qwen3-vl:4b", "digest": "a1b29c246319"}]}))) as client:
+        for answer, expected in (("yes", True), ("no", False)):
+            answers["face"] = answer
+            review = review_kit(workspace, {"coverage": []}, router, client, checklist=True)
+            assert review["reliability"] == "calibrated" and review["threshold"] == 4
+            assert review["meets_threshold"] is expected and "owner" not in review
+
+
 def test_checklist_rejects_missing_anatomy_and_counts_uncertainty():
     from agentos.kit_review import KitChecklist, checklist_score
 

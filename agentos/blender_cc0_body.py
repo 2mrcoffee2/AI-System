@@ -47,6 +47,7 @@ def build_cc0(body, pose):
         ("hip", "pelvis"), ("waist", "spine-1"), ("chest", "spine-3"), ("collar", "spine-4"),
         ("neck", "neck"), ("jaw", "jaw"), ("brow", "head-2"))})
     marks["chin"] = joint("mouth") - Vector((0, 0, .034 * body["height_m"]))
+    marks["brow"] = (joint("l-eye") + joint("r-eye")) / 2
     for side in ("L", "R"):
         for digit in range(1, 6):
             near = joint(f"{side.lower()}-finger-{digit}-3")
@@ -80,13 +81,14 @@ def build_cc0(body, pose):
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
     mesh.calc_loop_triangles()
-    if len(mesh.loop_triangles) > 8950:
+    budget = 8900 if body["style"] == "mid" else 1650
+    if len(mesh.loop_triangles) > budget:
         modifier = obj.modifiers.new("Бюджет CC0", "DECIMATE")
-        modifier.ratio = 8900 / len(mesh.loop_triangles)
+        modifier.ratio = budget / len(mesh.loop_triangles)
         modifier.use_symmetry = True
         bpy.ops.object.modifier_apply(modifier=modifier.name)
     for polygon in obj.data.polygons:
-        polygon.use_smooth = True
+        polygon.use_smooth = body["style"] == "mid"
     bottom = min(vertex.co.z for vertex in obj.data.vertices)
     top = max(vertex.co.z for vertex in obj.data.vertices)
     vertical = body["height_m"] / (top - bottom)

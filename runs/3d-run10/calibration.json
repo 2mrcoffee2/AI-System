@@ -1,0 +1,104 @@
+[
+  {
+    "group": "positive",
+    "name": "druid",
+    "review": {
+      "status": "assessed",
+      "model": "qwen3-vl:4b",
+      "reliability": "unreliable",
+      "overall": 5,
+      "checklist": {
+        "face": "yes",
+        "hands": "yes",
+        "grip": "no",
+        "clothing": "yes",
+        "proportions": "yes",
+        "pose": "yes"
+      },
+      "defects": [],
+      "comment": "No defects detected; model meets all specifications."
+    }
+  },
+  {
+    "group": "positive",
+    "name": "cc0",
+    "review": {
+      "status": "assessed",
+      "model": "qwen3-vl:4b",
+      "reliability": "unreliable",
+      "overall": 5,
+      "checklist": {
+        "face": "yes",
+        "hands": "yes",
+        "grip": "no",
+        "clothing": "yes",
+        "proportions": "yes",
+        "pose": "yes"
+      },
+      "defects": [],
+      "comment": "No defects found."
+    }
+  },
+  {
+    "group": "positive",
+    "name": "knight",
+    "review": {
+      "status": "unavailable",
+      "detail": "Критик не вернул пригодный отчёт."
+    }
+  },
+  {
+    "group": "negative",
+    "name": "face",
+    "review": {
+      "status": "unavailable",
+      "detail": "Критик не вернул пригодный отчёт."
+    }
+  },
+  {
+    "group": "negative",
+    "name": "hands",
+    "review": {
+      "status": "assessed",
+      "model": "qwen3-vl:4b",
+      "reliability": "unreliable",
+      "overall": 2,
+      "checklist": {
+        "face": "yes",
+        "hands": "no",
+        "grip": "unclear",
+        "clothing": "yes",
+        "proportions": "yes",
+        "pose": "yes"
+      },
+      "defects": [
+        "hands"
+      ],
+      "comment": "Hands are tubes, no fingers or thumbs."
+    }
+  },
+  {
+    "group": "negative",
+    "name": "both",
+    "review": {
+      "status": "assessed",
+      "model": "qwen3-vl:4b",
+      "reliability": "unreliable",
+      "overall": 2,
+      "checklist": {
+        "face": "no",
+        "hands": "no",
+        "grip": "yes",
+        "clothing": "yes",
+        "proportions": "no",
+        "pose": "yes"
+      },
+      "defects": [
+        "face: no distinct features",
+        "hands: tube-like, no fingers",
+        "proportions: stylized, not anatomical"
+      ],
+      "comment": "Stylized model with missing facial features, tube-like hands, and non-anatomical proportions."
+    }
+  }
+]

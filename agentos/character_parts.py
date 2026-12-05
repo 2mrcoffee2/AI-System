@@ -360,7 +360,7 @@ class Parts:
     def trousers(self, mat, p):
         top = self.marks["hip"].z + .035*self.h
         return self.garment("Штаны", lambda v: self.h*.083 < v.z < top and abs(v.x) < self.h*.195,
-                            mat, p["scale"], .006)
+                            mat, p["scale"], .006 if self.smooth else .022)
 
     def skirt_shape(self, name, mat, p, length, flare):
         center = self.marks["waist"]
