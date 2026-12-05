@@ -48,6 +48,10 @@ def build_cc0(body, pose):
         ("neck", "neck"), ("jaw", "jaw"), ("brow", "head-2"))})
     marks["chin"] = joint("mouth") - Vector((0, 0, .034 * body["height_m"]))
     for side in ("L", "R"):
+        for digit in range(1, 6):
+            near = joint(f"{side.lower()}-finger-{digit}-3")
+            tip = joint(f"{side.lower()}-finger-{digit}-4")
+            marks[f"digit{digit}{side}"] = near.lerp(tip, .65)
         for key, name in (("shoulder", "shoulder"), ("elbow", "elbow"), ("wrist", "hand"),
                           ("palm", "hand-3"), ("fingers", "finger-3-3"), ("hip_", "upper-leg"),
                           ("knee", "knee"), ("ankle", "ankle"), ("ball", "foot-2"), ("toe", "toe-1-2")):

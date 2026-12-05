@@ -21,6 +21,9 @@ def test_tunic_clearance_in_motion(tmp_path, profile):
         body.update(build=profile)
     _, report = render_kit(tmp_path, SandboxCfg(), stage, data)
     top = next(row for row in report["clothing"] if row["name"] == "Туника")
+    anatomy = report["body"]["anatomy"]
+    assert anatomy["fingers"] == {"L": 5, "R": 5} and all(anatomy["face"].values())
+    assert anatomy["detail_triangles"]["hands"] >= 150 and anatomy["detail_triangles"]["head"] >= 100
     assert set(top["regions_percent"]) == {"sleeves", "shoulders", "hem", "torso"}
     assert top["open_edges"] == 0 and top["intersection_area_percent"] < 1, top
     assert set(top["posed_percent"]) == {"8", "16"}

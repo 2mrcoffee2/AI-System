@@ -75,13 +75,32 @@ def facial_features(parts):
         parts.path("Рот", mouth, .0019*parts.h, dark, "Head")
 
 
+def count_digits(parts, points, meshes):
+    """Счёт групп по занятым пикселям и просветам между кончиками пальцев."""
+    span = points[-1] - points[1]
+    axis = points[2] - parts.marks["palm" + ("L" if points[2].x > 0 else "R")]
+    normal = axis.cross(span).normalized()
+    depth = parts.h * .022
+
+    def occupied(point):
+        return any(obj.ray_cast(point + normal * depth, -normal, distance=2 * depth)[0] for obj in meshes)
+
+    present = [occupied(p) for p in points]
+    groups = int(present[0])
+    for i in range(1, len(points)):
+        separated = any(not occupied(points[i-1].lerp(points[i], t / 10)) for t in range(1, 10))
+        groups += int(present[i] and (not present[i-1] or separated))
+    return groups
+
+
 def hands(parts, rig, body):
     """Сегменты кисти и опциональные цепочки костей пальцев."""
     skin = parts.material(body["skin"], "leather")
-    articulated = body["style"] == "mid" and body.get("fingers")
+    articulated = body["style"] == "mid"
     import_source = parts.sheet.get("cc0_preset")
     if import_source:
-        return {"L": 5, "R": 5}
+        return {side: count_digits(parts, [parts.marks[f"digit{i}{side}"] for i in range(1, 6)],
+                                   [parts.body]) for side in ("L", "R")}
     segments = []
     held = {row["id"] for row in parts.sheet["accessories"]}
     right = bool({"sword", "staff"} & held)
@@ -92,12 +111,11 @@ def hands(parts, rig, body):
         spread = Vector((0, 1, 0))
         for index, (name, length) in enumerate((("Index", .025), ("Middle", .032),
                                                 ("Ring", .028), ("Little", .021))):
-            if articulated:
-                start = tip - axis * parts.h * .014 + spread * (index - 1.5) * parts.h * .013
-                curl = -spread * parts.h * .011 if (right if side == "R" else left) else Vector((0, 0, 0))
-                segments.append((side, name, start, axis * length * parts.h + curl))
+            start = tip - axis * parts.h * .008 + spread * (index - 1.5) * parts.h * .015
+            curl = -spread * parts.h * .007 if (right if side == "R" else left) else Vector((0, 0, 0))
+            segments.append((side, name, start, axis * (length + .012) * parts.h + curl))
         segments.append((side, "Thumb", palm - spread * parts.h * .013,
-                         (axis * .009 - spread * .023) * parts.h))
+                         (axis * .018 - spread * .037) * parts.h))
     use_rig = articulated and body.get("finger_rig")
     phalanges = ("Proximal", "Intermediate", "Distal")
     if use_rig:
@@ -113,19 +131,31 @@ def hands(parts, rig, body):
                 bone.parent = parent
                 parent = bone
         bpy.ops.object.mode_set(mode="OBJECT")
+    points = {"L": {}, "R": {}}
+    digits = {"L": [parts.body], "R": [parts.body]}
     for side, name, start, vector in segments:
+        points[side][name] = start + .83 * vector
         for i, phalanx in enumerate(phalanges if articulated else ("Thumb",)):
             count = 3 if articulated else 1
             root = start + vector * i / count
             tail = start + vector * (i + 1) / count
             radius = parts.h * (.007 if name == "Thumb" else .0057)
             bone = f"{name}.{phalanx}.{side}" if use_rig else "Hand." + side
-            parts.beam("Палец " + name, root, tail, (radius, radius*.87), skin, bone, 5)
-    return {side: 5 if articulated else 1 for side in ("L", "R")}
+            digits[side].append(parts.beam("Палец " + name, root, tail, (radius, radius*.87), skin, bone, 5))
+    bpy.context.view_layer.update()
+    return {side: count_digits(parts, [points[side][n] for n in ("Thumb", "Index", "Middle", "Ring", "Little")],
+                               digits[side]) for side in ("L", "R")}
 
 
 def demonstration(rig, names=None):
     """Два кадра сгиба для независимой проверки GLB."""
+    if names is None:
+        for side, sign in (("L", 1), ("R", -1)):
+            thigh = rig.pose.bones["UpperLeg." + side]
+            thigh.rotation_mode = "XYZ"
+            for frame, angle in ((1, 0), (8, sign * .32), (16, 0)):
+                thigh.rotation_euler.x = angle
+                thigh.keyframe_insert("rotation_euler", frame=frame)
     names = names or [f"{name}.{side}" for side in ("L", "R") for name in ("LowerArm", "LowerLeg", "UpperArm")]
     names = [*names, *(bone.name for bone in rig.data.bones if ".Proximal." in bone.name)]
     for name in names:
@@ -157,7 +187,13 @@ def build_character(sheet, generated=()):
         finger_counts = hands(parts, rig, sheet["body"])
         metrics["bones"] = len(rig.data.bones)
         names = {obj.name.split(".")[0] for obj in parts.objects}
+        detail_budget = {}
+        for key, prefix in (("head", ("Глаз", "Нос", "Рот", "Бровь", "Ухо")),
+                            ("hands", ("Палец ",))):
+            detail_budget[key] = sum(len(face.vertices) - 2 for obj in parts.objects
+                                     if obj.name.startswith(prefix) for face in obj.data.polygons)
         metrics["anatomy"] = {"fingers": finger_counts,
+                              "detail_triangles": detail_budget,
                               "face": {key: key in names for key in ("Глаз", "Нос", "Бровь", "Рот", "Ухо")}}
         rows = []
         slots = ("hair", "headwear", "torso", "cloak", "belt", "bag", "legs", "footwear", "hands")
@@ -221,9 +257,13 @@ def build_character(sheet, generated=()):
     if not sheet.get("creature"):
         side = "L" if "bow" in parts.sockets else "R"
         focus = marks["palm" + side]
-        scene.camera.location = focus + Vector((.4, -4, .55))
+        arm = marks["fingers"+side] - marks["palm"+side]
+        direction = arm.cross(Vector((0, 1, 0))).normalized()
+        if direction.x * focus.x < 0:
+            direction.negate()
+        scene.camera.location = focus + direction * 4
         scene.camera.rotation_euler = (focus - scene.camera.location).to_track_quat("-Z", "Y").to_euler()
-        scene.camera.data.ortho_scale = parts.h*.24
+        scene.camera.data.ortho_scale = parts.h*.18
     render(scene, "hands.png")
     materials = [mat.name for mat in body.data.materials]
     dimensions = list(body.dimensions)
