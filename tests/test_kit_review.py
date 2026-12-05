@@ -32,6 +32,18 @@ def test_reviews_six_views_and_ranks(tmp_path):
     assert review_kit(workspace, report, router, None) == {"status": "not_configured"}
 
 
+def test_offline_ollama_reports_missing_resource_without_score(tmp_path):
+    router = SimpleNamespace(cfg=Config.model_validate({"roles": {"vision": {"model": "qwen3-vl:4b"}}}))
+
+    def offline(request):
+        raise httpx.ConnectError("offline", request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(offline)) as client:
+        result = review_kit(Workspace(tmp_path), {}, router, client)
+    assert result["status"] == "not_configured" and "qwen3-vl:4b" in result["detail"]
+    assert "overall" not in result
+
+
 def test_checklist_rejects_missing_anatomy_and_counts_uncertainty():
     from agentos.kit_review import KitChecklist, checklist_score
 

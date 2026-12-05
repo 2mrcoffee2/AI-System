@@ -108,6 +108,8 @@ def review_kit(work, report, router, client, *, checklist=False):
                     "checklist": checked.model_dump(exclude={"defects", "comment"}),
                     "defects": checked.defects, "comment": checked.comment}
         return {"status": "assessed", "model": model, **KitReview.model_validate(value).model_dump()}
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        return {"status": "not_configured", "detail": "Не настроено на этой машине: нужна доступная локальная Ollama с qwen3-vl:4b."}
     except (AgentOSError, httpx.HTTPError, OSError, KeyError, TypeError, ValidationError, ValueError):
         return {"status": "unavailable", "detail": "Критик не вернул пригодный отчёт."}
 

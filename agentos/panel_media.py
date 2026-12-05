@@ -753,6 +753,8 @@ class PanelMedia:
             stage("vision", 1)
             with self.worker.gpu.model_work(cancel=cancel), httpx.Client(trust_env=False) as client:
                 report["kit_review"] = review_kit(work, report, Router(cfg, client), client)
+        if report["kit_review"]["status"] == "not_configured":
+            report["kit_review"]["detail"] = "Не настроено на этой машине: нужна локальная qwen3-vl:4b (a1b29c246319)."
         report["ranking"] = rank_kit(report)
         with work.open_file("scene-report.json", "w") as stream:
             json.dump(report, stream, ensure_ascii=False)
@@ -1270,7 +1272,7 @@ def media_routes(worker, authorize):
         router = worker.router
         role = router.cfg.roles.get("coder")
         if not local_ollama(router) or not role or role.model != "qwen3-coder:30b":
-            raise HTTPException(503, "Требуется локальный аудированный Qwen3-Coder.")
+            raise HTTPException(503, "Не настроено на этой машине: нужна локальная qwen3-coder:30b (06c1097efce0).")
         try:
             licensed = any(entry.component == "Ollama qwen3-coder" and entry.version == "30b (06c1097efce0)"
                            and not violation(entry, "commercial") for entry in load_registry())
@@ -1282,7 +1284,7 @@ def media_routes(worker, authorize):
                 inventory.raise_for_status()
                 if not licensed or not any(item.get("name") == role.model and str(item.get("digest")).startswith("06c1097efce0")
                                            for item in inventory.json()["models"]):
-                    raise HTTPException(503, "Ревизия Qwen3-Coder не прошла допуск.")
+                    raise HTTPException(503, "Не настроено на этой машине: нужна допущенная qwen3-coder:30b (06c1097efce0).")
                 source = Router(cfg, client).chat("coder", [
                     {"role":"system", "content": "Reply with raw Python only. One function def generate(): with a single "
                      "return list of literal tuples. First operation box/oval, then optional transforms. "
@@ -1297,7 +1299,9 @@ def media_routes(worker, authorize):
             with ws.open_file("candidate.json", "xb") as stream:
                 stream.write(json.dumps(record, ensure_ascii=False).encode("utf-8"))
             return record
-        except (AgentOSError, SyntaxError, OSError, TypeError, ValueError, ToolError, httpx.HTTPError) as error:
+        except (AgentOSError, httpx.HTTPError) as error:
+            raise HTTPException(503, "Не настроено на этой машине: нужна доступная Ollama с qwen3-coder:30b.") from error
+        except (SyntaxError, OSError, TypeError, ValueError, ToolError) as error:
             raise HTTPException(422, "Кандидат отклонён генератором, геометрией или окружением.") from error
 
     @routes.get("/scene/forge/{identifier}/preview")

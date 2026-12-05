@@ -851,7 +851,7 @@ function renderChecks() {
     kitReview.status === "assessed" ? kitReview.overall + "/5 · признаки " + kitReview.features + "/5 · анатомия " + kitReview.anatomy +
       "/5 · силуэт " + kitReview.silhouette + "/5 · " + kitReview.comment +
       (kitReview.defects.length ? " · " + kitReview.defects.join(" · ") : "") :
-      kitReview.status === "not_configured" ? "Не настроено" : kitReview.detail);
+      kitReview.detail || "Не настроено на этой машине: нужна локальная qwen3-vl:4b.");
   else
   row(visualPassed ? 'ok' : 'warn', 'Визуальная проверка (vision)', visualPassed
     ? 'пройдена · попытка ' + attempt
