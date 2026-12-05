@@ -31,6 +31,11 @@ class Surface:
                 if self.crosses(i, other, j) or other.crosses(j, self, i)]
 
 
+def area_percent(surface, crossed, indices):
+    area = sum(surface.areas[i] for i in indices)
+    return round(100 * sum(surface.areas[i] for i in indices if i in crossed) / area, 4) if area else None
+
+
 def measure_cloth(body, objects, rig, scene):
     body_surface = Surface(body.data)
     reports = []
@@ -42,6 +47,19 @@ def measure_cloth(body, objects, rig, scene):
         body_crossings = surface.intersections(body_surface)
         area = sum(surface.areas)
         bad_area = sum(surface.areas[index] for index in {i for i, _ in body_crossings})
+        zones = {}
+        if obj.get("torso_pattern"):
+            shoulder = rig.data.bones["UpperArm.L"].head_local
+            hip = rig.data.bones["Hips"].head_local
+            for index, face in enumerate(surface.faces):
+                center = sum((surface.vertices[i] for i in face[1:]), surface.vertices[face[0]].copy()) / 3
+                zone = ("sleeves" if abs(center.x) > shoulder.x else
+                        "shoulders" if center.z >= shoulder.z else
+                        "hem" if center.z < hip.z + .1 * (shoulder.z - hip.z) else "torso")
+                zones.setdefault(zone, []).append(index)
+        crossed = {i for i, _ in body_crossings}
+        regions = {zone: area_percent(surface, crossed, indices) for zone, indices in zones.items()}
+        posed = {}
         edge_counts = {}
         for polygon in obj.data.polygons:
             for edge in polygon.edge_keys:
@@ -50,6 +68,14 @@ def measure_cloth(body, objects, rig, scene):
         modifier = obj.modifiers.new("Измерение сгиба", "ARMATURE")
         modifier.object = rig
         try:
+            if obj.get("torso_pattern"):
+                for frame in (8, 16):
+                    scene.frame_set(frame)
+                    graph = bpy.context.evaluated_depsgraph_get()
+                    cloth = Surface(obj.evaluated_get(graph).data)
+                    skin = Surface(body.evaluated_get(graph).data)
+                    hits = {i for i, _ in cloth.intersections(skin)}
+                    posed[str(frame)] = area_percent(cloth, hits, range(len(cloth.faces)))
             scene.frame_set(16)
             graph = bpy.context.evaluated_depsgraph_get()
             vertices = obj.evaluated_get(graph).data.vertices
@@ -60,6 +86,7 @@ def measure_cloth(body, objects, rig, scene):
             scene.frame_set(1)
             obj.modifiers.remove(modifier)
         reports.append({"name": obj.name, "intersection_area_percent": round(100*bad_area/area, 4) if area else None,
+                        "regions_percent": regions, "posed_percent": posed,
                         "body_crossings": len(body_crossings), "self_crossings": len(surface.intersections(surface)),
                         "layer_crossings": {name: count for name, count in crossed_layers.items() if count}, "open_edges": open_edges, "max_bend_stretch": round(stretch, 4)})
     return reports

@@ -186,44 +186,46 @@ class Parts:
         center = self.offset("brow", 0, -.041, .010)
         self.oval("Козырёк", center, self.size(.057, .055, .008), mat, "Head", rings=3)
 
-    def wrap_tube(self, name, mat, centers, radial, ease, fallback):
-        segments = 24
-        directions = [radial[0]*math.cos(math.tau*i/segments) + radial[1]*math.sin(math.tau*i/segments)
-                      for i in range(segments)]
-        radii = []
-        for center in centers:
-            row = []
-            for direction in directions:
-                hit, point, _, _ = self.body.ray_cast(center, direction, distance=self.h*.33)
-                row.append((point-center).length if hit else self.h*fallback)
-            radii.append(row)
-        vertices = []
-        for ring, center in enumerate(centers):
-            near = radii[max(0, ring-1):ring+2]
-            for index, direction in enumerate(directions):
-                radius = max(row[(index+step) % segments] for row in near for step in (-1, 0, 1))
-                vertices.append(center + direction * (radius / math.cos(math.pi/segments) + self.h*ease))
-        faces = [(j*segments+i, j*segments+(i+1)%segments, (j+1)*segments+(i+1)%segments, (j+1)*segments+i)
-                 for j in range(len(centers)-1) for i in range(segments)]
-        obj = self.mesh(name, vertices, faces, mat, skin=False)
-        self.solidify(obj, self.h*.004)
+    def torso(self, name, mat, p, sleeve, hem, offset):
+        """Общая выпуклая огибающая с открытыми горловиной, подолом и манжетами."""
+        mesh = self.body.data
+        shoulder, elbow = (self.marks[key] for key in ("shoulderL", "elbowL"))
+        floor = self.marks["hip"].z - self.h * hem
+        collar = self.marks["collar"].z + self.h * .012
+        cuff = shoulder.lerp(elbow, sleeve * 3).x
+        gap = self.h * offset * p["scale"]
+        margin = self.h * .055
+        # Берём запас за линиями среза, чтобы не закрывать рукав поперёк руки.
+        bm = bmesh.new()
+        for vertex in mesh.vertices:
+            point = vertex.co
+            if floor-margin < point.z < collar+margin and abs(point.x) < cuff+margin:
+                bm.verts.new(point)
+        hull = bmesh.ops.convex_hull(bm, input=list(bm.verts))
+        interior = {v for v in hull["geom_interior"] + hull["geom_unused"] if isinstance(v, bmesh.types.BMVert)}
+        bmesh.ops.delete(bm, geom=list(interior), context="VERTS")
+        bm.normal_update()
+        for vertex in bm.verts:
+            vertex.co += vertex.normal * gap
+        for origin, normal in (((0, 0, floor), (0, 0, -1)), ((0, 0, collar), (0, 0, 1)),
+                               ((cuff, 0, 0), (1, 0, 0)), ((-cuff, 0, 0), (-1, 0, 0))):
+            bmesh.ops.bisect_plane(bm, geom=[*bm.verts, *bm.edges, *bm.faces],
+                                   plane_co=origin, plane_no=normal, dist=1e-7, clear_outer=True)
+        bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=self.h*.0001)
+        bmesh.ops.triangulate(bm, faces=list(bm.faces))
+        bm.verts.index_update()
+        verts = [v.co.copy() for v in bm.verts]
+        faces = [tuple(v.index for v in f.verts) for f in bm.faces]
+        bm.free()
+        obj = self.mesh(name, verts, faces, mat, skin=False)
+        self.skin(obj, None)
+        thick = obj.modifiers.new("Толщина выкройки", "SOLIDIFY")
+        thick.thickness = self.h * .002
+        thick.offset = 1
+        self.apply(obj, thick)
+        obj["torso_pattern"] = True
         self.shells.append(obj)
         return obj
-
-    def torso(self, name, mat, p, sleeve, hem, offset):
-        hip, collar = (self.marks[key] for key in ("hip", "collar"))
-        base = hip - Vector(self.size(0, 0, hem))
-        neck = collar + Vector(self.size(0, 0, .009))
-        ease = offset * p["scale"]
-        top = self.wrap_tube(name, mat, [base.lerp(neck, i/14) for i in range(15)],
-                             (Vector((1, 0, 0)), Vector((0, 1, 0))), ease, .10)
-        for side in ("L", "R"):
-            shoulder, elbow = self.marks["shoulder"+side], self.marks["elbow"+side]
-            axis = (elbow-shoulder).normalized()
-            radial = Vector((0, 1, 0))
-            centers = [shoulder.lerp(elbow, t) for t in (.05, .20, .38, min(.95, sleeve * 3.2))]
-            self.wrap_tube("Рукав " + side, mat, centers, (radial, axis.cross(radial).normalized()), ease, .049)
-        return top
 
     def tunic(self, mat, p):
         upper = self.torso("Туника", mat, p, .198, .018, .020)
