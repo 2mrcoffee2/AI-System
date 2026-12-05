@@ -81,7 +81,12 @@ function buildForm() {
   ui.style = el("select", {id:"scene-asset-style"}, el("option", {value:"low", text:"Low-poly"}),
     el("option", {value:"mid", text:"Mid-poly"}));
   ui.variants = el("select", {id:"scene-variants"}, ...[1,2,3,4].map(value => el("option", {value, text:value})));
+  ui.bodyBase = el("select", {id:"scene-body-base"}, el("option", {value:"own", text:"Собственная"}),
+    el("option", {value:"makehuman", text:"CC0 MakeHuman (A-поза)", disabled:true}));
+  ui.bodyField = el("label", {class:"field", for:"scene-body-base"}, el("span", {text:"Основа тела"}), ui.bodyBase);
+  ui.bodyBase.onchange = () => { ui.bodyBase.dataset.selected = "1"; };
   ui.gameOptions = el("div", {class:"grid-2 scene-game-options", hidden:true},
+    ui.bodyField,
     el("label", {class:"field", for:"scene-asset-style"}, el("span", {text:"Стиль"}), ui.style),
     el("label", {class:"field", for:"scene-variants"}, el("span", {text:"Количество вариантов"}), ui.variants));
   ui.propPreset = el("select", {id:"scene-prop-preset"}, ...["Godot", "Unity", "Unreal"].map(text =>
@@ -110,6 +115,7 @@ function buildForm() {
           : mode === "prop" && info.prop_engine === "legacy" ? "prop-legacy"
           : mode || task.media_result?.backend || "blender";
         if (info.asset_style) ui.style.value = info.asset_style;
+        if (info.body_base) { ui.bodyBase.value = info.body_base; ui.bodyBase.dataset.selected = "1"; }
         ui.backend.dispatchEvent(new Event("change", {bubbles:true}));
         focusPrompt();
       }
@@ -163,6 +169,9 @@ export function setStudioMode(mode, chooseDefault = true) {
 
 function renderFormState() {
   const selectedEngine = ui.backend.value;
+  ui.bodyField.hidden = selectedEngine !== "character";
+  ui.bodyBase.options[1].disabled = !caps?.cc0_body;
+  if (!ui.bodyBase.dataset.selected && caps) ui.bodyBase.value = caps.default_body || "own";
   ui.propPresetField.hidden = !["prop", "auto"].includes(selectedEngine);
   ui.createForm.hidden = studioMode === "parametric";
   const assetMode = GAME_ENGINES.includes(selectedEngine);
@@ -216,6 +225,7 @@ async function submit(event) {
     if (project !== state.projectId) return;
     const created = await postJson('/scene/tasks', {prompt, backend, asset,
       character_engine: mode === 'character-legacy' ? 'legacy' : null,
+      body_base: mode === 'character' ? ui.bodyBase.value : null,
       prop_engine: mode === "prop-legacy" ? "legacy" : null,
       general: studioMode === "ordinary", asset_style: asset ? ui.style.value : null,
       variants: asset ? Number(ui.variants.value) : 1, prop_preset: ui.propPreset.value, revision_of:revisionOf, dimensions_mm: sizes, features,

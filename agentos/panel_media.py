@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field, StrictBool, StrictInt, ValidationError
 from . import stacks as stack_registry
 from .art_review import OFFLINE_WARNING, ArtReviewDenied, ArtReviewUnavailable, review
 from .bitmaps import MAX_UPLOAD, decode_bitmap
+from .cc0_body import cc0_available
 from .character_kit import KIT_FILES, prepare_kit, render_kit
 from .comfyui import (
     CYRILLIC,
@@ -139,6 +140,7 @@ class SceneInput(MediaInput):
     character_engine: Literal["kit", "legacy"] | None = None
     prop_engine: Literal["catalog", "legacy"] | None = None
     asset_style: Literal["low", "mid"] | None = None
+    body_base: Literal["own", "makehuman"] | None = None
     variants: StrictInt = Field(default=1, ge=1, le=4)
     general: bool = False
     prop_preset: Literal["unity", "unreal", "godot"] = "godot"
@@ -741,13 +743,18 @@ class PanelMedia:
             data = prepare_kit(task["request"], job["features"], None, None, stage)
         if job.get("asset_style"):
             data["spec"]["body"]["style"] = job["asset_style"]
+        if job.get("body_base") == "makehuman":
+            body = data["spec"]["body"]
+            data["spec"]["cc0_preset"] = ("child" if body["species"] == "child" else
+                                          "female" if body["build"] == "feminine" else "male")
         if (seed := job.get("asset_seed")) is not None:
             data["spec"]["seed"] = seed
             if not data["spec"]["body"].get("chunky") and not re.search(
                     r"head|limb|голов|пропорц", task["request"], re.IGNORECASE):
                 data["spec"]["body"]["head_scale"] = .96 + (seed % 13) / 100
         self.event(task["id"], "scene_spec", data)
-        work, report = render_kit(artifacts.root.parent / "scene-work", cfg.sandbox, stage, data, reference)
+        work, report = render_kit(artifacts.root.parent / "scene-work", cfg.sandbox, stage, data, reference,
+                                  cc0_body_dir=cfg.cc0_body_dir)
         report["kit_review"] = {"status": "not_configured"}
         if local_ollama(router) and cfg.roles.get("vision") and cfg.roles["vision"].model == "qwen3-vl:4b":
             stage("vision", 1)
@@ -1053,6 +1060,7 @@ class PanelMedia:
                 "route": options.get("route"), "version": version,
                 "character_engine": options.get("character_engine"),
                 "prop_engine": options.get("prop_engine"), "asset_style": options.get("asset_style"),
+                "body_base": options.get("body_base"),
                 "candidate": candidate(options),
                 **({"template": options["template"]} if "template" in options else {}),
                 **{name: self.latest(task_id, "scene_" + name)
@@ -1135,6 +1143,7 @@ def media_routes(worker, authorize):
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             roles = {}
         return {"docker_image": SCENE_IMAGE, "image_available": scene_image_available(),
+                "cc0_body": cc0_available(worker.router.cfg.cc0_body_dir), "default_body": worker.router.cfg.default_body,
                 "asset_image": docker_image_available(ASSET_IMAGE),
                 "asset_model": roles.get("fast", roles.get("coder", False)),
                 "coder": roles.get("coder", False), "critic": roles.get("heavy", False),
@@ -1435,6 +1444,12 @@ def media_routes(worker, authorize):
         if mode and value.dimensions_mm:
             value.features = [*value.features, "Requested XYZ millimeters: " + str(value.dimensions_mm)]
         capabilities = await run_in_threadpool(scene_capabilities)
+        if kit:
+            value.body_base = value.body_base or worker.router.cfg.default_body
+            if value.body_base == "makehuman" and not capabilities["cc0_body"]:
+                raise HTTPException(503, "Не настроено на этой машине: нужны проверенные файлы CC0 MakeHuman.")
+        elif value.body_base is not None:
+            raise HTTPException(422, "Выбор основы доступен в конструкторе персонажа.")
         if not capabilities["image_available"] and not kit and not catalog_prop:
             raise HTTPException(503, f"Требуется локальный Docker-образ {SCENE_IMAGE}")
         if reference is not None and not capabilities["vision"]:

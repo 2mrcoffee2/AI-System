@@ -10,7 +10,7 @@ from pathlib import Path
 
 import httpx
 
-from .cc0_body import stage_cc0
+from .cc0_body import body_origin, stage_cc0
 from .character_sheet import PART_IDS, SPECIES_PRESETS, CharacterSheet, parse_sheet
 from .fidelity import fidelity
 from .part_forge import approved_parts
@@ -32,7 +32,7 @@ from .tools.base import ToolError
 from .tools.sandbox import DockerExecutor
 from .tools.workspace import Workspace
 
-KIT_FILES = (*ASSET_FILES, "model.fbx", "back.png", "left.png", "face.png", "hands.png")
+KIT_FILES = (*ASSET_FILES, "model.fbx", "back.png", "left.png", "face.png", "hands.png", "scene-manifest.json")
 KIT_SCRIPTS = ("blender_asset.py", "character_body.py", "character_finish.py", "character_parts.py", "blender_quadruped.py", "blender_forge.py", "blender_cc0_body.py", "blender_cloth_checks.py")
 PART_FEATURE = {
     "hair_short": "hair", "hair_long": "hair", "hair_bun": "hair", "hood": "hood", "cap": "cap",
@@ -225,7 +225,7 @@ def kit_evidence(report):
     return evidence
 
 
-def render_kit(work, sandbox, stage, data, reference_image=None):
+def render_kit(work, sandbox, stage, data, reference_image=None, *, cc0_body_dir=None):
     ws = Workspace(work)
     source = Path(__file__).parent
     for script in KIT_SCRIPTS:
@@ -234,7 +234,7 @@ def render_kit(work, sandbox, stage, data, reference_image=None):
     if preset := data["spec"].get("cc0_preset"):
         if data["spec"]["pose"] != "A" or data["spec"].get("creature"):
             raise ToolError("Источник MakeHuman поддерживает только исходную A-позу гуманоида.")
-        stage_cc0(ws, preset)
+        stage_cc0(ws, preset, cc0_body_dir)
     generated = approved_parts(data["prompt"], data.get("features", ())) if not data["spec"].get("creature") else []
     if generated:
         data = data | {"generated_parts": generated, "requested_features": list(dict.fromkeys(
@@ -248,6 +248,10 @@ def render_kit(work, sandbox, stage, data, reference_image=None):
     with ws.open_file("scene-report.json", "r") as stream:
         report = report_with_quality(json.load(stream))
     report["coverage"] = coverage(data["requested_features"], kit_evidence(report))
+    if not data["spec"].get("creature"):
+        report["body_origin"] = body_origin(preset)
+    with ws.open_file("scene-manifest.json", "w") as stream:
+        json.dump({"files": KIT_FILES, "body_origin": report.get("body_origin")}, stream, ensure_ascii=False)
     report["negative_constraints"] = data.get("negative_constraints", [])
     report["model_properties"] = {"unified_mesh": {"scope": "body_with_parts",
         "passed": report["body"]["shells"] == 1 and report["body"]["watertight"]

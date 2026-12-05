@@ -52,6 +52,15 @@ def build_cc0(body, pose):
             near = joint(f"{side.lower()}-finger-{digit}-3")
             tip = joint(f"{side.lower()}-finger-{digit}-4")
             marks[f"digit{digit}{side}"] = near.lerp(tip, .65)
+            if body.get("finger_rig") and body["style"] == "mid":
+                parent = "Hand." + side
+                finger = ("Thumb", "Index", "Middle", "Ring", "Little")[digit-1]
+                for level in range(1, 5):
+                    marks[f"{finger}{level}{side}"] = joint(f"{side.lower()}-finger-{digit}-{level}")
+                for level, section in enumerate(("Proximal", "Intermediate", "Distal"), 1):
+                    name = f"{finger}.{section}.{side}"
+                    bones[name] = (f"{finger}{level}{side}", f"{finger}{level+1}{side}", parent)
+                    parent = name
         for key, name in (("shoulder", "shoulder"), ("elbow", "elbow"), ("wrist", "hand"),
                           ("palm", "hand-3"), ("fingers", "finger-3-3"), ("hip_", "upper-leg"),
                           ("knee", "knee"), ("ankle", "ankle"), ("ball", "foot-2"), ("toe", "toe-1-2")):

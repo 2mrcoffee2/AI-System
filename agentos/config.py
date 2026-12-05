@@ -224,6 +224,8 @@ class PrintCfg(BaseModel):
 
 
 class Config(BaseModel):
+    default_body: Literal["own", "makehuman"] = "own"
+    cc0_body_dir: Path | None = None
     status: StatusCfg = Field(default_factory=StatusCfg)
     ollama: OllamaCfg = Field(default_factory=OllamaCfg)
     roles: dict[str, RoleCfg]
