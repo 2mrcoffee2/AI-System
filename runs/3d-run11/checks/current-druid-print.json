@@ -1,0 +1,1249 @@
+{
+  "bbox": [
+    [
+      -18.438684463500977,
+      -20.48707389831543,
+      0.0
+    ],
+    [
+      20.796968460083008,
+      20.494705200195312,
+      59.750770568847656
+    ]
+  ],
+  "extents": [
+    39.235652923583984,
+    40.98177909851074,
+    59.750770568847656
+  ],
+  "faces": 59000,
+  "watertight": true,
+  "winding_consistent": true,
+  "shells": 1,
+  "volume_mm3": 8238.589,
+  "normals": "outward",
+  "genus": 8,
+  "holes": [],
+  "cavities": [
+    {
+      "axis": "Z",
+      "center": [
+        0.926,
+        0.295,
+        29.875
+      ],
+      "diameter_mm": 33.91,
+      "circularity": 0.979,
+      "kind": "cavity"
+    }
+  ],
+  "wall": {
+    "min_mm": 0.005,
+    "p05_mm": 1.225,
+    "median_mm": 1.335,
+    "samples": 1024,
+    "min_wall_mm": 1.2,
+    "thin_area_percent": 3.7109,
+    "sampled_area_percent": 100.0,
+    "thin_status": "not_ready",
+    "thin_points_mm": [
+      [
+        -1.804,
+        5.025,
+        45.2
+      ],
+      [
+        -0.364,
+        4.382,
+        46.668
+      ],
+      [
+        -2.634,
+        5.014,
+        44.446
+      ],
+      [
+        5.138,
+        3.645,
+        47.804
+      ],
+      [
+        4.73,
+        5.271,
+        44.441
+      ],
+      [
+        -5.108,
+        3.216,
+        49.501
+      ],
+      [
+        1.682,
+        3.776,
+        49.556
+      ],
+      [
+        -2.623,
+        4.963,
+        44.553
+      ],
+      [
+        2.373,
+        -0.898,
+        0.003
+      ],
+      [
+        -1.092,
+        3.781,
+        48.442
+      ],
+      [
+        -4.929,
+        4.44,
+        42.064
+      ],
+      [
+        -4.669,
+        4.523,
+        42.418
+      ],
+      [
+        0.083,
+        2.848,
+        48.968
+      ],
+      [
+        20.402,
+        -1.726,
+        21.443
+      ],
+      [
+        -17.255,
+        1.665,
+        22.725
+      ],
+      [
+        -5.337,
+        4.459,
+        42.868
+      ],
+      [
+        -17.014,
+        -1.631,
+        19.585
+      ],
+      [
+        -6.852,
+        4.511,
+        41.058
+      ],
+      [
+        1.166,
+        1.709,
+        50.249
+      ],
+      [
+        -0.648,
+        2.845,
+        49.797
+      ],
+      [
+        -17.827,
+        -1.472,
+        17.327
+      ],
+      [
+        20.404,
+        1.301,
+        24.458
+      ],
+      [
+        7.302,
+        3.951,
+        45.477
+      ],
+      [
+        -18.437,
+        -0.985,
+        21.685
+      ]
+    ]
+  },
+  "checks": {
+    "watertight": {
+      "status": "ok",
+      "detail": ""
+    },
+    "normals": {
+      "status": "ok",
+      "detail": ""
+    },
+    "holes": {
+      "status": "ok",
+      "detail": "дыр 0 (сквозных 0), полостей 1, род поверхности 8"
+    },
+    "wall": {
+      "status": "ok",
+      "detail": ""
+    }
+  },
+  "print": {
+    "units": "mm",
+    "check_type": "sampled_estimates",
+    "settings": {
+      "volume_mm": [
+        200,
+        200,
+        200
+      ],
+      "min_wall_mm": 1.2,
+      "min_detail_mm": 0.8,
+      "overhang_angle_deg": 45
+    },
+    "input_orientation": {
+      "up": "+Z",
+      "rotate_xy": false,
+      "dimensions_mm": [
+        39.23565,
+        40.98178,
+        59.75077
+      ],
+      "fits_volume": true,
+      "flat_base": true,
+      "base_mm2": 525.429,
+      "overhang_mm2": 1382.104,
+      "overhang_fraction": 0.117151
+    },
+    "recommended_orientation": {
+      "up": "+Z",
+      "rotate_xy": false,
+      "dimensions_mm": [
+        39.23565,
+        40.98178,
+        59.75077
+      ],
+      "fits_volume": true,
+      "flat_base": true,
+      "base_mm2": 525.429,
+      "overhang_mm2": 1382.104,
+      "overhang_fraction": 0.117151
+    },
+    "candidates": [
+      {
+        "up": "+Z",
+        "rotate_xy": false,
+        "dimensions_mm": [
+          39.23565,
+          40.98178,
+          59.75077
+        ],
+        "fits_volume": true,
+        "flat_base": true,
+        "base_mm2": 525.429,
+        "overhang_mm2": 1382.104,
+        "overhang_fraction": 0.117151
+      },
+      {
+        "up": "-Z",
+        "rotate_xy": false,
+        "dimensions_mm": [
+          39.23565,
+          40.98178,
+          59.75077
+        ],
+        "fits_volume": true,
+        "flat_base": false,
+        "base_mm2": 1.861,
+        "overhang_mm2": 1926.448,
+        "overhang_fraction": 0.163291
+      },
+      {
+        "up": "+X",
+        "rotate_xy": false,
+        "dimensions_mm": [
+          40.98178,
+          59.75077,
+          39.23565
+        ],
+        "fits_volume": true,
+        "flat_base": false,
+        "base_mm2": 27.178,
+        "overhang_mm2": 1508.869,
+        "overhang_fraction": 0.127896
+      },
+      {
+        "up": "-X",
+        "rotate_xy": false,
+        "dimensions_mm": [
+          40.98178,
+          59.75077,
+          39.23565
+        ],
+        "fits_volume": true,
+        "flat_base": false,
+        "base_mm2": 0.0,
+        "overhang_mm2": 1548.033,
+        "overhang_fraction": 0.131216
+      },
+      {
+        "up": "+Y",
+        "rotate_xy": false,
+        "dimensions_mm": [
+          39.23565,
+          59.75077,
+          40.98178
+        ],
+        "fits_volume": true,
+        "flat_base": false,
+        "base_mm2": 0.0,
+        "overhang_mm2": 1673.643,
+        "overhang_fraction": 0.141863
+      },
+      {
+        "up": "-Y",
+        "rotate_xy": false,
+        "dimensions_mm": [
+          39.23565,
+          59.75077,
+          40.98178
+        ],
+        "fits_volume": true,
+        "flat_base": false,
+        "base_mm2": 0.0,
+        "overhang_mm2": 1679.139,
+        "overhang_fraction": 0.142328
+      }
+    ],
+    "minimum_detail": {
+      "estimated_mm": 0.005,
+      "samples": {
+        "sampled_wall": 0.005
+      }
+    },
+    "checks": {
+      "watertight": true,
+      "outward_normals": true,
+      "volume": true,
+      "flat_base": true,
+      "wall": false,
+      "detail": false,
+      "supports_free_estimate": false
+    },
+    "status": "review",
+    "readiness": "не готово",
+    "reasons": [
+      "Остались тонкие стенки.",
+      "Детали меньше допуска профиля.",
+      "Свесы превышают допустимый угол на более чем 2% поверхности."
+    ],
+    "repair": {
+      "status": "rejected",
+      "reason": "Защита основания: изменилась геометрия первых 2 мм. Исходная сетка не готова к печати."
+    }
+  },
+  "3mf": "figurine.3mf",
+  "figurine": {
+    "readiness": "не готово",
+    "reasons": [
+      "Остались тонкие стенки.",
+      "Детали меньше допуска профиля.",
+      "Свесы превышают допустимый угол на более чем 2% поверхности."
+    ],
+    "orientation": {
+      "selected": {
+        "up": "+Z",
+        "rotate_xy": false,
+        "dimensions_mm": [
+          39.23565,
+          40.98178,
+          59.75077
+        ],
+        "fits_volume": true,
+        "flat_base": true,
+        "base_mm2": 525.429,
+        "overhang_mm2": 1382.104,
+        "overhang_fraction": 0.117151,
+        "axis": "x",
+        "angle_deg": 0
+      },
+      "candidates": [
+        {
+          "up": "+Z",
+          "rotate_xy": false,
+          "dimensions_mm": [
+            39.23565,
+            40.98178,
+            59.75077
+          ],
+          "fits_volume": true,
+          "flat_base": true,
+          "base_mm2": 525.429,
+          "overhang_mm2": 1382.104,
+          "overhang_fraction": 0.117151,
+          "axis": "x",
+          "angle_deg": 0
+        },
+        {
+          "up": "+Z",
+          "rotate_xy": false,
+          "dimensions_mm": [
+            39.23565,
+            40.43736,
+            61.2449
+          ],
+          "fits_volume": true,
+          "flat_base": false,
+          "base_mm2": 0.0,
+          "overhang_mm2": 1974.791,
+          "overhang_fraction": 0.167389,
+          "axis": "x",
+          "angle_deg": 10
+        },
+        {
+          "up": "+Z",
+          "rotate_xy": false,
+          "dimensions_mm": [
+            39.23565,
+            40.47132,
+            61.34592
+          ],
+          "fits_volume": true,
+          "flat_base": false,
+          "base_mm2": 1.654,
+          "overhang_mm2": 1970.033,
+          "overhang_fraction": 0.166985,
+          "axis": "x",
+          "angle_deg": -10
+        },
+        {
+          "up": "+Z",
+          "rotate_xy": false,
+          "dimensions_mm": [
+            39.23565,
+            41.72169,
+            60.18114
+          ],
+          "fits_volume": true,
+          "flat_base": false,
+          "base_mm2": 0.0,
+          "overhang_mm2": 1932.354,
+          "overhang_fraction": 0.163792,
+          "axis": "x",
+          "angle_deg": 25
+        },
+        {
+          "up": "+Z",
+          "rotate_xy": false,
+          "dimensions_mm": [
+            39.23565,
+            41.68811,
+            60.40609
+          ],
+          "fits_volume": true,
+          "flat_base": false,
+          "base_mm2": 0.0,
+          "overhang_mm2": 1915.894,
+          "overhang_fraction": 0.162396,
+          "axis": "x",
+          "angle_deg": -25
+        },
+        {
+          "up": "+Z",
+          "rotate_xy": false,
+          "dimensions_mm": [
+            39.23565,
+            53.0627,
+            52.62877
+          ],
+          "fits_volume": true,
+          "flat_base": false,
+          "base_mm2": 0.0,
+          "overhang_mm2": 1876.956,
+          "overhang_fraction": 0.159096,
+          "axis": "x",
+          "angle_deg": 45
+        },
+        {
+          "up": "+Z",
+          "rotate_xy": false,
+          "dimensions_mm": [
+            39.23565,
+            52.62877,
+            53.0627
+          ],
+          "fits_volume": true,
+          "flat_base": false,
+          "base_mm2": 0.0,
+          "overhang_mm2": 1851.578,
+          "overhang_fraction": 0.156945,
+          "axis": "x",
+          "angle_deg": -45
+        },
+        {
+          "up": "+Z",
+          "rotate_xy": false,
+          "dimensions_mm": [
+            39.23565,
+            59.75077,
+            40.98178
+          ],
+          "fits_volume": true,
+          "flat_base": false,
+          "base_mm2": 0.0,
+          "overhang_mm2": 1673.643,
+          "overhang_fraction": 0.141863,
+          "axis": "x",
+          "angle_deg": 90
+        },
+        {
+          "up": "+Z",
+          "rotate_xy": false,
+          "dimensions_mm": [
+            39.23565,
+            59.75077,
+            40.98178
+          ],
+          "fits_volume": true,
+          "flat_base": false,
+          "base_mm2": 0.0,
+          "overhang_mm2": 1679.139,
+          "overhang_fraction": 0.142328,
+          "axis": "x",
+          "angle_deg": -90
+        },
+        {
+          "up": "+Z",
+          "rotate_xy": false,
+          "dimensions_mm": [
+            39.23565,
+            40.98178,
+            59.75077
+          ],
+          "fits_volume": true,
+          "flat_base": false,
+          "base_mm2": 1.861,
+          "overhang_mm2": 1926.448,
+          "overhang_fraction": 0.163291,
+          "axis": "x",
+          "angle_deg": 180
+        },
+        {
+          "up": "+Z",
+          "rotate_xy": false,
+          "dimensions_mm": [
+            39.66956,
+            40.98178,
+            61.08371
+          ],
+          "fits_volume": true,
+          "flat_base": false,
+          "base_mm2": 1.659,
+          "overhang_mm2": 2001.629,
+          "overhang_fraction": 0.169664,
+          "axis": "y",
+          "angle_deg": 10
+        },
+        {
+          "up": "+Z",
+          "rotate_xy": false,
+          "dimensions_mm": [
+            38.88352,
+            40.98178,
+            61.4635
+          ],
+          "fits_volume": true,
+          "flat_base": false,
+          "base_mm2": 0.0,
+          "overhang_mm2": 2029.298,
+          "overhang_fraction": 0.172009,
+          "axis": "y",
+          "angle_deg": -10
+        },
+        {
+          "up": "+Z",
+          "rotate_xy": false,
+          "dimensions_mm": [
+            43.30472,
+            40.98178,
+            59.76507
+          ],
+          "fits_volume": true,
+          "flat_base": false,
+          "base_mm2": 0.0,
+          "overhang_mm2": 2021.492,
+          "overhang_fraction": 0.171347,
+          "axis": "y",
+          "angle_deg": 25
+        },
+        {
+          "up": "+Z",
+          "rotate_xy": false,
+          "dimensions_mm": [
+            41.3798,
+            40.98178,
+            60.64468
+          ],
+          "fits_volume": true,
+          "flat_base": false,
+          "base_mm2": 0.0,
+          "overhang_mm2": 1906.6,
+          "overhang_fraction": 0.161609,
+          "axis": "y",
+          "angle_deg": -25
+        },
+        {
+          "up": "+Z",
+          "rotate_xy": false,
+          "dimensions_mm": [
+            53.46292,
+            40.98178,
+            52.01675
+          ],
+          "fits_volume": true,
+          "flat_base": false,
+          "base_mm2": 0.0,
+          "overhang_mm2": 1631.524,
+          "overhang_fraction": 0.138292,
+          "axis": "y",
+          "angle_deg": 45
+        },
+        {
+          "up": "+Z",
+          "rotate_xy": false,
+          "dimensions_mm": [
+            52.01675,
+            40.98178,
+            53.46292
+          ],
+          "fits_volume": true,
+          "flat_base": false,
+          "base_mm2": 0.0,
+          "overhang_mm2": 1793.34,
+          "overhang_fraction": 0.152008,
+          "axis": "y",
+          "angle_deg": -45
+        },
+        {
+          "up": "+Z",
+          "rotate_xy": false,
+          "dimensions_mm": [
+            59.75077,
+            40.98178,
+            39.23565
+          ],
+          "fits_volume": true,
+          "flat_base": false,
+          "base_mm2": 0.0,
+          "overhang_mm2": 1548.033,
+          "overhang_fraction": 0.131216,
+          "axis": "y",
+          "angle_deg": 90
+        },
+        {
+          "up": "+Z",
+          "rotate_xy": false,
+          "dimensions_mm": [
+            59.75077,
+            40.98178,
+            39.23565
+          ],
+          "fits_volume": true,
+          "flat_base": false,
+          "base_mm2": 27.178,
+          "overhang_mm2": 1508.869,
+          "overhang_fraction": 0.127896,
+          "axis": "y",
+          "angle_deg": -90
+        }
+      ],
+      "transform": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.002508849836885929
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "regions": {
+        "Icosphere": {
+          "bridge_candidate": {
+            "sample_span_mm": 18.41,
+            "at_mm": [
+              3.884,
+              -8.758,
+              39.263
+            ]
+          },
+          "surface_mm2": 8051.02,
+          "overhang_mm2": 835.073,
+          "overhang_angle_max_deg": 86.91,
+          "example_mm": [
+            11.245,
+            1.668,
+            6.117
+          ],
+          "wall_samples": 710,
+          "thin_percent": 1.69,
+          "thin_examples_mm": [
+            [
+              20.402,
+              -1.726,
+              21.443
+            ],
+            [
+              -17.255,
+              1.665,
+              22.725
+            ],
+            [
+              -17.014,
+              -1.631,
+              19.585
+            ]
+          ]
+        },
+        "belt": {
+          "bridge_candidate": null,
+          "surface_mm2": 33.459,
+          "overhang_mm2": 0.0,
+          "overhang_angle_max_deg": 39.76,
+          "example_mm": null,
+          "wall_samples": 1,
+          "thin_percent": 0.0,
+          "thin_examples_mm": []
+        },
+        "belt_pouch": {
+          "bridge_candidate": {
+            "sample_span_mm": 8.03,
+            "at_mm": [
+              5.406,
+              -1.671,
+              41.152
+            ]
+          },
+          "surface_mm2": 54.23,
+          "overhang_mm2": 1.919,
+          "overhang_angle_max_deg": 80.12,
+          "example_mm": [
+            6.255,
+            -1.0,
+            40.587
+          ],
+          "wall_samples": 5,
+          "thin_percent": 0.0,
+          "thin_examples_mm": []
+        },
+        "hood": {
+          "bridge_candidate": null,
+          "surface_mm2": 88.957,
+          "overhang_mm2": 0.675,
+          "overhang_angle_max_deg": 84.21,
+          "example_mm": [
+            3.169,
+            0.166,
+            53.884
+          ],
+          "wall_samples": 6,
+          "thin_percent": 0.0,
+          "thin_examples_mm": []
+        },
+        "trousers": {
+          "bridge_candidate": {
+            "sample_span_mm": 11.11,
+            "at_mm": [
+              5.891,
+              1.17,
+              40.305
+            ]
+          },
+          "surface_mm2": 44.227,
+          "overhang_mm2": 19.302,
+          "overhang_angle_max_deg": 85.72,
+          "example_mm": [
+            -3.79,
+            -1.758,
+            40.213
+          ],
+          "wall_samples": 6,
+          "thin_percent": 0.0,
+          "thin_examples_mm": []
+        },
+        "tunic": {
+          "bridge_candidate": {
+            "sample_span_mm": 17.23,
+            "at_mm": [
+              9.685,
+              -1.057,
+              39.258
+            ]
+          },
+          "surface_mm2": 408.189,
+          "overhang_mm2": 212.025,
+          "overhang_angle_max_deg": 89.34,
+          "example_mm": [
+            -8.147,
+            1.499,
+            38.276
+          ],
+          "wall_samples": 28,
+          "thin_percent": 7.143,
+          "thin_examples_mm": [
+            [
+              -6.949,
+              1.405,
+              39.151
+            ],
+            [
+              3.389,
+              -2.95,
+              43.871
+            ]
+          ]
+        },
+        "Тело": {
+          "bridge_candidate": {
+            "sample_span_mm": 11.01,
+            "at_mm": [
+              5.404,
+              1.378,
+              40.335
+            ]
+          },
+          "surface_mm2": 718.415,
+          "overhang_mm2": 55.614,
+          "overhang_angle_max_deg": 86.49,
+          "example_mm": [
+            -3.287,
+            0.006,
+            40.374
+          ],
+          "wall_samples": 66,
+          "thin_percent": 6.061,
+          "thin_examples_mm": [
+            [
+              0.083,
+              2.848,
+              48.968
+            ],
+            [
+              1.166,
+              1.709,
+              50.249
+            ],
+            [
+              -0.648,
+              2.845,
+              49.797
+            ]
+          ]
+        },
+        "кисть и пальцы": {
+          "bridge_candidate": {
+            "sample_span_mm": 3.67,
+            "at_mm": [
+              -12.306,
+              -0.666,
+              39.273
+            ]
+          },
+          "surface_mm2": 260.682,
+          "overhang_mm2": 38.642,
+          "overhang_angle_max_deg": 82.05,
+          "example_mm": [
+            -10.305,
+            1.165,
+            36.657
+          ],
+          "wall_samples": 25,
+          "thin_percent": 0.0,
+          "thin_examples_mm": []
+        },
+        "лицо и нос": {
+          "bridge_candidate": null,
+          "surface_mm2": 23.401,
+          "overhang_mm2": 0.012,
+          "overhang_angle_max_deg": 63.13,
+          "example_mm": [
+            -0.209,
+            -2.384,
+            55.042
+          ]
+        },
+        "основание": {
+          "bridge_candidate": null,
+          "surface_mm2": 1387.785,
+          "overhang_mm2": 48.761,
+          "overhang_angle_max_deg": 90.0,
+          "example_mm": [
+            13.235,
+            -0.66,
+            0.034
+          ],
+          "wall_samples": 106,
+          "thin_percent": 0.943,
+          "thin_examples_mm": [
+            [
+              2.373,
+              -0.898,
+              0.003
+            ]
+          ]
+        },
+        "плащ и листья": {
+          "bridge_candidate": {
+            "sample_span_mm": 17.04,
+            "at_mm": [
+              4.745,
+              8.154,
+              39.219
+            ]
+          },
+          "surface_mm2": 727.269,
+          "overhang_mm2": 170.064,
+          "overhang_angle_max_deg": 83.51,
+          "example_mm": [
+            0.714,
+            13.083,
+            35.282
+          ],
+          "wall_samples": 71,
+          "thin_percent": 26.761,
+          "thin_examples_mm": [
+            [
+              -1.804,
+              5.025,
+              45.2
+            ],
+            [
+              -0.364,
+              4.382,
+              46.668
+            ],
+            [
+              -2.634,
+              5.014,
+              44.446
+            ]
+          ]
+        }
+      }
+    },
+    "budget": {
+      "initial_faces": 135560,
+      "accepted": true,
+      "candidate_faces": 59000,
+      "candidate_wall": {
+        "min_mm": 0.005,
+        "p05_mm": 1.225,
+        "median_mm": 1.335,
+        "samples": 1024,
+        "min_wall_mm": 1.2,
+        "thin_area_percent": 3.7109,
+        "sampled_area_percent": 100.0,
+        "thin_status": "not_ready",
+        "thin_points_mm": [
+          [
+            -1.804,
+            5.025,
+            45.197
+          ],
+          [
+            -0.364,
+            4.382,
+            46.666
+          ],
+          [
+            -2.634,
+            5.014,
+            44.444
+          ],
+          [
+            5.138,
+            3.645,
+            47.802
+          ],
+          [
+            4.73,
+            5.271,
+            44.439
+          ],
+          [
+            -5.108,
+            3.216,
+            49.498
+          ],
+          [
+            1.682,
+            3.776,
+            49.554
+          ],
+          [
+            -2.623,
+            4.963,
+            44.551
+          ],
+          [
+            2.373,
+            -0.898,
+            0.0
+          ],
+          [
+            -1.092,
+            3.781,
+            48.44
+          ],
+          [
+            -4.929,
+            4.44,
+            42.062
+          ],
+          [
+            -4.669,
+            4.523,
+            42.415
+          ],
+          [
+            0.083,
+            2.848,
+            48.966
+          ],
+          [
+            20.402,
+            -1.726,
+            21.44
+          ],
+          [
+            -17.255,
+            1.665,
+            22.722
+          ],
+          [
+            -5.337,
+            4.459,
+            42.866
+          ],
+          [
+            -17.014,
+            -1.631,
+            19.583
+          ],
+          [
+            -6.852,
+            4.511,
+            41.055
+          ],
+          [
+            1.166,
+            1.709,
+            50.246
+          ],
+          [
+            -0.648,
+            2.845,
+            49.795
+          ],
+          [
+            -17.827,
+            -1.472,
+            17.324
+          ],
+          [
+            20.404,
+            1.301,
+            24.456
+          ],
+          [
+            7.302,
+            3.951,
+            45.475
+          ],
+          [
+            -18.437,
+            -0.985,
+            21.683
+          ]
+        ]
+      },
+      "previous_wall": {
+        "min_mm": 0.012,
+        "p05_mm": 1.221,
+        "median_mm": 1.333,
+        "samples": 1024,
+        "min_wall_mm": 1.2,
+        "thin_area_percent": 3.6133,
+        "sampled_area_percent": 100.0,
+        "thin_status": "not_ready",
+        "thin_points_mm": [
+          [
+            0.336,
+            5.06,
+            45.117
+          ],
+          [
+            0.832,
+            2.845,
+            45.368
+          ],
+          [
+            8.478,
+            4.027,
+            46.186
+          ],
+          [
+            -1.558,
+            5.164,
+            44.115
+          ],
+          [
+            5.283,
+            3.559,
+            47.814
+          ],
+          [
+            7.6,
+            2.74,
+            49.144
+          ],
+          [
+            2.572,
+            3.956,
+            49.977
+          ],
+          [
+            3.362,
+            -3.091,
+            44.064
+          ],
+          [
+            -0.588,
+            4.826,
+            44.874
+          ],
+          [
+            0.723,
+            3.807,
+            48.155
+          ],
+          [
+            1.547,
+            2.851,
+            48.517
+          ],
+          [
+            -2.355,
+            5.008,
+            42.491
+          ],
+          [
+            3.471,
+            -19.343,
+            25.989
+          ],
+          [
+            0.564,
+            1.74,
+            49.021
+          ],
+          [
+            -17.815,
+            -1.294,
+            16.778
+          ],
+          [
+            -18.438,
+            -0.773,
+            21.313
+          ],
+          [
+            0.13,
+            1.673,
+            45.377
+          ],
+          [
+            7.008,
+            3.973,
+            45.829
+          ],
+          [
+            1.296,
+            2.846,
+            48.124
+          ],
+          [
+            -0.967,
+            2.845,
+            49.661
+          ],
+          [
+            -0.562,
+            19.891,
+            21.348
+          ],
+          [
+            8.492,
+            4.005,
+            46.41
+          ],
+          [
+            8.134,
+            3.835,
+            45.329
+          ],
+          [
+            4.835,
+            -17.915,
+            30.511
+          ]
+        ]
+      }
+    },
+    "repair": {
+      "status": "rejected",
+      "reason": "Защита основания: изменилась геометрия первых 2 мм. Исходная сетка не готова к печати."
+    },
+    "settings": {
+      "height_mm": 60.0,
+      "base_mm": 3,
+      "hollow_wall_mm": 1.2
+    },
+    "solid_preparation": {
+      "removed_islands": 2,
+      "removed_vertices": 388,
+      "base_cut_mm": 0.2553,
+      "voxel_mm": 0.2553191489361702,
+      "pedestal_radius_mm": 13.543068388687981,
+      "target_height_mm": 60.0
+    },
+    "hollow": {
+      "wall_requested_mm": 1.2,
+      "voxel_mm": 0.2926829268292683,
+      "drain_mm": 2.9,
+      "solid_volume_mm3": 34839.67948382437,
+      "hollow_volume_mm3": 8238.9192521261,
+      "export_volume_mm3": 8238.589
+    },
+    "files": [
+      "figurine.stl",
+      "figurine.3mf",
+      "figurine-report.json"
+    ]
+  }
+}

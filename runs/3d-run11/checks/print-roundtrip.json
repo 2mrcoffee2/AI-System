@@ -1,0 +1,18 @@
+{
+  "stl": {
+    "faces": 59000,
+    "shells": 1,
+    "watertight": true,
+    "outward": true,
+    "volume_mm3": 8239.537
+  },
+  "three_mf": {
+    "faces": 59000,
+    "shells": 1,
+    "watertight": true,
+    "outward": true,
+    "volume_mm3": 8239.537
+  },
+  "unit": "millimeter",
+  "max_vertex_delta_mm": 5.000000058430487e-08
+}
