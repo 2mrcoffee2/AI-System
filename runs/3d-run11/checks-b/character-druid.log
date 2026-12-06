@@ -1,0 +1,73 @@
+EGL Error (0x3009): EGL_BAD_MATCH: Arguments are inconsistent (for example, a valid context requires buffers not supplied by a valid surface).
+EGL Error (0x3009): EGL_BAD_MATCH: Arguments are inconsistent (for example, a valid context requires buffers not supplied by a valid surface).
+Blender 4.3.2
+Saved: '/work/preview.png'
+Time: 00:03.28 (Saving: 00:00.03)
+
+Saved: '/work/front.png'
+Time: 00:00.46 (Saving: 00:00.02)
+
+Saved: '/work/side.png'
+Time: 00:00.43 (Saving: 00:00.02)
+
+Saved: '/work/back.png'
+Time: 00:00.79 (Saving: 00:00.03)
+
+Saved: '/work/left.png'
+Time: 00:00.44 (Saving: 00:00.02)
+
+Saved: '/work/face.png'
+Time: 00:00.36 (Saving: 00:00.03)
+
+Saved: '/work/hands.png'
+Time: 00:00.58 (Saving: 00:00.03)
+
+Info: Saved "model.blend"
+ERROR Draco mesh compression is not available because library could not be found at /usr/bin/4.3/python/lib/python3.13/site-packages/libextern_draco.so
+22:12:35 | INFO: Starting glTF 2.0 export
+22:12:35 | INFO: Extracting primitive: Единая поверхность тела.006
+22:12:35 | INFO: Primitives created: 1
+22:12:35 | INFO: Extracting primitive: Единая поверхность тела.007
+22:12:35 | INFO: Primitives created: 1
+22:12:35 | INFO: Extracting primitive: Единая поверхность тела.009
+22:12:35 | INFO: Primitives created: 1
+22:12:35 | INFO: Extracting primitive: Единая поверхность тела.005
+22:12:35 | INFO: Primitives created: 1
+22:12:35 | INFO: Extracting primitive: Единая поверхность тела.003
+22:12:35 | INFO: Primitives created: 1
+22:12:35 | INFO: Extracting primitive: Единая поверхность тела.008
+22:12:35 | INFO: Primitives created: 1
+22:12:35 | INFO: Extracting primitive: Единая поверхность тела.004
+22:12:35 | INFO: Primitives created: 1
+22:12:35 | INFO: Extracting primitive: Единая поверхность тела.002
+22:12:35 | INFO: Primitives created: 1
+22:12:35 | INFO: Extracting primitive: Единая поверхность тела.001
+22:12:35 | INFO: Primitives created: 1
+22:12:35 | INFO: Finished glTF 2.0 export in 0.38590550422668457 s
+
+
+FBX export starting... '/work/model.fbx'
+(bpy.data.armatures['Гуманоид'], 'POSE')
+(bpy.data.armatures['Гуманоид'], 'POSE')
+(bpy.data.armatures['Гуманоид'], 'POSE')
+(bpy.data.armatures['Гуманоид'], 'POSE')
+(bpy.data.armatures['Гуманоид'], 'POSE')
+(bpy.data.armatures['Гуманоид'], 'POSE')
+(bpy.data.armatures['Гуманоид'], 'POSE')
+(bpy.data.armatures['Гуманоид'], 'POSE')
+(bpy.data.armatures['Гуманоид'], 'POSE')
+export finished in 0.3454 sec.
+22:12:36 | INFO: Data are loaded, start creating Blender stuff
+22:12:36 | INFO: Blender create Mesh node Единая поверхность тела.006
+22:12:36 | INFO: Blender create Mesh node Единая поверхность тела.007
+22:12:36 | INFO: Blender create Mesh node Единая поверхность тела.009
+22:12:36 | INFO: Blender create Mesh node Единая поверхность тела.005
+22:12:36 | INFO: Blender create Mesh node Единая поверхность тела.003
+22:12:36 | INFO: Blender create Mesh node Единая поверхность тела.008
+22:12:36 | INFO: Blender create Mesh node Единая поверхность тела.004
+22:12:36 | INFO: Blender create Mesh node Единая поверхность тела.002
+22:12:36 | INFO: Blender create Mesh node Единая поверхность тела.001
+22:12:36 | INFO: glTF import finished in 0.21s
+FBX version: 7400
+
+Blender quit

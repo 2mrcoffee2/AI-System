@@ -29,6 +29,7 @@ def test_build_druid_and_export(tmp_path):
     for imported in report["unity_readiness"]["formats"].values():
         assert set(imported["clips"]) == {"Idle", "Walk", "Run", "Wave"}
         assert all(clip["passed"] for clip in imported["clips"].values())
+    assert report["materials"] == ["AgentOS_Palette"]
     assert len(report["materials"]) <= 12
     assert not [row for row in report["coverage"] if row["status"] == "missing"]
     assert {row["id"] for row in report["parts"]} >= {"cloak_long", "cloak_leaves", "tunic", "belt_pouch"}

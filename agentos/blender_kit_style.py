@@ -1,7 +1,11 @@
-"""Палитра вершин, UV и раздельные слоты игрового экспорта в Blender."""
+"""Палитровый атлас и раздельные слоты игрового экспорта в Blender."""
+
+import math
+from collections import Counter
 
 import bmesh
 import bpy
+import numpy as np
 
 
 def mark_slot(objects, index):
@@ -11,25 +15,52 @@ def mark_slot(objects, index):
 
 
 def palette(mesh):
-    """Один материал с цветом каждого угла и проекцией вдоль нормали грани."""
+    """Разместить изометрическую развёртку каждого треугольника в собственной ячейке."""
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bmesh.ops.triangulate(bm, faces=list(bm.faces))
+    bm.to_mesh(mesh)
+    bm.free()
     colors = [tuple(mat.diffuse_color) for mat in mesh.materials]
-    layer = mesh.color_attributes.new("Color", "BYTE_COLOR", "CORNER")
-    mesh.color_attributes.active_color = layer
-    uv = mesh.uv_layers.new(name="UVMap")
-    bounds = [(min(v.co[i] for v in mesh.vertices), max(v.co[i] for v in mesh.vertices)) for i in range(3)]
+    counts = Counter(face.material_index for face in mesh.polygons)
+    grid = math.ceil(math.sqrt(len(colors)))
+    atlas = np.ones((1024, 1024, 4), dtype=np.float32)
+    for index, color in enumerate(colors):
+        x, y = index % grid, index // grid
+        atlas[y*1024//grid:(y+1)*1024//grid, x*1024//grid:(x+1)*1024//grid] = color
+    image = bpy.data.images.new("AgentOS_BaseColor", width=1024, height=1024)
+    # Буфер byte-изображения принимает значения sRGB.
+    rgb = atlas[:, :, :3]
+    rgb[:] = np.where(rgb <= .0031308, 12.92*rgb, 1.055*rgb**(1/2.4)-.055)
+    image.pixels.foreach_set(atlas.ravel())
+    image.filepath_raw = "/work/AgentOS_BaseColor.png"
+    image.file_format = "PNG"
+    image.save()
+    image.pack()
+    uv = mesh.uv_layers.active or mesh.uv_layers.new(name="UVMap")
+    cursor = Counter()
     for face in mesh.polygons:
-        axis = max(range(3), key=lambda i: abs(face.normal[i]))
-        axes = [i for i in range(3) if i != axis]
-        color = colors[face.material_index]
-        for loop in face.loop_indices:
-            layer.data[loop].color = color
-            point = mesh.vertices[mesh.loops[loop].vertex_index].co
-            uv.data[loop].uv = [(point[i] - bounds[i][0]) / max(1e-8, bounds[i][1]-bounds[i][0]) for i in axes]
+        index = face.material_index
+        n = math.ceil(math.sqrt(counts[index]))
+        cell = cursor[index]
+        cursor[index] += 1
+        x = (index % grid + .02 + .96*(cell % n)/n)/grid
+        y = (index // grid + .02 + .96*(cell // n)/n)/grid
+        a, b, c = [mesh.vertices[i].co for i in face.vertices]
+        axis = (b-a).normalized()
+        normal = axis.cross(c-a).normalized()
+        points = [(0., 0.), ((b-a).length, 0.), ((c-a).dot(axis), (c-a).dot(normal.cross(axis)))]
+        left = min(p[0] for p in points)
+        span = max(max(p[0] for p in points)-left, points[2][1], 1e-12)
+        scale = .90/(grid*n*span)
+        for loop, (u, v) in zip(face.loop_indices, points, strict=True):
+            uv.data[loop].uv = (x+(u-left)*scale, y+v*scale)
         face.material_index = 0
-    mat = bpy.data.materials.new("Палитра персонажа")
+    mat = bpy.data.materials.new("AgentOS_Palette")
     mat.use_nodes = True
-    node = mat.node_tree.nodes.new("ShaderNodeVertexColor")
-    node.layer_name = layer.name
+    node = mat.node_tree.nodes.new("ShaderNodeTexImage")
+    node.image = image
+    mat.node_tree.nodes.active = node
     shader = mat.node_tree.nodes.get("Principled BSDF")
     mat.node_tree.links.new(node.outputs["Color"], shader.inputs["Base Color"])
     mesh.materials.clear()

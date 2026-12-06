@@ -59,6 +59,7 @@ class Body(SlotModel):
     style: Style = "low"
     chibi: bool = False
     skin: Color = "#BA8267"
+    eyes: Color = "#352A25"
 
 
     @model_validator(mode="before")

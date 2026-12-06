@@ -100,11 +100,19 @@ def inspect_import(height):
     materials = {mat for obj in meshes for mat in obj.data.materials if mat}
     if not 1 <= len(materials) <= 3:
         reasons.append("Количество материалов вне диапазона 1–3")
+    for mat in materials:
+        shader = next((node for node in mat.node_tree.nodes if node.type == "BSDF_PRINCIPLED"), None) if mat.use_nodes else None
+        links = shader.inputs["Base Color"].links if shader else []
+        if not any(link.from_node.type == "TEX_IMAGE" and link.from_node.image and
+                   tuple(link.from_node.image.size) == (1024, 1024) for link in links):
+            reasons.append("Потерян атлас baseColor: " + mat.name)
     feet = []
     for obj in meshes:
         mesh = obj.data
         if not mesh.uv_layers.active or len(mesh.uv_layers.active.data) != len(mesh.loops):
             reasons.append("Нет полного UV: " + obj.name)
+        elif any(not 0 <= v <= 1 for item in mesh.uv_layers.active.data for v in item.uv):
+            reasons.append("Координаты UV вне атласа: " + obj.name)
         if any(not math.isfinite(v.normal.length) or v.normal.length < .99 for v in mesh.vertices):
             reasons.append("Некорректные нормали: " + obj.name)
         groups = {g.index for g in obj.vertex_groups if g.name in ("Foot.L", "Foot.R", "Toes.L", "Toes.R")}

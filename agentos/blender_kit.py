@@ -24,7 +24,7 @@ from character_parts import MAX_MATERIALS, Parts, build_part
 
 def eyes(parts):
     """Условные глаза, размещённые на поверхности лица."""
-    mat = parts.material("#352A25", "cloth")
+    mat = parts.material(parts.sheet["body"].get("eyes", "#352A25"), "cloth")
     brow = parts.marks["brow"]
     for side in (-1, 1):
         x = side * parts.h * (.028 if parts.sheet["body"]["chibi"] else .023)
@@ -251,6 +251,8 @@ def build_character(sheet, generated=()):
     bpy.context.view_layer.update()
     triangles = mesh_metrics(body)
     orient = camera(scene, body)
+    palette(body.data)
+    scene.display.shading.color_type = "TEXTURE"
     if sheet["white_background"]:
         scene.world.color = (1, 1, 1)
     orient((1.15, -2.45, .58))
@@ -283,8 +285,6 @@ def build_character(sheet, generated=()):
     scene.camera.data.ortho_scale = body.dimensions.length * 1.06
     meshes = [body]
     if not sheet.get("creature"):
-        palette(body.data)
-        scene.display.shading.color_type = "VERTEX"
         if sheet["body"]["style"] == "mid":
             meshes = export_slots(body, slot_names)
     materials = sorted({mat.name for obj in meshes for mat in obj.data.materials})
@@ -312,7 +312,7 @@ def build_character(sheet, generated=()):
     bpy.ops.export_scene.fbx(filepath="/work/model.fbx", use_selection=True, add_leaf_bones=False,
                              axis_forward="-Z", axis_up="Y", global_scale=1.0, apply_unit_scale=True,
                              bake_anim_use_all_actions=humanoid, bake_anim_use_nla_strips=False,
-                             bake_anim_simplify_factor=0)
+                             bake_anim_simplify_factor=0, path_mode="COPY", embed_textures=True)
     imported = check_export(True)
     unity = check_unity(joint_height) if joint_height is not None else None
     checks = {
