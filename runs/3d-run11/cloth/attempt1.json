@@ -1,0 +1,1314 @@
+[
+  {
+    "profile": "balanced",
+    "style": "mid",
+    "garments": [
+      {
+        "name": "Туника",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {
+          "torso": 0.0,
+          "shoulders": 0.0,
+          "sleeves": 0.0,
+          "hem": 0.0
+        },
+        "posed_percent": {
+          "8": 0.0,
+          "16": 0.0
+        },
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 1.4693,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 18,
+            "max_stretch": 16.2023,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 17,
+            "max_stretch": 2.0622,
+            "body_percent": 0.0
+          },
+          "lean": {
+            "self_crossings": 66,
+            "max_stretch": 5.6253,
+            "body_percent": 2.3917
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {},
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      },
+      {
+        "name": "Подол туники",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {},
+        "posed_percent": {},
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 1.7956
+          },
+          "lean": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {
+          "Туника": 232
+        },
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      },
+      {
+        "name": "Штаны",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {},
+        "posed_percent": {},
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 4.1258,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 197,
+            "max_stretch": 1.634,
+            "body_percent": 0.4258
+          },
+          "lean": {
+            "self_crossings": 0,
+            "max_stretch": 1.0438,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {},
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      }
+    ]
+  },
+  {
+    "profile": "slim",
+    "style": "mid",
+    "garments": [
+      {
+        "name": "Туника",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {
+          "torso": 0.0,
+          "sleeves": 0.0,
+          "shoulders": 0.0,
+          "hem": 0.0
+        },
+        "posed_percent": {
+          "8": 0.0,
+          "16": 0.0
+        },
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0001,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 1.3039,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 28,
+            "max_stretch": 8.537,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 13,
+            "max_stretch": 1.5409,
+            "body_percent": 0.0
+          },
+          "lean": {
+            "self_crossings": 29,
+            "max_stretch": 2.8587,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {},
+        "open_edges": 0,
+        "max_bend_stretch": 1.0001
+      },
+      {
+        "name": "Подол туники",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {},
+        "posed_percent": {},
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 2.3366
+          },
+          "lean": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {
+          "Туника": 138
+        },
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      },
+      {
+        "name": "Штаны",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {},
+        "posed_percent": {},
+        "poses": {
+          "rest": {
+            "self_crossings": 9,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 9.4894,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 9,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 192,
+            "max_stretch": 1.6357,
+            "body_percent": 0.3358
+          },
+          "lean": {
+            "self_crossings": 9,
+            "max_stretch": 1.0446,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 9,
+        "layer_crossings": {},
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      }
+    ]
+  },
+  {
+    "profile": "heavy",
+    "style": "mid",
+    "garments": [
+      {
+        "name": "Туника",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {
+          "sleeves": 0.0,
+          "torso": 0.0,
+          "hem": 0.0,
+          "shoulders": 0.0
+        },
+        "posed_percent": {
+          "8": 0.0,
+          "16": 0.0
+        },
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 1.4584,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 45,
+            "max_stretch": 10.4028,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 8,
+            "max_stretch": 1.9729,
+            "body_percent": 0.0
+          },
+          "lean": {
+            "self_crossings": 97,
+            "max_stretch": 3.4628,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {},
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      },
+      {
+        "name": "Подол туники",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {},
+        "posed_percent": {},
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 2.2932
+          },
+          "arm_raised": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 10.5079
+          },
+          "lean": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {
+          "Туника": 223
+        },
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      },
+      {
+        "name": "Штаны",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {},
+        "posed_percent": {},
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 2.2422,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 518,
+            "max_stretch": 1.906,
+            "body_percent": 0.9204
+          },
+          "lean": {
+            "self_crossings": 0,
+            "max_stretch": 1.0931,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {},
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      }
+    ]
+  },
+  {
+    "profile": "feminine",
+    "style": "mid",
+    "garments": [
+      {
+        "name": "Туника",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {
+          "sleeves": 0.0,
+          "shoulders": 0.0,
+          "torso": 0.0,
+          "hem": 0.0
+        },
+        "posed_percent": {
+          "8": 0.0,
+          "16": 0.0
+        },
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 1.3549,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 13,
+            "max_stretch": 7.7785,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 18,
+            "max_stretch": 1.5598,
+            "body_percent": 0.0
+          },
+          "lean": {
+            "self_crossings": 39,
+            "max_stretch": 3.0532,
+            "body_percent": 3.8476
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {},
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      },
+      {
+        "name": "Подол туники",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {},
+        "posed_percent": {},
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 4.1336
+          },
+          "lean": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {
+          "Туника": 168
+        },
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      },
+      {
+        "name": "Штаны",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {},
+        "posed_percent": {},
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 8.8605,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 192,
+            "max_stretch": 1.5973,
+            "body_percent": 0.498
+          },
+          "lean": {
+            "self_crossings": 0,
+            "max_stretch": 1.0447,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {},
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      }
+    ]
+  },
+  {
+    "profile": "child",
+    "style": "mid",
+    "garments": [
+      {
+        "name": "Туника",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {
+          "sleeves": 0.0,
+          "hem": 0.0,
+          "torso": 0.0,
+          "shoulders": 0.0
+        },
+        "posed_percent": {
+          "8": 0.0,
+          "16": 0.0
+        },
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 14,
+            "max_stretch": 1.6276,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 10,
+            "max_stretch": 9.2379,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 50,
+            "max_stretch": 1.5189,
+            "body_percent": 0.0
+          },
+          "lean": {
+            "self_crossings": 52,
+            "max_stretch": 2.5589,
+            "body_percent": 14.0668
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {},
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      },
+      {
+        "name": "Подол туники",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {},
+        "posed_percent": {},
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "lean": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {
+          "Туника": 306
+        },
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      },
+      {
+        "name": "Штаны",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {},
+        "posed_percent": {},
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 4.0149,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 270,
+            "max_stretch": 1.8824,
+            "body_percent": 1.1342
+          },
+          "lean": {
+            "self_crossings": 0,
+            "max_stretch": 1.0437,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {},
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      }
+    ]
+  },
+  {
+    "profile": "balanced",
+    "style": "low",
+    "garments": [
+      {
+        "name": "Туника",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {
+          "shoulders": 0.0,
+          "sleeves": 0.0,
+          "torso": 0.0,
+          "hem": 0.0
+        },
+        "posed_percent": {
+          "8": 0.0,
+          "16": 0.0
+        },
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 1.3912,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 16,
+            "max_stretch": 12.8731,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 24,
+            "max_stretch": 1.3099,
+            "body_percent": 0.0
+          },
+          "lean": {
+            "self_crossings": 58,
+            "max_stretch": 4.1537,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {},
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      },
+      {
+        "name": "Подол туники",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {},
+        "posed_percent": {},
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 2.4426
+          },
+          "lean": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {
+          "Туника": 216
+        },
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      },
+      {
+        "name": "Штаны",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {},
+        "posed_percent": {},
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 20,
+            "max_stretch": 2.4197,
+            "body_percent": 7.2901
+          },
+          "arm_raised": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 129,
+            "max_stretch": 1.5588,
+            "body_percent": 38.7001
+          },
+          "lean": {
+            "self_crossings": 0,
+            "max_stretch": 1.0307,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {
+          "Туника": 74,
+          "Подол туники": 14
+        },
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      }
+    ]
+  },
+  {
+    "profile": "slim",
+    "style": "low",
+    "garments": [
+      {
+        "name": "Туника",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {
+          "sleeves": 0.0,
+          "shoulders": 0.0,
+          "torso": 0.0,
+          "hem": 0.0
+        },
+        "posed_percent": {
+          "8": 0.0,
+          "16": 0.0
+        },
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 1.3037,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 14,
+            "max_stretch": 7.6904,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 9,
+            "max_stretch": 1.4476,
+            "body_percent": 0.0
+          },
+          "lean": {
+            "self_crossings": 28,
+            "max_stretch": 2.7923,
+            "body_percent": 8.856
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {},
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      },
+      {
+        "name": "Подол туники",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {},
+        "posed_percent": {},
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 1.7668
+          },
+          "lean": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {
+          "Туника": 169
+        },
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      },
+      {
+        "name": "Штаны",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {},
+        "posed_percent": {},
+        "poses": {
+          "rest": {
+            "self_crossings": 8,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 32,
+            "max_stretch": 2.4974,
+            "body_percent": 1.7204
+          },
+          "arm_raised": {
+            "self_crossings": 8,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 64,
+            "max_stretch": 1.2707,
+            "body_percent": 36.9464
+          },
+          "lean": {
+            "self_crossings": 8,
+            "max_stretch": 1.0074,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 8,
+        "layer_crossings": {
+          "Туника": 95
+        },
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      }
+    ]
+  },
+  {
+    "profile": "heavy",
+    "style": "low",
+    "garments": [
+      {
+        "name": "Туника",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {
+          "sleeves": 0.0,
+          "shoulders": 0.0,
+          "torso": 0.0,
+          "hem": 0.0
+        },
+        "posed_percent": {
+          "8": 0.0,
+          "16": 0.0
+        },
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 1.3217,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 25,
+            "max_stretch": 6.5988,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 8,
+            "max_stretch": 1.7134,
+            "body_percent": 0.0
+          },
+          "lean": {
+            "self_crossings": 46,
+            "max_stretch": 2.468,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {},
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      },
+      {
+        "name": "Подол туники",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {},
+        "posed_percent": {},
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 8.1265
+          },
+          "lean": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {
+          "Туника": 256
+        },
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      },
+      {
+        "name": "Штаны",
+        "intersection_area_percent": 0.5307,
+        "regions_percent": {},
+        "posed_percent": {},
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.5307
+          },
+          "step": {
+            "self_crossings": 4,
+            "max_stretch": 1.887,
+            "body_percent": 9.4183
+          },
+          "arm_raised": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.5307
+          },
+          "squat": {
+            "self_crossings": 122,
+            "max_stretch": 1.4327,
+            "body_percent": 43.1329
+          },
+          "lean": {
+            "self_crossings": 0,
+            "max_stretch": 1.0507,
+            "body_percent": 0.5312
+          }
+        },
+        "body_crossings": 7,
+        "self_crossings": 0,
+        "layer_crossings": {
+          "Туника": 42,
+          "Подол туники": 111
+        },
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      }
+    ]
+  },
+  {
+    "profile": "feminine",
+    "style": "low",
+    "garments": [
+      {
+        "name": "Туника",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {
+          "sleeves": 0.0,
+          "hem": 0.0,
+          "shoulders": 0.0,
+          "torso": 0.0
+        },
+        "posed_percent": {
+          "8": 0.0,
+          "16": 0.0
+        },
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 1.1975,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 3,
+            "max_stretch": 5.3795,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 19,
+            "max_stretch": 1.4007,
+            "body_percent": 0.0
+          },
+          "lean": {
+            "self_crossings": 35,
+            "max_stretch": 2.0847,
+            "body_percent": 8.8505
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {},
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      },
+      {
+        "name": "Подол туники",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {},
+        "posed_percent": {},
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 4.1906
+          },
+          "lean": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {
+          "Туника": 210
+        },
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      },
+      {
+        "name": "Штаны",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {},
+        "posed_percent": {},
+        "poses": {
+          "rest": {
+            "self_crossings": 22,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 38,
+            "max_stretch": 4.5244,
+            "body_percent": 6.9413
+          },
+          "arm_raised": {
+            "self_crossings": 22,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 129,
+            "max_stretch": 1.4328,
+            "body_percent": 37.0852
+          },
+          "lean": {
+            "self_crossings": 22,
+            "max_stretch": 1.011,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 22,
+        "layer_crossings": {
+          "Туника": 74
+        },
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      }
+    ]
+  },
+  {
+    "profile": "child",
+    "style": "low",
+    "garments": [
+      {
+        "name": "Туника",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {
+          "sleeves": 0.0,
+          "shoulders": 0.0,
+          "torso": 0.0,
+          "hem": 0.0
+        },
+        "posed_percent": {
+          "8": 0.0,
+          "16": 0.0
+        },
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 10,
+            "max_stretch": 1.1467,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 10,
+            "max_stretch": 3.5884,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 39,
+            "max_stretch": 1.3897,
+            "body_percent": 0.0
+          },
+          "lean": {
+            "self_crossings": 29,
+            "max_stretch": 1.4883,
+            "body_percent": 13.7228
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {},
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      },
+      {
+        "name": "Подол туники",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {},
+        "posed_percent": {},
+        "poses": {
+          "rest": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "arm_raised": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "lean": {
+            "self_crossings": 0,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 0,
+        "layer_crossings": {
+          "Туника": 284
+        },
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      },
+      {
+        "name": "Штаны",
+        "intersection_area_percent": 0.0,
+        "regions_percent": {},
+        "posed_percent": {},
+        "poses": {
+          "rest": {
+            "self_crossings": 40,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "step": {
+            "self_crossings": 67,
+            "max_stretch": 3.2932,
+            "body_percent": 1.5659
+          },
+          "arm_raised": {
+            "self_crossings": 40,
+            "max_stretch": 1.0,
+            "body_percent": 0.0
+          },
+          "squat": {
+            "self_crossings": 119,
+            "max_stretch": 4.3212,
+            "body_percent": 21.4377
+          },
+          "lean": {
+            "self_crossings": 40,
+            "max_stretch": 1.0415,
+            "body_percent": 0.0
+          }
+        },
+        "body_crossings": 0,
+        "self_crossings": 40,
+        "layer_crossings": {
+          "Туника": 130
+        },
+        "open_edges": 0,
+        "max_bend_stretch": 1.0
+      }
+    ]
+  }
+]

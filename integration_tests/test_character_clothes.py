@@ -28,3 +28,7 @@ def test_tunic_clearance_in_motion(tmp_path, profile):
     assert top["open_edges"] == 0 and top["intersection_area_percent"] < 1, top
     assert set(top["posed_percent"]) == {"8", "16"}
     assert max(top["posed_percent"].values()) < 1 and report["body"]["checks"]["deformation"], top
+    assert set(top["poses"]) == {"rest", "step", "arm_raised", "squat", "lean"}
+    assert top["poses"]["rest"]["self_crossings"] == 0
+    assert top["poses"]["rest"]["max_stretch"] == pytest.approx(1, abs=.0001)
+    assert top["poses"]["arm_raised"]["max_stretch"] > 1

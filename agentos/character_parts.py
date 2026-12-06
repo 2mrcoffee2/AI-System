@@ -208,9 +208,12 @@ class Parts:
         hull = bmesh.ops.convex_hull(bm, input=list(bm.verts))
         interior = {v for v in hull["geom_interior"] + hull["geom_unused"] if isinstance(v, bmesh.types.BMVert)}
         bmesh.ops.delete(bm, geom=list(interior), context="VERTS")
-        bm.normal_update()
+        center = Vector((0, 0, (floor + collar) / 2))
+        # Аффинное расширение сохраняет выпуклость даже на узких фасетках.
         for vertex in bm.verts:
-            vertex.co += vertex.normal * gap
+            delta = vertex.co - center
+            vertex.co += Vector((delta.x * gap / cuff, delta.y * gap / (self.h * .075),
+                                 delta.z * gap / ((collar - floor) / 2)))
         for origin, normal in (((0, 0, floor), (0, 0, -1)), ((0, 0, collar), (0, 0, 1)),
                                ((cuff, 0, 0), (1, 0, 0)), ((-cuff, 0, 0), (-1, 0, 0))):
             bmesh.ops.bisect_plane(bm, geom=[*bm.verts, *bm.edges, *bm.faces],
@@ -219,14 +222,23 @@ class Parts:
         bmesh.ops.triangulate(bm, faces=list(bm.faces))
         bm.verts.index_update()
         verts = [v.co.copy() for v in bm.verts]
-        faces = [tuple(v.index for v in f.verts) for f in bm.faces]
+        faces = [tuple(v.index for v in face.verts) for face in bm.faces]
+        border = [tuple(v.index for v in edge.verts) for edge in bm.edges if edge.is_boundary]
         bm.free()
+        count = len(verts)
+        verts += [center + (v - center) * 1.018 for v in verts]
+        faces += [tuple(i + count for i in reversed(face)) for face in faces]
+        faces += [(a, b, b + count, a + count) for a, b in border]
         obj = self.mesh(name, verts, faces, mat, skin=False)
-        self.skin(obj, None)
-        thick = obj.modifiers.new("Толщина выкройки", "SOLIDIFY")
-        thick.thickness = self.h * .002
-        thick.offset = 1
-        self.apply(obj, thick)
+        # Веса рукава непрерывно зависят от поперечной координаты. Подол следует тазу.
+        groups = {key: obj.vertex_groups.new(name=key) for key in ("Hips", "Chest", "UpperArm.L", "UpperArm.R")}
+        for i, vertex in enumerate(verts[:count]):
+            arm = min(1., max(0., (abs(vertex.x) - shoulder.x * .55) / (cuff - shoulder.x * .55)))
+            chest = min(1., max(0., (vertex.z - floor) / (collar - floor)))
+            for group, weight in (("UpperArm.L" if vertex.x > 0 else "UpperArm.R", arm),
+                                  ("Chest", (1 - arm) * chest), ("Hips", (1 - arm) * (1 - chest))):
+                if weight:
+                    groups[group].add([i, i + count], weight, "REPLACE")
         obj["torso_pattern"] = True
         self.shells.append(obj)
         return obj

@@ -1,6 +1,7 @@
 """Измерение пересечений и деформации оболочек в Blender."""
 
 import bpy
+from mathutils import Matrix
 from mathutils.bvhtree import BVHTree
 from mathutils.geometry import intersect_ray_tri
 
@@ -68,6 +69,7 @@ def measure_cloth(body, objects, rig, scene):
         modifier = obj.modifiers.new("Измерение сгиба", "ARMATURE")
         modifier.object = rig
         try:
+            poses = measure_poses(obj, body, rig, surface, edge_counts)
             if obj.get("torso_pattern"):
                 for frame in (8, 16):
                     scene.frame_set(frame)
@@ -86,7 +88,48 @@ def measure_cloth(body, objects, rig, scene):
             scene.frame_set(1)
             obj.modifiers.remove(modifier)
         reports.append({"name": obj.name, "intersection_area_percent": round(100*bad_area/area, 4) if area else None,
-                        "regions_percent": regions, "posed_percent": posed,
+                        "regions_percent": regions, "posed_percent": posed, "poses": poses,
                         "body_crossings": len(body_crossings), "self_crossings": len(surface.intersections(surface)),
                         "layer_crossings": {name: count for name, count in crossed_layers.items() if count}, "open_edges": open_edges, "max_bend_stretch": round(stretch, 4)})
     return reports
+
+
+def measure_poses(obj, body, rig, rest, edges):
+    """Независимые позы в локальных осях костей, с восстановлением анимации."""
+    bones = rig.pose.bones
+    original = {b.name: b.matrix_basis.copy() for b in bones}
+    action = rig.animation_data.action if rig.animation_data else None
+    if action:
+        rig.animation_data.action = None
+    poses = {
+        "rest": {},
+        "step": {"UpperLeg.L": ("X", .40), "UpperLeg.R": ("X", -.34), "LowerLeg.R": ("X", .45)},
+        "arm_raised": {"UpperArm.L": ("Z", -.92), "LowerArm.L": ("X", .30)},
+        "squat": {part + side: ("X", angle) for side in (".L", ".R")
+                  for part, angle in (("UpperLeg", -.72), ("LowerLeg", 1.12), ("Foot", -.40))},
+        "lean": {"Spine": ("X", .28), "Chest": ("X", .25)},
+    }
+    results = {}
+    lengths = [(a, b, (rest.vertices[a] - rest.vertices[b]).length) for a, b in edges]
+    try:
+        for pose, rotations in poses.items():
+            for b in bones:
+                b.matrix_basis = Matrix.Identity(4)
+            for name, (axis, angle) in rotations.items():
+                bones[name].matrix_basis = Matrix.Rotation(angle, 4, axis)
+            bpy.context.view_layer.update()
+            graph = bpy.context.evaluated_depsgraph_get()
+            cloth = Surface(obj.evaluated_get(graph).data)
+            skin = Surface(body.evaluated_get(graph).data)
+            crossed = {i for i, _ in cloth.intersections(skin)}
+            results[pose] = {"self_crossings": len(cloth.intersections(cloth)),
+                             "max_stretch": round(max(((cloth.vertices[a] - cloth.vertices[b]).length / length
+                                                       for a, b, length in lengths if length > 0), default=1), 4),
+                             "body_percent": area_percent(cloth, crossed, range(len(cloth.faces)))}
+    finally:
+        for b in bones:
+            b.matrix_basis = original[b.name]
+        if action:
+            rig.animation_data.action = action
+        bpy.context.view_layer.update()
+    return results
