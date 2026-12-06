@@ -185,6 +185,11 @@ class Parts:
         return self.head_cover("Капюшон", mat, p["scale"],
                                lambda v, c: c.z + self.h * (.019 if v.y < c.y - self.h*.016 else -.087), .015)
 
+    def helmet(self, mat, p):
+        self.head_cover("Шлем", mat, p["scale"], lambda v, c: c.z + self.h*.006, .016)
+        self.oval("Наносник", self.offset("brow", 0, -.010, -.014),
+                  self.size(.007, .009, .023), mat, "Head", rings=3)
+
     def cap(self, mat, p):
         self.head_cover("Шапка", mat, p["scale"], lambda v, c: c.z + self.h*.008, .014)
         center = self.offset("brow", 0, -.041, .010)
@@ -494,6 +499,7 @@ CATALOG = {
     "hair_bun": (("hair",), 4300, "cloth", "#403026"),
     "hood": (("headwear",), 5000, "cloth", "#435536"),
     "cap": (("headwear",), 4300, "cloth", "#445269"),
+    "helmet": (("headwear",), 5000, "metal", "#748398"),
     "tunic": (("torso",), 6000, "cloth", "#795E46"),
     "jacket": (("torso",), 6500, "cloth", "#536580"),
     "chest_armor": (("torso",), 5600, "metal", "#6F7F90"),

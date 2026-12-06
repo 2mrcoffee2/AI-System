@@ -16,7 +16,7 @@ def test_roundtrip_slots_and_defaults():
 
 
 @pytest.mark.parametrize(("data", "message"), [
-    ({"headwear": {"id": "helmet"}}, "hood, cap, leaf_wreath"),
+    ({"headwear": {"id": "space_helmet"}}, "hood, cap, leaf_wreath"),
     ({"cloak": {"id": "tunic"}}, "cloak_short, cloak_long"),
     ({"torso": {"id": "hood"}}, "tunic, jacket, chest_armor"),
     ({"body": {"height_m": -1}}, "body.height_m"),
@@ -43,3 +43,31 @@ def test_model_schema_lists_ids_for_each_slot():
     assert schema["$defs"]["AccessoriesPart"]["properties"]["id"]["enum"] == [
         "pauldron", "staff", "sword", "shield", "bow", "leaf_wreath", "backpack",
     ]
+
+
+@pytest.mark.parametrize("species", ["elf", "dwarf", "orc"])
+@pytest.mark.parametrize(("instruction", "key", "value"), [
+    ("сделай плащ короче", "cloak", "cloak_short"),
+    ("добавь шлем", "headwear", "helmet"),
+    ("убери посох", "accessories", ["shield"]),
+    ("сделай выше", "body", "height_m"),
+    ("добавь улыбку", "body", "expression"),
+])
+def test_targeted_revision(species, instruction, key, value):
+    import copy
+
+    from agentos.character_kit import edit_sheet
+
+    original = CharacterSheet(body={"species": species}, seed=371, cloak={"id": "cloak_long"},
+                              accessories=[{"id": "staff"}, {"id": "shield"}]).model_dump()
+    expected = copy.deepcopy(original)
+    if key == "cloak":
+        expected[key]["id"] = value
+    elif key == "headwear":
+        expected[key] = {"id": value, "color": None, "material": None, "scale": 1.}
+    elif key == "accessories":
+        expected[key] = expected[key][1:]
+    else:
+        expected[key][value] = round(original[key][value]+.1, 3) if value == "height_m" else "smile"
+    assert edit_sheet(original, instruction) == expected
+    assert original["headwear"] is None and original["cloak"]["id"] == "cloak_long"

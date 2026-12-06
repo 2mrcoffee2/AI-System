@@ -634,3 +634,42 @@ def test_archived_scene_reports_known_blender_api_error_without_raw_log(panel):
     assert "Mesh.use_auto_smooth" in failure["reason"]
     assert "Blender" in failure["next_step"]
     assert "Приватн" not in response.text
+
+
+def test_character_edit_keeps_ancestors_and_sheet(panel, monkeypatch, tmp_path):
+    import json
+
+    from agentos.character_sheet import CharacterSheet
+    from agentos.model_versions import details
+
+    app, client = panel()
+    project(app, tmp_path)
+    worker = app.state.worker
+    monkeypatch.setattr("agentos.panel_media.installed_roles", lambda *_: {})
+    monkeypatch.setattr("agentos.panel_media.scene_image_available", lambda: True)
+    monkeypatch.setattr("agentos.panel_media.docker_image_available", lambda *_: True)
+    monkeypatch.setattr("agentos.panel_media.cc0_available", lambda *_: False)
+    options = {"windows_path": r"D:\test", "asset": "character"}
+    parent = worker.enqueue("Друид", "", "project", "scene", options)
+    first = parent
+    sheet = CharacterSheet(seed=713, cloak={"id": "cloak_long"}).model_dump()
+    for number, request in enumerate(("сделай плащ короче", "добавь шлем"), 2):
+        worker.store.transition(parent, "running")
+        worker.store.transition(parent, "done")
+        with worker.media.workspace(parent).open_file("scene-report.json", "w") as stream:
+            json.dump({"provider": "blender-kit", "spec": sheet}, stream)
+        response = client.post("/scene/tasks", headers=HEADERS, json={
+            "project_id": "project", "prompt": request, "asset": "character", "backend": "blender",
+            "body_base": "own", "revision_of": parent, "edit_character": True})
+        assert response.status_code == 201, response.text
+        child = response.json()["id"]
+        with worker.store.connection() as db:
+            version = details(db, child)
+            assert (version["version"], version["parent_task"]) == (number, parent)
+            assert version["model_id"] == details(db, first)["model_id"]
+            options = db.execute("SELECT options FROM panel_jobs WHERE task_id=?", (child,)).fetchone()[0]
+            sheet = json.loads(options)["edited_spec"]
+        assert sheet["seed"] == 713 and sheet["cloak"]["id"] == "cloak_short"
+        parent = child
+    assert sheet["headwear"]["id"] == "helmet"
+    assert json.loads(worker.media.read_artifact(first, "scene-report.json", 65536))["spec"]["cloak"]["id"] == "cloak_long"

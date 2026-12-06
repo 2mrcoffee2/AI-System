@@ -22,7 +22,7 @@ from . import stacks as stack_registry
 from .art_review import OFFLINE_WARNING, ArtReviewDenied, ArtReviewUnavailable, review
 from .bitmaps import MAX_UPLOAD, decode_bitmap
 from .cc0_body import cc0_available
-from .character_kit import KIT_FILES, prepare_kit, render_kit
+from .character_kit import KIT_FILES, edit_sheet, prepare_kit, render_kit
 from .comfyui import (
     CYRILLIC,
     MAX_RESULT,
@@ -145,6 +145,7 @@ class SceneInput(MediaInput):
     general: bool = False
     prop_preset: Literal["unity", "unreal", "godot"] = "godot"
     revision_of: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    edit_character: bool = False
     features: list[str] = Field(default_factory=list, max_length=25)
     dimensions_mm: tuple[float, float, float] | None = None
     # T19.11: требования к отверстиям и стенкам; проверяются по сетке в контейнере.
@@ -730,7 +731,11 @@ class PanelMedia:
         router = self.worker.router
         cfg = router.cfg.model_copy(deep=True)
         cfg.cloud.enabled = False
-        if local_ollama(router):
+        if job.get("edited_spec"):
+            data = {"provider": "blender-kit", "spec": job["edited_spec"], "prompt": task["request"],
+                    "features": [], "requested_features": [], "negative_constraints": [], "reference": None,
+                    "reference_sha256": None, "interpreter": "edit-rules", "interpreter_fallback": None}
+        elif local_ollama(router):
             with self.worker.gpu.model_work(cancel=cancel), httpx.Client(trust_env=False) as client:
                 data = prepare_kit(task["request"], job["features"], reference, Router(cfg, client), stage,
                                    lambda photo: self.event(task["id"], "scene_photo", {
@@ -741,13 +746,13 @@ class PanelMedia:
             raise ToolError("Для анализа референса требуется локальная Ollama и роль vision.")
         else:
             data = prepare_kit(task["request"], job["features"], None, None, stage)
-        if job.get("asset_style"):
+        if not job.get("edited_spec") and job.get("asset_style"):
             data["spec"]["body"]["style"] = job["asset_style"]
-        if job.get("body_base") == "makehuman":
+        if not job.get("edited_spec") and job.get("body_base") == "makehuman":
             body = data["spec"]["body"]
             data["spec"]["cc0_preset"] = ("child" if body["species"] == "child" else
                                           "female" if body["build"] == "feminine" else "male")
-        if (seed := job.get("asset_seed")) is not None:
+        if not job.get("edited_spec") and (seed := job.get("asset_seed")) is not None:
             data["spec"]["seed"] = seed
             if not data["spec"]["body"].get("chunky") and not re.search(
                     r"head|limb|голов|пропорц", task["request"], re.IGNORECASE):
@@ -1461,11 +1466,21 @@ def media_routes(worker, authorize):
         if not mode and (not capabilities["coder"] or backend == "blender" and not capabilities["critic"]):
             raise HTTPException(503, "Нужны роли Ollama coder, heavy для Blender и vision для фото")
         value.backend, value.asset = backend, mode
-        options = value.model_dump(exclude={"project_id", "chat_id", "prompt", "reference", "mime"})
+        options = value.model_dump(exclude={"project_id", "chat_id", "prompt", "reference", "mime", "edit_character"})
+        if value.edit_character:
+            if not kit or not value.revision_of or reference or value.variants != 1:
+                raise HTTPException(422, "Выберите одну готовую версию персонажа.")
+            try:
+                parent = json.loads(media.read_artifact(value.revision_of, "scene-report.json", 8_000_000))
+                if parent.get("provider") != "blender-kit":
+                    raise ValueError("У версии отсутствует анкета конструктора.")
+                options["edited_spec"] = edit_sheet(parent["spec"], value.prompt)
+            except (KeyError, OSError, ValueError, ToolError) as exc:
+                raise HTTPException(422, "Ошибка правки анкеты: " + str(exc)) from exc
         options.update(has_reference=reference is not None, route=route, prop_catalog=catalog_prop)
         if selected_project:
             options["windows_path"] = selected_project["windows_path"]
-        if mode and (value.variants > 1 or value.asset_style):
+        if mode and not value.edit_character and (value.variants > 1 or value.asset_style):
             ids = worker.enqueue_many(value.project_id, "scene",
                                       candidate_jobs(value.prompt, options, reference, value.variants))
             return {"id": ids[0], "ids": ids}

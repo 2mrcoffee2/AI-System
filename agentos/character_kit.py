@@ -41,6 +41,7 @@ PART_FEATURE = {
     "belt": "belt", "belt_pouch": "pouch", "shoulder_bag": "satchel", "backpack": "backpack",
     "hand_bag": "satchel", "trousers": "pants", "skirt": "skirt", "kilt": "skirt", "boots": "boots", "shoes": "shoes",
     "gloves": "gloves", "bracers": "bracers", "staff": "staff", "sword": "sword", "shield": "shield", "bow": "bow",
+    "helmet": "helmet",
     "beard": "beard", "horns": "horns", "tail": "tail",
     "saddle": "saddle", "animal_armor": "animal_armor",
 }
@@ -92,6 +93,7 @@ def select_slots(text, requested, sheet):
     named("hair", "hair", "hair_bun" if re.search(r"\bbun\b|пучок", text) else
           "hair_long" if re.search(r"\blong hair\b|длинн\w* волос", text) else "hair_short")
     named("headwear", "cap", "cap")
+    named("headwear", "helmet", "helmet")
     named("headwear", "hood", "hood")
     named("torso", "tunic", "tunic")
     named("torso", "jacket", "jacket")
@@ -146,7 +148,30 @@ def select_slots(text, requested, sheet):
             sheet["cloak"].update(leaf_size=1.25, color="#586B36")
         if sheet["bag"] and sheet["bag"]["id"] == "belt_pouch":
             sheet["bag"].update(scale=1.2, color="#B28348")
+    if re.search(r"\b(?:no|without) weapons?\b|без оружия", text):
+        sheet["accessories"] = [p for p in sheet["accessories"] if p["id"] not in {"staff", "bow", "sword"}]
+    if re.search(r"\b(?:no|without) (?:a )?(?:cloak|cape)\b|без плаща", text):
+        sheet["cloak"] = None
     return parse_sheet(sheet)
+
+
+def edit_sheet(source, instruction):
+    """Применить одну адресную правку к копии полной анкеты."""
+    sheet = parse_sheet(source).model_dump()
+    text = instruction.lower()
+    if re.search(r"(плащ.*короче|укороти.*плащ|shorten.*cloak|shorter.*cloak)", text) and sheet["cloak"]:
+        sheet["cloak"]["id"] = "cloak_short"
+    elif re.search(r"(добавь.*шлем|add.*helmet)", text):
+        sheet["headwear"] = {"id": "helmet"}
+    elif re.search(r"(убери.*посох|remove.*staff)", text):
+        sheet["accessories"] = [p for p in sheet["accessories"] if p["id"] != "staff"]
+    elif re.search(r"выше|taller", text):
+        sheet["body"]["height_m"] = min(3., round(sheet["body"]["height_m"] + .1, 3))
+    elif re.search(r"улыб|smil", text):
+        sheet["body"]["expression"] = "smile"
+    else:
+        raise ValueError("Не распознана правка анкеты или отсутствует нужная часть.")
+    return parse_sheet(sheet).model_dump()
 
 
 def prepare_kit(prompt, features, reference, router, stage, on_observation=None):

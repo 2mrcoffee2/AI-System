@@ -20,7 +20,7 @@ Style = Literal["low", "mid"]
 Surface = Literal["cloth", "leather", "metal", "wood", "foliage"]
 PART_IDS = {
     "hair": ("hair_short", "hair_long", "hair_bun"),
-    "headwear": ("hood", "cap", "leaf_wreath"),
+    "headwear": ("hood", "cap", "leaf_wreath", "helmet"),
     "torso": ("tunic", "jacket", "chest_armor"),
     "cloak": ("cloak_short", "cloak_long"),
     "belt": ("belt",),

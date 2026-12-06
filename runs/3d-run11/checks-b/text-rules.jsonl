@@ -1,0 +1,30 @@
+{"prompt": "Друид в плаще с листьями и посохом", "expected": ["cloak_long", "leaves", "staff"], "forbidden": [], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.008}
+{"prompt": "Эльф-лучник с луком, без плаща", "expected": ["bow", "elf"], "forbidden": ["cloak_long", "cloak_short"], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.001}
+{"prompt": "Гном-кузнец с бородой в перчатках", "expected": ["beard", "dwarf", "gloves"], "forbidden": [], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.001}
+{"prompt": "Орк-воин с мечом и щитом", "expected": ["orc", "shield", "sword"], "forbidden": [], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Ребёнок в шапке, без оружия", "expected": ["cap", "child"], "forbidden": ["bow", "staff", "sword"], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.001}
+{"prompt": "Рыцарь в броне и шлеме", "expected": ["chest_armor", "helmet"], "forbidden": [], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Маг в капюшоне с посохом", "expected": ["hood", "staff"], "forbidden": [], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Торговка с сумкой и в юбке", "expected": ["shoulder_bag", "skirt"], "forbidden": [], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.001}
+{"prompt": "Робот с забралом", "expected": ["robot", "visor"], "forbidden": [], "missing": ["robot", "visor"], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Лиса без седла", "expected": ["fox"], "forbidden": ["saddle"], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Волк в бронежилете", "expected": ["animal_armor", "wolf"], "forbidden": [], "missing": [], "violations": [], "extra": ["chest_armor"], "mode": "rules", "seconds": 0.0}
+{"prompt": "Лошадь с седлом", "expected": ["horse", "saddle"], "forbidden": [], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Курьер с рюкзаком в сапогах", "expected": ["backpack", "boots"], "forbidden": [], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Страж с наручами и щитом", "expected": ["bracers", "shield"], "forbidden": [], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Улыбающийся эльф в куртке", "expected": ["elf", "jacket", "smile"], "forbidden": [], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Forest druid with a leafy cloak", "expected": ["cloak_long", "leaves"], "forbidden": [], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Elven archer carrying a bow, no cloak", "expected": ["bow", "elf"], "forbidden": ["cloak_long", "cloak_short"], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Dwarf smith with beard and gloves", "expected": ["beard", "dwarf", "gloves"], "forbidden": [], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Orc warrior with a sword and shield", "expected": ["orc", "shield", "sword"], "forbidden": [], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Child in a cap, no weapons", "expected": ["cap", "child"], "forbidden": ["bow", "staff", "sword"], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Knight with helmet and armor", "expected": ["chest_armor", "helmet"], "forbidden": [], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Mage with hood and staff", "expected": ["hood", "staff"], "forbidden": [], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Woman merchant with a shoulder bag and skirt", "expected": ["feminine", "shoulder_bag", "skirt"], "forbidden": [], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Robot with a visor", "expected": ["robot", "visor"], "forbidden": [], "missing": ["robot", "visor"], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Fox without a saddle", "expected": ["fox"], "forbidden": ["saddle"], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Wolf with animal armor", "expected": ["animal_armor", "wolf"], "forbidden": [], "missing": [], "violations": [], "extra": ["chest_armor"], "mode": "rules", "seconds": 0.0}
+{"prompt": "Horse with saddle", "expected": ["horse", "saddle"], "forbidden": [], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Courier with a backpack and boots", "expected": ["backpack", "boots"], "forbidden": [], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Guard wearing bracers and a shield", "expected": ["bracers", "shield"], "forbidden": [], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}
+{"prompt": "Smiling elf in a jacket", "expected": ["elf", "jacket", "smile"], "forbidden": [], "missing": [], "violations": [], "extra": [], "mode": "rules", "seconds": 0.0}

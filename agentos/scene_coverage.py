@@ -33,6 +33,7 @@ FEATURE_RULES = {
     "armor": ("броня", r"\b(?:armou?r|breastplate|chestplate)\b|брон[яеи]\w*|нагрудник\w*"),
     "hood": ("капюшон", r"\bhood(?:ed)?\b|капюшон\w*"),
     "cap": ("шапка", r"\b(?:hat|cap|beanie)s?\b|шапк\w*"),
+    "helmet": ("шлем", r"\bhelmets?\b|шлем\w*"),
     "hair": ("волосы", r"\b(?:hair|haircut|topknot|hair bun)\b|волос\w*|прич[её]ск\w*"),
     "pouch": ("поясная сумка", r"\b(?:pouch(?:es)?|belt bag|(?:belt|waist) satchel)\b|поясн\w* сум\w*|сум\w* на пояс\w*"),
     "satchel": ("сумка", r"\b(?:satchel|shoulder bag|handbag|bag)s?\b|сум(?:ка|ку|кой|ки|ок)\b"),

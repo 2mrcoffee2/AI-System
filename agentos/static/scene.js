@@ -20,6 +20,7 @@ let caps = null, task = null, controller = null, poll = null, viewer = null, thr
 let geometryInfo = null, stlBlob = null, selected = null;
 let selectionVersion = 0;
 let submitting = false;
+let editParent = null;
 let revisionOf = null, studioMode = null, candidateItems = [];
 const viewOptions = {wire:false, grid:true, spin:false, background:'studio'};
 
@@ -103,9 +104,18 @@ function buildForm() {
   ui.holeTolerance = el('input', {id: 'scene-hole-tolerance', type: 'number', min: '0', max: '1000', step: 'any'});
   ui.submit = el('button', {type: 'submit', class: 'btn btn-primary', text: 'Создать модель'});
   ui.copyPrompt = el('button', {type:'button', class:'btn btn-outline btn-small', text:'Изменить описание', disabled:true,
-    onclick:() => { if (task) { ui.prompt.value = task.request; recordDraft('scene'); focusPrompt(); } }});
+    onclick:() => {
+      if (!task) return;
+      if (task.scene_status?.character_engine === "kit") {
+        revisionOf = editParent = task.id; ui.backend.value = "character";
+        ui.backend.dispatchEvent(new Event("change", {bubbles:true}));
+        ui.prompt.value = ""; renderViewer();
+      } else { ui.prompt.value = task.request; }
+      recordDraft("scene"); focusPrompt();
+    }});
   ui.revise = el('button', {type:'button', class:'btn btn-outline btn-small', text:'Новая версия', disabled:true,
     onclick:() => {
+      editParent = null;
       revisionOf = revisionOf === task?.id ? null : task?.id;
       if (revisionOf) {
         ui.prompt.value = task.request;
@@ -228,10 +238,10 @@ async function submit(event) {
       body_base: mode === 'character' ? ui.bodyBase.value : null,
       prop_engine: mode === "prop-legacy" ? "legacy" : null,
       general: studioMode === "ordinary", asset_style: asset ? ui.style.value : null,
-      variants: asset ? Number(ui.variants.value) : 1, prop_preset: ui.propPreset.value, revision_of:revisionOf, dimensions_mm: sizes, features,
+      variants: asset ? Number(ui.variants.value) : 1, prop_preset: ui.propPreset.value, revision_of:revisionOf, edit_character:Boolean(revisionOf && revisionOf === editParent), dimensions_mm: sizes, features,
       project_id: project, ...holes, ...reference});
     if (project === state.projectId) ui.reference.clear();
-    revisionOf = null;
+    revisionOf = editParent = null;
     toast('3D-задача поставлена в очередь');
     showQueued(created.id);
     refreshQueue();
