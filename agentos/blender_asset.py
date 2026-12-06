@@ -425,8 +425,9 @@ def render(scene, filename):
 
 
 def check_export(rigged):
-    bpy.ops.object.select_all(action="SELECT")
-    bpy.ops.object.delete(use_global=False)
+    fps = bpy.context.scene.render.fps
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.context.scene.render.fps = fps
     bpy.ops.import_scene.gltf(filepath="/work/model.glb")
     scene = bpy.context.scene
     arms = [o for o in scene.objects if o.type == "ARMATURE"]

@@ -3,6 +3,7 @@
 import math
 
 import bpy
+from blender_character_clips import CLIP_SECONDS
 
 
 def humanoid_map():
@@ -18,6 +19,61 @@ def humanoid_map():
                 parents[source] = parent
                 parent = source
     return names, parents
+
+
+def inspect_clips(rig, meshes):
+    animation = rig.animation_data_create()
+    tracks = list(animation.nla_tracks)
+    sources = [(track.name, strip.action) for track in tracks for strip in track.strips if strip.action]
+    if not sources:
+        sources = [(action.name.rsplit("|", 1)[-1], action) for action in bpy.data.actions]
+    for track in tracks:
+        track.mute = True
+    scene = bpy.context.scene
+    fps = scene.render.fps / scene.render.fps_base
+    soles = []
+    for obj in meshes:
+        groups = {g.index for g in obj.vertex_groups if g.name.startswith(("Foot.", "Toes."))}
+        indices = [v.index for v in obj.data.vertices if any(g.group in groups and g.weight > .45 for g in v.groups)]
+        if indices:
+            soles.append((obj, indices))
+    found, errors = {}, []
+    for name, action in sources:
+        if name not in CLIP_SECONDS or name in found:
+            errors.append("Лишний клип " + action.name)
+            continue
+        animation.action = action
+        start, end = action.frame_range
+        duration = (end - start) / fps
+        lowest = math.inf
+        seam = 0.
+        finite = True
+        samples = max(1, round(end - start))
+        for i in range(samples + 1):
+            frame = start + (end - start) * i / samples
+            scene.frame_set(math.floor(frame), subframe=frame % 1)
+            graph = bpy.context.evaluated_depsgraph_get()
+            pose = [n for bone in rig.pose.bones for row in bone.matrix for n in row]
+            finite &= all(math.isfinite(n) for n in pose)
+            if i == 0:
+                first = pose
+            if i == samples:
+                seam = max(abs(a-b) for a, b in zip(first, pose, strict=True))
+            for obj, indices in soles:
+                evaluated = obj.evaluated_get(graph)
+                verts = evaluated.data.vertices
+                z = min((evaluated.matrix_world @ verts[j].co).z for j in indices)
+                finite &= math.isfinite(z)
+                lowest = min(lowest, z)
+        ok = finite and abs(duration - CLIP_SECONDS[name]) <= .023 and seam < .001 and -.015 <= lowest < math.inf
+        found[name] = {"duration_s": round(duration, 4), "loop_error": round(seam, 6),
+                       "min_foot_z_m": round(lowest, 5) if math.isfinite(lowest) else None,
+                       "finite": finite, "passed": ok}
+        if not ok:
+            errors.append(f"{name}: длительность {duration:.3f} с, шов {seam:.5f}, стопа {lowest:.3f} м")
+    errors.extend("Потерян клип " + name for name in CLIP_SECONDS if name not in found)
+    scene.frame_set(1)
+    return found, errors
 
 
 def inspect_import(height):
@@ -69,7 +125,9 @@ def inspect_import(height):
         if (head("Head").z <= head("Hips").z or head("Hand.L").x <= head("Hand.R").x or
                 head("Toes.L").y >= head("Foot.L").y):
             reasons.append("Ориентация верха, сторон или направления стоп нарушена")
-    return {"passed": not reasons, "reasons": reasons, "bone_map": {v: k for k, v in names.items() if k in bones},
+    clips, errors = inspect_clips(rig, meshes)
+    reasons.extend(errors)
+    return {"passed": not reasons, "reasons": reasons, "clips": clips, "bone_map": {v: k for k, v in names.items() if k in bones},
             "foot_z_m": floor, "joint_height_m": measured, "materials": len(materials), "meshes": len(meshes)}
 
 

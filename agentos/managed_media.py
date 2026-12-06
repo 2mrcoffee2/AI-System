@@ -61,7 +61,7 @@ class ManagedMedia:
     @staticmethod
     def info(directory, filename):
         if not re.fullmatch(r"(?:\.)?(?:agentos-[0-9a-f]{32}-[0-9a-f]{12}-)?(?:image\.png|preview\.png|first-frame\.png|"
-                            r"(?:front|side|back|pose|scene-reference)\.png|model\.(?:stl|scad|glb|blend|fbx|3mf)|lod[12]\.(?:glb|fbx)|"
+                            r"(?:front|side|back|left|face|hands|pose|scene-reference)\.png|model\.(?:stl|scad|glb|blend|fbx|3mf)|lod[12]\.(?:glb|fbx)|"
                             r"wan-clip\.(?:mp4|webm)|video\.mp4|voice\.wav|"
                             r"subtitles\.srt|(?:ffprobe|manifest|scene-manifest|scene-report|print-report)\.json)"
                             r"(?:\.part)?", filename):

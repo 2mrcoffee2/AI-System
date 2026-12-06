@@ -12,6 +12,7 @@ sys.path.insert(0, "/work")
 
 from blender_asset import camera, check_export, mesh_metrics, render
 from blender_cc0_body import build_cc0
+from blender_character_clips import bake_clips
 from blender_cloth_checks import measure_cloth
 from blender_forge import build_recipe
 from blender_kit_style import export_slots, mark_slot, palette
@@ -302,12 +303,16 @@ def build_character(sheet, generated=()):
     for obj in [rig, *meshes]:
         obj.select_set(True)
     bpy.context.view_layer.objects.active = rig
+    humanoid = joint_height is not None
+    if humanoid:
+        bake_clips(rig, scene)
     bpy.ops.wm.save_as_mainfile(filepath="/work/model.blend", compress=True)
     bpy.ops.export_scene.gltf(filepath="/work/model.glb", export_format="GLB",
                               use_selection=True, export_animations=True)
     bpy.ops.export_scene.fbx(filepath="/work/model.fbx", use_selection=True, add_leaf_bones=False,
                              axis_forward="-Z", axis_up="Y", global_scale=1.0, apply_unit_scale=True,
-                             bake_anim_use_all_actions=False, bake_anim_use_nla_strips=False)
+                             bake_anim_use_all_actions=humanoid, bake_anim_use_nla_strips=False,
+                             bake_anim_simplify_factor=0)
     imported = check_export(True)
     unity = check_unity(joint_height) if joint_height is not None else None
     checks = {

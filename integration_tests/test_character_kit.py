@@ -26,6 +26,9 @@ def test_build_druid_and_export(tmp_path):
     assert report["roundtrip"]["bones"] == 21
     assert report["unity_readiness"]["passed"], report["unity_readiness"]["reasons"]
     assert set(report["unity_readiness"]["formats"]) == {"glb", "fbx"}
+    for imported in report["unity_readiness"]["formats"].values():
+        assert set(imported["clips"]) == {"Idle", "Walk", "Run", "Wave"}
+        assert all(clip["passed"] for clip in imported["clips"].values())
     assert len(report["materials"]) <= 12
     assert not [row for row in report["coverage"] if row["status"] == "missing"]
     assert {row["id"] for row in report["parts"]} >= {"cloak_long", "cloak_leaves", "tunic", "belt_pouch"}

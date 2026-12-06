@@ -371,7 +371,9 @@ function renderViewer(reloadModel = false) {
     ...[["Спереди",0,0],["Сбоку",Math.PI/2,0],["Сзади",Math.PI,0],["Сверху",0,Math.PI/2-.001]].map(
       ([text,yaw,pitch]) => el("button", {type:"button", class:"btn btn-outline btn-small", disabled:!viewer, text, onclick:() => viewer?.view(yaw,pitch)})),
     viewToggle('grid', 'Оси и сетка', 'grid'),
-    ...(viewer?.animate ? [el('button', {type:'button', class:'btn btn-outline btn-small', text:'Анимация',
+    ...(viewer?.animate ? [el('select', {'aria-label':'Клип анимации', onchange:event => viewer.selectClip(event.target.value)},
+      ...viewer.clipNames.map(name => el('option', {value:name, text:name}))),
+      el('button', {type:'button', class:'btn btn-outline btn-small', text:'Анимация',
       onclick:() => viewer.animate()})] : []),
     el('button', {type:'button', class:'btn btn-outline icon-btn scene-export-shortcut', 'aria-label':'Открыть экспорт',
       title:'Открыть экспорт', onclick:expandExport}, icon('download', 13)));
@@ -649,14 +651,18 @@ function createViewer(area, positions, gltf) {
     camera.aspect = width / height; camera.updateProjectionMatrix();
   };
   const mixer = gltf?.animations.length ? new T.AnimationMixer(gltf.scene) : null;
-  const animation = mixer?.clipAction(gltf.animations[0]);
+  let animation = mixer?.clipAction(gltf.animations[0]);
   const state3d = {spinning: false, playing: false, frame: 0, lastTime: 0};
   const round = value => value.toFixed(3);
   const render = () => {
     // Состояние для проверок: ракурс камеры меняется, собственный поворот модели — нет.
     canvas.dataset.camera = [orbit.yaw, orbit.pitch, orbit.distance].map(round).join(',');
     canvas.dataset.model = [group.rotation.x, group.rotation.y, group.rotation.z].map(round).join(',');
-    if (mixer) canvas.dataset.animationTime = round(mixer.time);
+    if (mixer) {
+      canvas.dataset.animationTime = round(mixer.time);
+      canvas.dataset.clip = animation.getClip().name;
+      canvas.dataset.clipTime = round(animation.time);
+    }
     renderer.render(scene, camera);
   };
   const turn = (dyaw, dpitch) => {
@@ -731,6 +737,17 @@ function createViewer(area, positions, gltf) {
     fit,
     reset() { Object.assign(orbit, ORBIT_START); fit(); },
     view(yaw, pitch) { Object.assign(orbit, {yaw, pitch}); fit(); },
+    clipNames: gltf?.animations.map(clip => clip.name) || [],
+    selectClip(name) {
+      const clip = gltf?.animations.find(item => item.name === name);
+      if (!clip || !mixer) return;
+      animation.stop();
+      animation = mixer.clipAction(clip).reset();
+      animation.play();
+      animation.paused = !state3d.playing;
+      mixer.update(0);
+      render();
+    },
     animate: animation ? () => {
       state3d.playing = !state3d.playing;
       animation.paused = !state3d.playing;

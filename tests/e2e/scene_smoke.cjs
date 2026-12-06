@@ -108,6 +108,24 @@ async function main() {
     await tab('Обычные модели');
     await waitFor(() => evalJS("import('/static/panel.js').then(({state}) => state.projectId === 'studio-smoke' && !document.querySelector('.scene-form').closest('[inert]'))"),"проект и черновик");
     await tab('Игровые ассеты');
+    if (process.argv.includes('--clips')) {
+      await set('#scene-backend','character');
+      await set('#scene-prompt','Knight with a cloak and shield in an A-pose');
+      await click('.scene-form button','Создать модель');
+      const selector = '[aria-label="Клип анимации"]';
+      await waitFor(() => evalJS(`document.querySelectorAll('${selector} option').length === 4`),'четыре клипа',150000);
+      const names = await evalJS(`[...document.querySelectorAll('${selector} option')].map(opt=>opt.value)`);
+      assert.deepEqual(names.sort(), ['Idle','Run','Walk','Wave']);
+      await click('.scene-view-tools button','Анимация');
+      for (const clip of names) {
+        await set(selector, clip);
+        await waitFor(() => evalJS(`document.querySelector('.scene-viewport canvas').dataset.clip === ${JSON.stringify(clip)}
+          && Number(document.querySelector('.scene-viewport canvas').dataset.clipTime) > .02`), 'проигрывание ' + clip);
+      }
+      assert.deepEqual(debug.errors, []);
+      console.log('Проверены выбор и воспроизведение Idle, Walk, Run, Wave в панели.');
+      return;
+    }
     await set('#scene-backend','prop');
     await set('#scene-prompt','Oak tree with a thick gnarled trunk, exposed roots and chunky canopy.');
     await set('#scene-asset-style','mid');

@@ -39,3 +39,6 @@ def test_humanoid_body_sources(tmp_path, preset, style):
     assert report["body"]["checks"]["deformation"]
     assert report["roundtrip"]["bones"] == (51 if style == "mid" else 21)
     assert report["roundtrip"]["animated"] and report["validity"]["status"] == "passed"
+    for imported in report["unity_readiness"]["formats"].values():
+        assert set(imported["clips"]) == {"Idle", "Walk", "Run", "Wave"}
+        assert all(clip["passed"] for clip in imported["clips"].values()), imported["reasons"]
