@@ -57,6 +57,11 @@ def test_hollow_mid_poly_druid_keeps_drain_and_one_surface(tmp_path):
                               FigurineSettings(height_mm=60, hollow_wall_mm=1.2))
     cavity = result["figurine"]["hollow"]
     assert result["shells"] == 1 and result["watertight"] and result["normals"] == "outward"
+    details = result["figurine"]
+    assert 12 <= len(details["orientation"]["candidates"]) <= 24
+    assert details["reasons"] and details["readiness"] in {"готово", "готово с поддержками", "не готово"}
+    assert any(r.get("wall_samples") for r in details["orientation"]["regions"].values())
+    assert result["faces"] <= 60000 or not details["budget"]["accepted"]
     assert result["print"]["input_orientation"]["flat_base"]
     assert cavity["drain_mm"] >= 1.3 and cavity["hollow_volume_mm3"] < cavity["solid_volume_mm3"] * .9
     assert result["wall"]["p05_mm"] >= 1.0

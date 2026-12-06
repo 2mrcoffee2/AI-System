@@ -63,11 +63,8 @@ def prepare_figurine(work, glb, sandbox, printer, settings):
         executor = DockerExecutor(
             scratch, ASSET_IMAGE, sandbox.memory, sandbox.cpus, False
         )
-        solid = executor.run(
-            "blender --background --factory-startup --threads 2 --python-exit-code 1 "
-            "--python /work/blender_figurine.py",
-            180,
-        )
+        build = "blender --background --factory-startup --threads 2 --python-exit-code 1 --python /work/blender_figurine.py"
+        solid = executor.run(build, 180)
         if solid.exit_code:
             raise ToolError(
                 "Blender не подготовил фигурку: " + solid.format(180)[-1600:]
@@ -83,6 +80,44 @@ def prepare_figurine(work, glb, sandbox, printer, settings):
             mesh = "hollow.stl"
             with scratch.open_file("hollow-metrics.json") as stream:
                 hollow = json.load(stream)
+        for name in ("blender_print_budget.py", "figurine_orientation.py", "mesh_report.py", "print_mesh.py"):
+            with scratch.open_file(name, "w") as stream:
+                stream.write((SOURCE / name).read_text(encoding="utf-8"))
+        source_report = inspect_print(scratch, mesh, sandbox, printer, export=None, repair=True)
+        repair = source_report["print"]["repair"]
+        prepared = source_report.get("repaired_mesh", mesh)
+        if prepared != mesh and hollow and (
+            source_report["volume_mm3"] >= hollow["solid_volume_mm3"] * .99
+            or abs(source_report["extents"][2] - settings.height_mm) > settings.height_mm * .01
+        ):
+            repair = {"status": "rejected", "reason": "Изменились высота или объём полости."}
+            prepared = mesh
+            source_report = inspect_print(scratch, mesh, sandbox, printer, export=None)
+        budget = {"initial_faces": source_report["faces"], "accepted": False}
+        mesh = prepared
+        if source_report["faces"] > 60000:
+            with scratch.open_file(prepared, "rb") as origin, scratch.open_file("prepared.stl", "wb") as target:
+                copyfileobj(origin, target)
+            reduced = executor.run("blender -b --factory-startup -t 2 --python-exit-code 1 -P /work/blender_print_budget.py", 180)
+            if not reduced.exit_code:
+                trial = inspect_print(scratch, "budget.stl", sandbox, printer, export=None)
+                old, new = source_report["wall"], trial["wall"]
+                if (trial["faces"] <= 60000 and trial["watertight"] and trial["shells"] == 1
+                    and trial["normals"] == "outward" and trial["genus"] == source_report["genus"]
+                    and trial["print"]["input_orientation"]["flat_base"] and old and new
+                    and new["p05_mm"] >= old["p05_mm"] - .02
+                    and new["thin_area_percent"] <= old["thin_area_percent"] + .2):
+                    mesh = "budget.stl"
+                    budget["accepted"] = True
+                budget.update(candidate_faces=trial["faces"], candidate_wall=new, previous_wall=old)
+        with scratch.open_file("orientation-settings.json", "w") as stream:
+            json.dump(printer.analysis_settings() | {"mesh": mesh, "base_mm": settings.base_mm}, stream)
+        orient = executor.run("python /work/figurine_orientation.py", 240)
+        if orient.exit_code:
+            raise ToolError("Ошибка выбора ориентации: " + orient.format(180)[-1000:])
+        mesh = "oriented.stl"
+        with scratch.open_file("orientation.json") as stream:
+            orientation = json.load(stream)
         report = inspect_print(scratch, mesh, sandbox, printer, export="figurine.3mf")
         if (
             report["shells"] != 1
@@ -100,12 +135,27 @@ def prepare_figurine(work, glb, sandbox, printer, settings):
             raise ToolError("Проверка не подтвердила плоский срез основания.")
         with scratch.open_file("solid-metrics.json") as stream:
             solid_metrics = json.load(stream)
+        if hollow:
+            hollow["export_volume_mm3"] = report["volume_mm3"]
+        checks = report["print"]["checks"]
+        reasons = [text for key, text in (("wall", "Остались тонкие стенки."),
+                   ("detail", "Детали меньше допуска профиля."), ("volume", "Превышен объём принтера."))
+                   if checks[key] is not True]
+        if report["faces"] > 60000:
+            reasons.append("Упрощение до 60 000 граней не прошло контроль геометрии и толщины.")
+        supports = orientation["selected"]["overhang_fraction"] > .02
+        verdict = "не готово" if reasons else "готово с поддержками" if supports else "готово"
+        if supports:
+            reasons.append("Свесы превышают допустимый угол на более чем 2% поверхности.")
         report["figurine"] = {
+            "readiness": verdict, "reasons": reasons or ["Проверки профиля пройдены."],
+            "orientation": orientation, "budget": budget, "repair": repair,
             "settings": settings.model_dump(),
             "solid_preparation": solid_metrics,
             "hollow": hollow,
             "files": list(FIGURINE_FILES),
         }
+        report["print"].update(readiness=verdict, reasons=report["figurine"]["reasons"], repair=repair)
         for source_name, target_name in (
             (mesh, "figurine.stl"),
             ("figurine.3mf", "figurine.3mf"),

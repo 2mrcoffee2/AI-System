@@ -86,7 +86,7 @@ def connected_material(mask):
         sizes[0] = 0
         largest = int(np.argmax(sizes))
         if sizes.sum() - sizes[largest] > sizes[largest] * .01:
-            raise ValueError("Полость отделила значительную часть материала")
+            raise HollowSurfaceError("Полость отделила значительную часть материала")
         material = labels == largest
     return material
 

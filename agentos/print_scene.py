@@ -87,6 +87,7 @@ def try_thicken(scratch, analyzer, sandbox, original, export):
     note.update(before_percent=previous, after_percent=current, candidate_extents=candidate["extents"])
     if not (candidate["watertight"] and candidate["normals"] == "outward"
             and candidate["shells"] == original["shells"] and current < previous
+            and candidate.get("genus") == original.get("genus")
             and new.get("thin_status") != "unavailable"
             and candidate["volume_mm3"] < original["volume_mm3"] * 2.5
             and all(abs(a-b) <= wall["min_wall_mm"]*1.25 for a, b in

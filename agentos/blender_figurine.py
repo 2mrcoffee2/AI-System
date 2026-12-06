@@ -47,6 +47,26 @@ def acquire_mesh():
         geometry.transform(evaluated.matrix_world)
         obj = bpy.data.objects.new("Печатный компонент", geometry)
         bpy.context.collection.objects.link(obj)
+        # Оставляем индексы исходных групп занятыми до добавления меток частей.
+        for group in original.vertex_groups:
+            obj.vertex_groups.new(name=group.name)
+        labels = {}
+        for v in geometry.vertices:
+            name = original.name
+            if v.groups:
+                group = max(v.groups, key=lambda g: g.weight).group
+                bone = original.vertex_groups[group].name if group < len(original.vertex_groups) else ""
+                if name.startswith("staff"):
+                    name = "посох"
+                elif bone.startswith(("Hand.", "Thumb.", "Index.", "Middle.", "Ring.", "Little.")):
+                    name = "кисть и пальцы"
+                elif bone == "Head" and original.name.startswith("Лицо"):
+                    name = "лицо и нос"
+                elif name.startswith("cloak"):
+                    name = "плащ и листья"
+            if name not in labels:
+                labels[name] = obj.vertex_groups.new(name="region_" + name)
+            labels[name].add([v.index], 1, "REPLACE")
         objects.append(obj)
     if not objects:
         raise ValueError("GLB не содержит модели")
@@ -78,6 +98,12 @@ def pedestal(obj, settings, voxel):
             (y - y0) * scale,
             (z - z_min) * scale + base - overlap,
         )
+    locations = []
+    for v in vertices:
+        names = [obj.vertex_groups[g.group].name[7:] for g in v.groups
+                 if g.group < len(obj.vertex_groups) and obj.vertex_groups[g.group].name.startswith("region_")]
+        locations.append([list(v.co), names[-1] if names else "тело"])
+    (WORK / "part-locations.json").write_text(json.dumps(locations, ensure_ascii=False))
     radius = max(
         (v.co.xy.length for v in vertices if v.co.z <= base + body_height * 0.055),
         default=0,
@@ -131,6 +157,11 @@ def unify(obj, voxel, target):
     z0 = min(v.co.z for v in bm.verts)
     z1 = max(v.co.z for v in bm.verts)
     factor = target / (z1 - z0)
+    locations = json.loads((WORK / "part-locations.json").read_text())
+    for point, _ in locations:
+        point[2] -= z0
+        point[:] = [value * factor for value in point]
+    (WORK / "part-locations.json").write_text(json.dumps(locations, ensure_ascii=False))
     for v in bm.verts:
         v.co.z -= z0
         v.co *= factor

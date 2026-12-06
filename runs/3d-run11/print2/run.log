@@ -1,0 +1,18 @@
+Traceback (most recent call last):
+  File "<stdin>", line 5, in <module>
+  File "/home/mrc/agent-os/agentos/figurine.py", line 79, in prepare_figurine
+    raise ToolError(
+agentos.tools.base.ToolError: Полость не прошла геометрическую проверку: код возврата: 1
+--- stderr ---
+Traceback (most recent call last):
+  File "/work/hollow_figurine.py", line 186, in <module>
+    main()
+  File "/work/hollow_figurine.py", line 166, in main
+    volume = export(filled, image)
+             ^^^^^^^^^^^^^^^^^^^^^
+  File "/work/hollow_figurine.py", line 125, in export
+    material = connected_material(inside)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/work/hollow_figurine.py", line 89, in connected_material
+    raise ValueError("Полость отделила значительную часть материала")
+ValueError: Полость отделила значительную часть материала

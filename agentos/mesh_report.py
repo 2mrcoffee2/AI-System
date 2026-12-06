@@ -177,7 +177,7 @@ def ray_distances(origins, directions, triangles):
     return result
 
 
-def wall_thickness(mesh, normals_sign, min_wall=None):
+def wall_thickness(mesh, normals_sign, min_wall=None, region_samples=None):
     if len(mesh.faces) == 0:
         return None
     rng = np.random.default_rng(0)  # одинаковый отчёт на одной сетке
@@ -192,6 +192,8 @@ def wall_thickness(mesh, normals_sign, min_wall=None):
     distances = ray_distances(points + inward * 1e-4, inward, mesh.triangles)
     valid = np.isfinite(distances)
     thin = valid & (distances < (min_wall or 0))
+    if region_samples:
+        region_samples(points, valid, thin)
     measured = distances[valid]
     if not len(measured):
         return None

@@ -642,7 +642,7 @@ def cmd_print_figurine(router, args) -> int:
     settings = FigurineSettings(height_mm=args.height_mm, base_mm=args.base_mm, hollow_wall_mm=args.hollow_wall_mm)
     report = prepare_figurine(args.workspace, args.glb, router.cfg.sandbox, router.cfg.print, settings)
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    return int(report["print"]["status"] != "passed")
+    return int(report["figurine"]["readiness"] == "не готово")
 
 
 def cmd_print_inspect(router, args) -> int:

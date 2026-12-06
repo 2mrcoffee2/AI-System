@@ -787,6 +787,8 @@ function renderChecks() {
   if (result) {
     const route = result.route || progress?.route;
     if (result.print) {
+      if (result.print.readiness) row(result.print.readiness === "не готово" ? "warn" : "ok",
+        "Готовность фигурки", [result.print.readiness, ...result.print.reasons].join(" · "));
       const recommendation = result.print.recommended_orientation;
       const wall = result.geometry?.wall;
       if (wall?.thin_status) {
