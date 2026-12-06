@@ -1,0 +1,175 @@
+FF                                                                       [100%]
+=================================== FAILURES ===================================
+____________ test_hollow_mid_poly_druid_keeps_drain_and_one_surface ____________
+
+tmp_path = PosixPath('/tmp/r10-regression/test_hollow_mid_poly_druid_kee0')
+
+    def test_hollow_mid_poly_druid_keeps_drain_and_one_surface(tmp_path):
+        def stage(*_args):
+            pass
+    
+        prompt = ("Stylized 3D character model of a forest druid in a leafy cloak and simple leather tunic, "
+                  "standing in an A-pose, full body, mid-poly game character, chunky stylized leaves, "
+                  "smooth unified mesh, simple pouch on belt, no small twigs or grass details, "
+                  "isolated on plain white background.")
+        data = prepare_kit(prompt, [], None, None, stage)
+        data["spec"]["seed"] = 1105453107
+        data["spec"]["cloak"]["leaf_count"] = 44
+        ws, _ = render_kit(tmp_path / "kit", SandboxCfg(), stage, data)
+        work = tmp_path / "print"
+        work.mkdir()
+        copyfile(ws.resolve("model.glb"), work / "model.glb")
+>       result = prepare_figurine(work, "model.glb", SandboxCfg(), PrintCfg(),
+                                  FigurineSettings(height_mm=60, hollow_wall_mm=1.2))
+
+integration_tests/test_figurine.py:56: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+work = PosixPath('/tmp/r10-regression/test_hollow_mid_poly_druid_kee0/print')
+glb = 'model.glb'
+sandbox = SandboxCfg(mode='docker', image='agentos-sandbox:py', memory='2g', cpus=2.0, default_timeout_s=120, max_timeout_s=1800, allow_network=False, max_output_chars=8000, warm=True)
+printer = PrintCfg(profile=None, volume_mm=(200, 200, 200), min_wall_mm=1.2, min_detail_mm=0.8, overhang_angle_deg=45)
+settings = FigurineSettings(height_mm=60.0, base_mm=3, hollow_wall_mm=1.2)
+
+    def prepare_figurine(work, glb, sandbox, printer, settings):
+        ws = Workspace(work)
+        source = ws.resolve(glb)
+        if (
+            source.suffix.lower() != ".glb"
+            or not source.is_file()
+            or source.stat().st_size > 32_000_000
+        ):
+            raise ToolError("Подайте локальный GLB размером до 32 МБ.")
+        if any(ws.resolve(name, writable=True).exists() for name in FIGURINE_FILES):
+            raise ToolError("Файлы фигурки уже есть. Используйте отдельную рабочую папку.")
+        with TemporaryDirectory(dir=ws.root, prefix=".agentos-figurine-") as directory:
+            scratch = Workspace(directory)
+            with (
+                ws.open_file(glb, "rb") as stream,
+                scratch.open_file("input.glb", "wb") as staged,
+            ):
+                if stream.read(4) != b"glTF":
+                    raise ToolError("Файл не является бинарным GLB.")
+                stream.seek(0)
+                copyfileobj(stream, staged)
+            for name in ("blender_figurine.py", "hollow_figurine.py"):
+                with scratch.open_file(name, "w") as stream:
+                    stream.write((SOURCE / name).read_text(encoding="utf-8"))
+            with scratch.open_file("figurine-settings.json", "w") as stream:
+                json.dump(settings.model_dump(), stream)
+            executor = DockerExecutor(
+                scratch, ASSET_IMAGE, sandbox.memory, sandbox.cpus, False
+            )
+            solid = executor.run(
+                "blender --background --factory-startup --threads 2 --python-exit-code 1 "
+                "--python /work/blender_figurine.py",
+                180,
+            )
+            if solid.exit_code:
+                raise ToolError(
+                    "Blender не подготовил фигурку: " + solid.format(180)[-1600:]
+                )
+            mesh, hollow = "solid.stl", None
+            if settings.hollow_wall_mm is not None:
+                result = executor.run("python /work/hollow_figurine.py", 180)
+                if result.exit_code:
+>                   raise ToolError(
+                        "Полость не прошла геометрическую проверку: "
+                        + result.format(180)[-1600:]
+                    )
+E                   agentos.tools.base.ToolError: Полость не прошла геометрическую проверку: код возврата: 1
+E                   --- stderr ---
+E                   Traceback (most recent call last):
+E                     File "/work/hollow_figurine.py", line 164, in <module>
+E                       main()
+E                     File "/work/hollow_figurine.py", line 144, in main
+E                       volume = export(filled, image)
+E                                ^^^^^^^^^^^^^^^^^^^^^
+E                     File "/work/hollow_figurine.py", line 129, in export
+E                       raise HollowSurfaceError(
+E                   HollowSurfaceError: Полость: оболочек 1, замкнута False, объём 7851.86 мм3
+
+agentos/figurine.py:79: ToolError
+___________________________ test_druid_figurine[1.2] ___________________________
+
+tmp_path = PosixPath('/tmp/r10-regression/test_druid_figurine_1_2_0')
+input_kit = PosixPath('/tmp/r10-regression/figurine-kit0/model.glb'), wall = 1.2
+
+    @pytest.mark.parametrize("wall", [None, 1.2])
+    def test_druid_figurine(tmp_path, input_kit, wall):
+        copyfile(input_kit, tmp_path / "model.glb")
+>       result = prepare_figurine(tmp_path, "model.glb", SandboxCfg(), PrintCfg(),
+                                  FigurineSettings(height_mm=60, hollow_wall_mm=wall))
+
+integration_tests/test_figurine.py:29: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+work = PosixPath('/tmp/r10-regression/test_druid_figurine_1_2_0')
+glb = 'model.glb'
+sandbox = SandboxCfg(mode='docker', image='agentos-sandbox:py', memory='2g', cpus=2.0, default_timeout_s=120, max_timeout_s=1800, allow_network=False, max_output_chars=8000, warm=True)
+printer = PrintCfg(profile=None, volume_mm=(200, 200, 200), min_wall_mm=1.2, min_detail_mm=0.8, overhang_angle_deg=45)
+settings = FigurineSettings(height_mm=60.0, base_mm=3, hollow_wall_mm=1.2)
+
+    def prepare_figurine(work, glb, sandbox, printer, settings):
+        ws = Workspace(work)
+        source = ws.resolve(glb)
+        if (
+            source.suffix.lower() != ".glb"
+            or not source.is_file()
+            or source.stat().st_size > 32_000_000
+        ):
+            raise ToolError("Подайте локальный GLB размером до 32 МБ.")
+        if any(ws.resolve(name, writable=True).exists() for name in FIGURINE_FILES):
+            raise ToolError("Файлы фигурки уже есть. Используйте отдельную рабочую папку.")
+        with TemporaryDirectory(dir=ws.root, prefix=".agentos-figurine-") as directory:
+            scratch = Workspace(directory)
+            with (
+                ws.open_file(glb, "rb") as stream,
+                scratch.open_file("input.glb", "wb") as staged,
+            ):
+                if stream.read(4) != b"glTF":
+                    raise ToolError("Файл не является бинарным GLB.")
+                stream.seek(0)
+                copyfileobj(stream, staged)
+            for name in ("blender_figurine.py", "hollow_figurine.py"):
+                with scratch.open_file(name, "w") as stream:
+                    stream.write((SOURCE / name).read_text(encoding="utf-8"))
+            with scratch.open_file("figurine-settings.json", "w") as stream:
+                json.dump(settings.model_dump(), stream)
+            executor = DockerExecutor(
+                scratch, ASSET_IMAGE, sandbox.memory, sandbox.cpus, False
+            )
+            solid = executor.run(
+                "blender --background --factory-startup --threads 2 --python-exit-code 1 "
+                "--python /work/blender_figurine.py",
+                180,
+            )
+            if solid.exit_code:
+                raise ToolError(
+                    "Blender не подготовил фигурку: " + solid.format(180)[-1600:]
+                )
+            mesh, hollow = "solid.stl", None
+            if settings.hollow_wall_mm is not None:
+                result = executor.run("python /work/hollow_figurine.py", 180)
+                if result.exit_code:
+>                   raise ToolError(
+                        "Полость не прошла геометрическую проверку: "
+                        + result.format(180)[-1600:]
+                    )
+E                   agentos.tools.base.ToolError: Полость не прошла геометрическую проверку: код возврата: 1
+E                   --- stderr ---
+E                   Traceback (most recent call last):
+E                     File "/work/hollow_figurine.py", line 164, in <module>
+E                       main()
+E                     File "/work/hollow_figurine.py", line 144, in main
+E                       volume = export(filled, image)
+E                                ^^^^^^^^^^^^^^^^^^^^^
+E                     File "/work/hollow_figurine.py", line 129, in export
+E                       raise HollowSurfaceError(
+E                   HollowSurfaceError: Полость: оболочек 1, замкнута False, объём 7841.03 мм3
+
+agentos/figurine.py:79: ToolError
+=========================== short test summary info ============================
+FAILED integration_tests/test_figurine.py::test_hollow_mid_poly_druid_keeps_drain_and_one_surface
+FAILED integration_tests/test_figurine.py::test_druid_figurine[1.2] - agentos...
+2 failed, 1 deselected in 178.80s (0:02:58)

@@ -1,0 +1,8 @@
+slim 1272 {'name': 'Туника', 'intersection_area_percent': 0.0, 'regions_percent': {'torso': 0.0, 'sleeves': 0.0, 'shoulders': 0.0, 'hem': 0.0}, 'posed_percent': {'8': 0.0, '16': 0.0}, 'body_crossings': 0, 'self_crossings': 0, 'layer_crossings': {}, 'open_edges': 0, 'max_bend_stretch': 11.9433}
+balanced 1304 {'name': 'Туника', 'intersection_area_percent': 0.0, 'regions_percent': {'torso': 0.0, 'shoulders': 0.0, 'sleeves': 0.0, 'hem': 0.0}, 'posed_percent': {'8': 0.0, '16': 0.0}, 'body_crossings': 0, 'self_crossings': 8, 'layer_crossings': {}, 'open_edges': 0, 'max_bend_stretch': 38.1118}
+heavy 1220 {'name': 'Туника', 'intersection_area_percent': 0.0, 'regions_percent': {'hem': 0.0, 'torso': 0.0, 'sleeves': 0.0, 'shoulders': 0.0}, 'posed_percent': {'8': 0.0, '16': 0.0}, 'body_crossings': 0, 'self_crossings': 0, 'layer_crossings': {}, 'open_edges': 0, 'max_bend_stretch': 5.8778}
+feminine 1212 {'name': 'Туника', 'intersection_area_percent': 0.0, 'regions_percent': {'torso': 0.0, 'sleeves': 0.0, 'shoulders': 0.0, 'hem': 0.0}, 'posed_percent': {'8': 0.0, '16': 0.0}, 'body_crossings': 0, 'self_crossings': 0, 'layer_crossings': {}, 'open_edges': 0, 'max_bend_stretch': 14.0747}
+child 1236 {'name': 'Туника', 'intersection_area_percent': 0.0, 'regions_percent': {'sleeves': 0.0, 'shoulders': 0.0, 'torso': 0.0, 'hem': 0.0}, 'posed_percent': {'8': 0.0, '16': 0.0}, 'body_crossings': 0, 'self_crossings': 0, 'layer_crossings': {}, 'open_edges': 0, 'max_bend_stretch': 7.8202}
+Blender 4.3.2
+
+Blender quit

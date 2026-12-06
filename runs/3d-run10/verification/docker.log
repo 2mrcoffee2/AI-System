@@ -1,0 +1,37 @@
+bringing up nodes...
+bringing up nodes...
+
+.............F.......................................................... [ 72%]
+............................                                             [100%]
+=================================== FAILURES ===================================
+_____________________ test_python_sandbox_runtime_contract _____________________
+[gw1] linux -- Python 3.12.3 /tmp/agentos-r10-final-0HX40G/repo/.venv/bin/python3.12
+
+tmp_path = PosixPath('/tmp/agentos-r10-final-0HX40G/docker/popen-gw1/test_python_sandbox_runtime_co0')
+
+    def test_python_sandbox_runtime_contract(tmp_path):
+        ws = Workspace(tmp_path / "work")
+        executor = DockerExecutor(ws, "agentos-sandbox:py")
+        result = executor.run("id -u; id -g; echo ok > probe.txt; touch /var/tmp/blocked", 20)
+        assert result.exit_code != 0
+        assert result.stdout.splitlines()[:2] == [str(os.getuid()), str(os.getgid())]
+        assert "Read-only file system" in result.stderr
+        assert (ws.root / "probe.txt").read_text(encoding="utf-8").strip() == "ok"
+        (ws.root / "probe.txt").unlink()
+    
+        network = executor.run("python -c 'import socket; socket.create_connection((\"1.1.1.1\", 53), 1)'", 20)
+        assert network.exit_code != 0
+        timed = executor.run("sleep 30", 1)
+        assert timed.timed_out
+        remaining = subprocess.run(["docker", "ps", "--filter", "name=agentos-", "--format", "{{.Names}}"],
+                                   capture_output=True, text=True, check=True)
+>       assert not remaining.stdout.strip()
+E       AssertionError: assert not 'agentos-246133bb'
+E        +  where 'agentos-246133bb' = <built-in method strip of str object at 0x7f287a8e5ab0>()
+E        +    where <built-in method strip of str object at 0x7f287a8e5ab0> = 'agentos-246133bb\n'.strip
+E        +      where 'agentos-246133bb\n' = CompletedProcess(args=['docker', 'ps', '--filter', 'name=agentos-', '--format', '{{.Names}}'], returncode=0, stdout='agentos-246133bb\n', stderr='').stdout
+
+integration_tests/test_docker_contract.py:32: AssertionError
+=========================== short test summary info ============================
+FAILED integration_tests/test_docker_contract.py::test_python_sandbox_runtime_contract
+1 failed, 99 passed in 1045.23s (0:17:25)

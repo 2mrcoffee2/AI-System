@@ -1,0 +1,30 @@
+[
+  {
+    "name": "knight",
+    "review": {
+      "status": "unavailable",
+      "detail": "Критик не вернул пригодный отчёт."
+    }
+  },
+  {
+    "name": "cc0",
+    "review": {
+      "status": "assessed",
+      "model": "qwen3-vl:4b",
+      "reliability": "calibrated",
+      "threshold": 4,
+      "meets_threshold": true,
+      "overall": 5,
+      "checklist": {
+        "face": "yes",
+        "hands": "yes",
+        "grip": "no",
+        "clothing": "yes",
+        "proportions": "yes",
+        "pose": "yes"
+      },
+      "defects": [],
+      "comment": "No defects detected."
+    }
+  }
+]

@@ -1,0 +1,4 @@
+raw False 435884 True (array([2]), array([653826])) 0.0002017065859972936
+raw True 435884 True (array([2]), array([653826])) 0.0002017065859972936
+decimate False 100000 False (array([2, 4]), array([149996,      2])) 0.0001860919714999909
+decimate True 99998 False (array([1, 2, 3]), array([     4, 149992,      2])) 0.0001860919714999909

@@ -1,0 +1,282 @@
+[
+  {
+    "profile": "slim",
+    "triangles": 2708,
+    "anatomy": {
+      "fingers": {
+        "L": 5,
+        "R": 5
+      },
+      "detail_triangles": {
+        "head": 240,
+        "hands": 160
+      },
+      "face": {
+        "Глаз": true,
+        "Нос": true,
+        "Бровь": true,
+        "Рот": true,
+        "Ухо": true
+      }
+    },
+    "torso": {
+      "name": "Туника",
+      "intersection_area_percent": 0.0,
+      "regions_percent": {
+        "shoulders": 0.0,
+        "sleeves": 0.0,
+        "torso": 0.0,
+        "hem": 0.0
+      },
+      "posed_percent": {
+        "8": 0.0,
+        "16": 0.0
+      },
+      "body_crossings": 0,
+      "self_crossings": 0,
+      "layer_crossings": {},
+      "open_edges": 0,
+      "max_bend_stretch": 7.2336
+    },
+    "validity": {
+      "status": "passed",
+      "checks": {
+        "closed_shell": true,
+        "height": true,
+        "head_ratio": true,
+        "arm_pose": true,
+        "symmetry": true,
+        "triangle_budget": true,
+        "deformation": true,
+        "part_budgets": true,
+        "roundtrip": true,
+        "grip": true
+      }
+    },
+    "unity": true
+  },
+  {
+    "profile": "balanced",
+    "triangles": 2730,
+    "anatomy": {
+      "fingers": {
+        "L": 5,
+        "R": 5
+      },
+      "detail_triangles": {
+        "head": 240,
+        "hands": 160
+      },
+      "face": {
+        "Глаз": true,
+        "Нос": true,
+        "Бровь": true,
+        "Рот": true,
+        "Ухо": true
+      }
+    },
+    "torso": {
+      "name": "Туника",
+      "intersection_area_percent": 0.0,
+      "regions_percent": {
+        "sleeves": 0.0,
+        "shoulders": 0.0,
+        "torso": 0.0,
+        "hem": 0.0
+      },
+      "posed_percent": {
+        "8": 0.0,
+        "16": 0.0
+      },
+      "body_crossings": 0,
+      "self_crossings": 0,
+      "layer_crossings": {},
+      "open_edges": 0,
+      "max_bend_stretch": 8.0536
+    },
+    "validity": {
+      "status": "passed",
+      "checks": {
+        "closed_shell": true,
+        "height": true,
+        "head_ratio": true,
+        "arm_pose": true,
+        "symmetry": true,
+        "triangle_budget": true,
+        "deformation": true,
+        "part_budgets": true,
+        "roundtrip": true,
+        "grip": true
+      }
+    },
+    "unity": true
+  },
+  {
+    "profile": "heavy",
+    "triangles": 2820,
+    "anatomy": {
+      "fingers": {
+        "L": 5,
+        "R": 5
+      },
+      "detail_triangles": {
+        "head": 240,
+        "hands": 160
+      },
+      "face": {
+        "Глаз": true,
+        "Нос": true,
+        "Бровь": true,
+        "Рот": true,
+        "Ухо": true
+      }
+    },
+    "torso": {
+      "name": "Туника",
+      "intersection_area_percent": 0.0,
+      "regions_percent": {
+        "shoulders": 0.0,
+        "sleeves": 0.0,
+        "hem": 0.0,
+        "torso": 0.0
+      },
+      "posed_percent": {
+        "8": 0.0,
+        "16": 0.0
+      },
+      "body_crossings": 0,
+      "self_crossings": 0,
+      "layer_crossings": {},
+      "open_edges": 0,
+      "max_bend_stretch": 4.123
+    },
+    "validity": {
+      "status": "passed",
+      "checks": {
+        "closed_shell": true,
+        "height": true,
+        "head_ratio": true,
+        "arm_pose": true,
+        "symmetry": true,
+        "triangle_budget": true,
+        "deformation": true,
+        "part_budgets": true,
+        "roundtrip": true,
+        "grip": true
+      }
+    },
+    "unity": true
+  },
+  {
+    "profile": "feminine",
+    "triangles": 2726,
+    "anatomy": {
+      "fingers": {
+        "L": 5,
+        "R": 5
+      },
+      "detail_triangles": {
+        "head": 240,
+        "hands": 160
+      },
+      "face": {
+        "Глаз": true,
+        "Нос": true,
+        "Бровь": true,
+        "Рот": true,
+        "Ухо": true
+      }
+    },
+    "torso": {
+      "name": "Туника",
+      "intersection_area_percent": 0.0,
+      "regions_percent": {
+        "sleeves": 0.0,
+        "shoulders": 0.0,
+        "hem": 0.0,
+        "torso": 0.0
+      },
+      "posed_percent": {
+        "8": 0.0,
+        "16": 0.0
+      },
+      "body_crossings": 0,
+      "self_crossings": 0,
+      "layer_crossings": {},
+      "open_edges": 0,
+      "max_bend_stretch": 3.4491
+    },
+    "validity": {
+      "status": "passed",
+      "checks": {
+        "closed_shell": true,
+        "height": true,
+        "head_ratio": true,
+        "arm_pose": true,
+        "symmetry": true,
+        "triangle_budget": true,
+        "deformation": true,
+        "part_budgets": true,
+        "roundtrip": true,
+        "grip": true
+      }
+    },
+    "unity": true
+  },
+  {
+    "profile": "child",
+    "triangles": 2692,
+    "anatomy": {
+      "fingers": {
+        "L": 5,
+        "R": 5
+      },
+      "detail_triangles": {
+        "head": 240,
+        "hands": 160
+      },
+      "face": {
+        "Глаз": true,
+        "Нос": true,
+        "Бровь": true,
+        "Рот": true,
+        "Ухо": true
+      }
+    },
+    "torso": {
+      "name": "Туника",
+      "intersection_area_percent": 0.0,
+      "regions_percent": {
+        "sleeves": 0.0,
+        "torso": 0.0,
+        "shoulders": 0.0,
+        "hem": 0.0
+      },
+      "posed_percent": {
+        "8": 0.0,
+        "16": 0.0
+      },
+      "body_crossings": 0,
+      "self_crossings": 0,
+      "layer_crossings": {},
+      "open_edges": 0,
+      "max_bend_stretch": 5.7174
+    },
+    "validity": {
+      "status": "passed",
+      "checks": {
+        "closed_shell": true,
+        "height": true,
+        "head_ratio": true,
+        "arm_pose": true,
+        "symmetry": true,
+        "triangle_budget": true,
+        "deformation": true,
+        "part_budgets": true,
+        "roundtrip": true,
+        "grip": true
+      }
+    },
+    "unity": true
+  }
+]

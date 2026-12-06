@@ -15,4 +15,12 @@ devstral-small-2:latest, qwen3:1.7b, qwen3-embedding:0.6b, qwen2.5-coder:7b.
 Для обычного кода в штатной роли fast уже выбран qwen2.5-coder:7b.
 У кузницы и критика отдельный допуск конкретной ревизии.
 Машинные переопределения хранятся в игнорируемом config.local.yaml.
-Журнал исходной быстрой проверки — `runs/3d-run10/baseline-fast.log`.
+Локальный cc0_body_dir указывает на комплект в runs/3d-run10/cc0-input.
+Все четыре файла совпали с закреплёнными SHA-256. В чистый клон тестам
+передан этот же комплект через AGENTOS_CC0_BODY_DIR.
+Исходная быстрая проверка дала 1821 passed, 1 deselected.
+В чистом клоне финального кода — 1836 passed, 1 deselected.
+Расширение agentos-sandbox:3d-assets собрано локально. Модель qwen3-vl:4b
+ответила через Windows Ollama, независимо от отсутствия GPU в Docker.
+[Быстрый набор до](../runs/3d-run10/baseline-fast.log) ·
+[после](../runs/3d-run10/verification/fast.log).

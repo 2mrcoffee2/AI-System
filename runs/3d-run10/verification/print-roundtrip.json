@@ -1,0 +1,26 @@
+{
+  "stl": {
+    "triangles": 135504,
+    "closed": true,
+    "outward": true,
+    "shells": 1,
+    "volume_mm3": 8239.854225918112,
+    "bounds_mm": [
+      39.2419490814209,
+      40.97520446777344,
+      59.7451171875
+    ]
+  },
+  "3mf": {
+    "triangles": 135504,
+    "closed": true,
+    "outward": true,
+    "shells": 1,
+    "volume_mm3": 8239.854225612338,
+    "bounds_mm": [
+      39.2419491,
+      40.975204500000004,
+      59.7451172
+    ]
+  }
+}
