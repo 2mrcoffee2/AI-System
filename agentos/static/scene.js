@@ -861,7 +861,7 @@ function renderChecks() {
       proportions:"пропорции",pose:"поза"}[key] + " " + ({yes:"да",no:"нет",unclear:"неясно"}[value]))).join(" · ")
     + (kitReview.defects.length ? " · " + kitReview.defects.join(" · ") : ""));
   else
-  if (kitReview) row(kitReview.status === "assessed" ? "ok" : "warn", "Визуальная проверка (vision)",
+  if (kitReview) row(kitReview.status === "assessed" ? "ok" : "idle", "Визуальная проверка (vision)",
     kitReview.status === "assessed" ? kitReview.overall + "/5 · признаки " + kitReview.features + "/5 · анатомия " + kitReview.anatomy +
       "/5 · силуэт " + kitReview.silhouette + "/5 · " + kitReview.comment +
       (kitReview.defects.length ? " · " + kitReview.defects.join(" · ") : "") :

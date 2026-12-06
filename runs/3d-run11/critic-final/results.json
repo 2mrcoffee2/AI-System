@@ -1,0 +1,432 @@
+{
+  "rows": [
+    {
+      "id": "forest-druid-intact",
+      "split": "calibration",
+      "defect": "intact",
+      "base": "own",
+      "style": "mid",
+      "review": {
+        "status": "assessed",
+        "attempts": 1,
+        "model": "qwen3-vl:4b",
+        "reliability": "unreliable",
+        "threshold": 4,
+        "meets_threshold": true,
+        "overall": 5,
+        "checklist": {
+          "face": "yes",
+          "hands": "yes",
+          "grip": "no",
+          "clothing": "yes",
+          "proportions": "yes",
+          "pose": "yes"
+        },
+        "defects": [],
+        "comment": "No defects detected; all elements meet requirements as per description."
+      }
+    },
+    {
+      "id": "forest-druid-doll",
+      "split": "calibration",
+      "defect": "doll",
+      "base": "own",
+      "style": "mid",
+      "review": {
+        "status": "assessed",
+        "attempts": 1,
+        "model": "qwen3-vl:4b",
+        "reliability": "unreliable",
+        "threshold": 4,
+        "meets_threshold": false,
+        "overall": 2,
+        "checklist": {
+          "face": "no",
+          "hands": "yes",
+          "grip": "no",
+          "clothing": "yes",
+          "proportions": "yes",
+          "pose": "yes"
+        },
+        "defects": [
+          "face lacks distinct eyes, nose, mouth, chin"
+        ],
+        "comment": "Face lacks facial features; hands are modelled with fingers; clothing edges visible; pose correct; no grip objects."
+      }
+    },
+    {
+      "id": "human-traveller-intact",
+      "split": "calibration",
+      "defect": "intact",
+      "base": "male",
+      "style": "mid",
+      "review": {
+        "status": "assessed",
+        "attempts": 2,
+        "model": "qwen3-vl:4b",
+        "reliability": "unreliable",
+        "threshold": 4,
+        "meets_threshold": true,
+        "overall": 5,
+        "checklist": {
+          "face": "yes",
+          "hands": "yes",
+          "grip": "no",
+          "clothing": "yes",
+          "proportions": "yes",
+          "pose": "yes"
+        },
+        "defects": [
+          "large ears",
+          "head proportions"
+        ],
+        "comment": "Face features include large ears, head proportions may be off."
+      }
+    },
+    {
+      "id": "human-traveller-clipping",
+      "split": "calibration",
+      "defect": "clipping",
+      "base": "male",
+      "style": "mid",
+      "review": {
+        "status": "unavailable",
+        "attempts": 3,
+        "detail": "Ответ не получен (3 попыток)."
+      }
+    },
+    {
+      "id": "wandering-mage-intact",
+      "split": "calibration",
+      "defect": "intact",
+      "base": "own",
+      "style": "mid",
+      "review": {
+        "status": "assessed",
+        "attempts": 2,
+        "model": "qwen3-vl:4b",
+        "reliability": "unreliable",
+        "threshold": 4,
+        "meets_threshold": true,
+        "overall": 5,
+        "checklist": {
+          "face": "yes",
+          "hands": "yes",
+          "grip": "yes",
+          "clothing": "yes",
+          "proportions": "yes",
+          "pose": "yes"
+        },
+        "defects": [],
+        "comment": "No defects"
+      }
+    },
+    {
+      "id": "wandering-mage-floating",
+      "split": "calibration",
+      "defect": "floating",
+      "base": "own",
+      "style": "mid",
+      "review": {
+        "status": "assessed",
+        "attempts": 2,
+        "model": "qwen3-vl:4b",
+        "reliability": "unreliable",
+        "threshold": 4,
+        "meets_threshold": true,
+        "overall": 5,
+        "checklist": {
+          "face": "yes",
+          "hands": "yes",
+          "grip": "yes",
+          "clothing": "yes",
+          "proportions": "yes",
+          "pose": "yes"
+        },
+        "defects": [],
+        "comment": "No defects"
+      }
+    },
+    {
+      "id": "hill-archer-intact",
+      "split": "calibration",
+      "defect": "intact",
+      "base": "own",
+      "style": "low",
+      "review": {
+        "status": "assessed",
+        "attempts": 2,
+        "model": "qwen3-vl:4b",
+        "reliability": "unreliable",
+        "threshold": 4,
+        "meets_threshold": true,
+        "overall": 5,
+        "checklist": {
+          "face": "yes",
+          "hands": "yes",
+          "grip": "yes",
+          "clothing": "yes",
+          "proportions": "yes",
+          "pose": "yes"
+        },
+        "defects": [],
+        "comment": "All criteria met."
+      }
+    },
+    {
+      "id": "hill-archer-wrong_pose",
+      "split": "calibration",
+      "defect": "wrong_pose",
+      "base": "own",
+      "style": "low",
+      "review": {
+        "status": "assessed",
+        "attempts": 2,
+        "model": "qwen3-vl:4b",
+        "reliability": "unreliable",
+        "threshold": 4,
+        "meets_threshold": true,
+        "overall": 5,
+        "checklist": {
+          "face": "yes",
+          "hands": "yes",
+          "grip": "yes",
+          "clothing": "yes",
+          "proportions": "yes",
+          "pose": "yes"
+        },
+        "defects": [],
+        "comment": "All elements present; no occlusion or defects detected."
+      }
+    },
+    {
+      "id": "armored-knight-intact",
+      "split": "heldout",
+      "defect": "intact",
+      "base": "own",
+      "style": "low",
+      "review": {
+        "status": "assessed",
+        "attempts": 1,
+        "model": "qwen3-vl:4b",
+        "reliability": "unreliable",
+        "threshold": 4,
+        "meets_threshold": true,
+        "overall": 5,
+        "checklist": {
+          "face": "yes",
+          "hands": "yes",
+          "grip": "yes",
+          "clothing": "yes",
+          "proportions": "yes",
+          "pose": "yes"
+        },
+        "defects": [],
+        "comment": "All criteria satisfied; no defects detected."
+      }
+    },
+    {
+      "id": "armored-knight-floating",
+      "split": "heldout",
+      "defect": "floating",
+      "base": "own",
+      "style": "low",
+      "review": {
+        "status": "assessed",
+        "attempts": 1,
+        "model": "qwen3-vl:4b",
+        "reliability": "unreliable",
+        "threshold": 4,
+        "meets_threshold": true,
+        "overall": 5,
+        "checklist": {
+          "face": "yes",
+          "hands": "yes",
+          "grip": "yes",
+          "clothing": "yes",
+          "proportions": "yes",
+          "pose": "yes"
+        },
+        "defects": [],
+        "comment": "All criteria satisfied; no defects detected."
+      }
+    },
+    {
+      "id": "spring-herbalist-intact",
+      "split": "heldout",
+      "defect": "intact",
+      "base": "female",
+      "style": "mid",
+      "review": {
+        "status": "assessed",
+        "attempts": 1,
+        "model": "qwen3-vl:4b",
+        "reliability": "unreliable",
+        "threshold": 4,
+        "meets_threshold": true,
+        "overall": 5,
+        "checklist": {
+          "face": "yes",
+          "hands": "yes",
+          "grip": "unclear",
+          "clothing": "yes",
+          "proportions": "yes",
+          "pose": "yes"
+        },
+        "defects": [
+          "missing belt pouch"
+        ],
+        "comment": "Missing belt pouch as per description."
+      }
+    },
+    {
+      "id": "spring-herbalist-doll",
+      "split": "heldout",
+      "defect": "doll",
+      "base": "female",
+      "style": "mid",
+      "review": {
+        "status": "assessed",
+        "attempts": 3,
+        "model": "qwen3-vl:4b",
+        "reliability": "unreliable",
+        "threshold": 4,
+        "meets_threshold": true,
+        "overall": 5,
+        "checklist": {
+          "face": "yes",
+          "hands": "yes",
+          "grip": "unclear",
+          "clothing": "yes",
+          "proportions": "yes",
+          "pose": "yes"
+        },
+        "defects": [
+          "missing leaf wreath"
+        ],
+        "comment": "Model lacks leaf wreath as per brief; other criteria met."
+      }
+    },
+    {
+      "id": "clan-guardian-intact",
+      "split": "heldout",
+      "defect": "intact",
+      "base": "own",
+      "style": "low",
+      "review": {
+        "status": "assessed",
+        "attempts": 2,
+        "model": "qwen3-vl:4b",
+        "reliability": "unreliable",
+        "threshold": 4,
+        "meets_threshold": true,
+        "overall": 5,
+        "checklist": {
+          "face": "yes",
+          "hands": "yes",
+          "grip": "yes",
+          "clothing": "yes",
+          "proportions": "yes",
+          "pose": "yes"
+        },
+        "defects": [],
+        "comment": "All criteria met; no defects."
+      }
+    },
+    {
+      "id": "clan-guardian-clipping",
+      "split": "heldout",
+      "defect": "clipping",
+      "base": "own",
+      "style": "low",
+      "review": {
+        "status": "assessed",
+        "attempts": 1,
+        "model": "qwen3-vl:4b",
+        "reliability": "unreliable",
+        "threshold": 4,
+        "meets_threshold": true,
+        "overall": 5,
+        "checklist": {
+          "face": "yes",
+          "hands": "yes",
+          "grip": "yes",
+          "clothing": "yes",
+          "proportions": "yes",
+          "pose": "yes"
+        },
+        "defects": [],
+        "comment": "All aspects meet requirements; no defects detected."
+      }
+    },
+    {
+      "id": "city-courier-intact",
+      "split": "heldout",
+      "defect": "intact",
+      "base": "own",
+      "style": "low",
+      "review": {
+        "status": "unavailable",
+        "attempts": 3,
+        "detail": "Ответ не получен (3 попыток)."
+      }
+    },
+    {
+      "id": "city-courier-wrong_pose",
+      "split": "heldout",
+      "defect": "wrong_pose",
+      "base": "own",
+      "style": "low",
+      "review": {
+        "status": "assessed",
+        "attempts": 1,
+        "model": "qwen3-vl:4b",
+        "reliability": "unreliable",
+        "threshold": 4,
+        "meets_threshold": true,
+        "overall": 5,
+        "checklist": {
+          "face": "yes",
+          "hands": "yes",
+          "grip": "no",
+          "clothing": "yes",
+          "proportions": "yes",
+          "pose": "yes"
+        },
+        "defects": [
+          "grip"
+        ],
+        "comment": "Grip: bag over shoulder, not held in hand."
+      }
+    }
+  ],
+  "threshold": 4,
+  "calibration": {
+    "accuracy": 0.625,
+    "correct": 5,
+    "total": 8,
+    "false_positive": [
+      "wandering-mage-floating",
+      "hill-archer-wrong_pose"
+    ],
+    "false_negative": [],
+    "unanswered": [
+      "human-traveller-clipping"
+    ]
+  },
+  "heldout": {
+    "accuracy": 0.375,
+    "correct": 3,
+    "total": 8,
+    "false_positive": [
+      "armored-knight-floating",
+      "spring-herbalist-doll",
+      "clan-guardian-clipping",
+      "city-courier-wrong_pose"
+    ],
+    "false_negative": [],
+    "unanswered": [
+      "city-courier-intact"
+    ]
+  }
+}

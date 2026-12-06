@@ -44,10 +44,12 @@ def test_offline_ollama_reports_missing_resource_without_score(tmp_path):
     assert "overall" not in result
 
 
-def test_calibrated_checklist_keeps_owner_rating_separate(tmp_path):
+def test_calibrated_checklist_keeps_owner_rating_separate(tmp_path, monkeypatch):
     import json
 
     workspace = Workspace(tmp_path)
+    monkeypatch.setattr("agentos.kit_review.CHECKLIST_RELIABLE", True)
+    monkeypatch.setattr("agentos.kit_review.CHECKLIST_THRESHOLD", 4)
     for _, name in KIT_VIEWS:
         Image.new("RGB", (16, 16), "white").save(tmp_path / name)
     fields = ("face", "hands", "grip", "clothing", "proportions", "pose")
@@ -77,3 +79,33 @@ def test_checklist_rejects_missing_anatomy_and_counts_uncertainty():
     assert checklist_score(KitChecklist.model_validate(scores | {"grip": "no"}), has_grip=True) == 2
     uncertain = dict.fromkeys(keys, "unclear") | {"defects": [], "comment": ""}
     assert checklist_score(KitChecklist.model_validate(uncertain), has_grip=True) == 2
+
+
+def test_retry_uses_schema_and_returns_no_score_on_exhaustion(tmp_path):
+    import json
+
+    from agentos.kit_review import KitChecklist
+    from agentos.router import Router
+
+    work = Workspace(tmp_path)
+    for _, filename in KIT_VIEWS:
+        Image.new("RGB", (8, 8)).save(work.resolve(filename))
+    answers = dict.fromkeys(("face", "hands", "grip", "clothing", "proportions", "pose"), "yes")
+    answers.update(defects=[], comment="видно")
+    replies = iter(["{}", "не JSON", "```json\n" + repr(answers) + "\n```", None, None, None])
+    cfg = Config.model_validate({"roles": {"vision": {"model": "qwen3-vl:4b"}}})
+    def transport(req):
+        if req.url.path.endswith("/tags"):
+            return httpx.Response(200, json={"models": [{"name": "qwen3-vl:4b", "digest": "a1b29c246319"}]})
+        request = json.loads(req.content)
+        assert request["format"] == KitChecklist.model_json_schema() and request["options"]["temperature"] == 0
+        response = next(replies)
+        if response is None:
+            raise httpx.ReadTimeout("timeout", request=req)
+        return httpx.Response(200, json={"message": {"content": response}})
+    with httpx.Client(transport=httpx.MockTransport(transport)) as client:
+        router = Router(cfg, client)
+        result = review_kit(work, {"coverage": []}, router, client, checklist=True)
+        assert result["overall"] == 5 and result["attempts"] == 3
+        result = review_kit(work, {"coverage": []}, router, client, checklist=True)
+        assert result["status"] == "unavailable" and result["attempts"] == 3 and "overall" not in result

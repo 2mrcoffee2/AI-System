@@ -188,9 +188,15 @@ class Router:
         tools: list[dict] | None = None,
         max_retries: int = 2,
         keep_alive: int | str | None = None,
+        temperature: float | None = None,
+        timeout_s: float | None = None,
+        recover_json=None,
     ) -> ChatResult:
         """Один вызов модели роли. Со `schema` вернёт результат с заполненным `.parsed`."""
         rc = self.role(role)
+        overrides = {k: v for k, v in (("temperature", temperature), ("timeout_s", timeout_s)) if v is not None}
+        if overrides:
+            rc = rc.model_copy(update=overrides)
         msgs = list(messages)
         last_error = ""
         for _ in range(max_retries + 1):
@@ -201,7 +207,8 @@ class Router:
                 if res.done_reason == "length":
                     last_error = "достигнут лимит вывода"
                     continue
-                res.parsed = schema.model_validate_json(res.content)
+                res.parsed = (schema.model_validate(recover_json(res.content)) if recover_json
+                              else schema.model_validate_json(res.content))
                 return res
             except ValidationError as e:
                 issues = e.errors(include_input=False)

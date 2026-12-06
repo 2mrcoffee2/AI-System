@@ -1,0 +1,10 @@
+{
+  "calibration": [
+    ["forest-druid", "own", "doll"], ["human-traveller", "male", "clipping"],
+    ["wandering-mage", "own", "floating"], ["hill-archer", "own", "wrong_pose"]
+  ],
+  "heldout": [
+    ["armored-knight", "own", "floating"], ["spring-herbalist", "female", "doll"],
+    ["clan-guardian", "own", "clipping"], ["city-courier", "own", "wrong_pose"]
+  ]
+}
