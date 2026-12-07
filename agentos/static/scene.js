@@ -890,13 +890,15 @@ function renderChecks() {
   const unity = result?.asset?.unity_readiness;
   if (unity) row(unity.passed ? "ok" : "warn", "Unity-готовность",
     unity.passed ? "Пройдено для GLB и FBX" : unity.reasons.join(" · "));
-  if (kitReview?.checklist) row("idle", "Визуальный критик", kitReview.overall + "/5 · " +
+  if (kitReview?.checklist) row("idle", "Визуальный критик (по мнению vision-модели, не влияет на выбор лучшего)",
+    kitReview.overall + "/5 · " +
     (kitReview.reliability === "calibrated" ? "порог " + kitReview.threshold + "/5" : "ненадёжный") + " · " +
     Object.entries(kitReview.checklist).map(([key,value]) => ({face:"лицо",hands:"кисти",grip:"хват",clothing:"одежда",
       proportions:"пропорции",pose:"поза"}[key] + " " + ({yes:"да",no:"нет",unclear:"неясно"}[value]))).join(" · ")
     + (kitReview.defects.length ? " · " + kitReview.defects.join(" · ") : ""));
   else
-  if (kitReview) row(kitReview.status === "assessed" ? "ok" : "idle", "Визуальная проверка (vision)",
+  if (kitReview) row(kitReview.status === "assessed" ? "ok" : "idle",
+    "Визуальная проверка (по мнению vision-модели, не влияет на выбор лучшего)",
     kitReview.status === "assessed" ? kitReview.overall + "/5 · признаки " + kitReview.features + "/5 · анатомия " + kitReview.anatomy +
       "/5 · силуэт " + kitReview.silhouette + "/5 · " + kitReview.comment +
       (kitReview.defects.length ? " · " + kitReview.defects.join(" · ") : "") :

@@ -153,6 +153,14 @@ def review_kit(work, report, router, client, *, checklist=False):
 
 
 def rank_kit(report):
+    """`total` — только измеримые проверки (покрытие + анатомия/геометрия).
+
+    Оценка vision-критика (qwen3-vl) ненадёжна (см. CHECKLIST_RELIABLE,
+    калибровку в docs/CRITIC_CALIBRATION.md) и не должна решать выбор
+    лучшего варианта из N. Она возвращается отдельно в `vision` как
+    справочная ("по мнению vision-модели"), не суммируется в `total` и не
+    участвует в сортировке по best-of-N (agentos/panel_media.py:scene_variants).
+    """
     rows = report["coverage"]
     covered = sum({"built": 1, "approximated": .5, "missing": 0}[row["status"]] for row in rows)
     coverage = covered / len(rows) if rows else 1
@@ -166,8 +174,6 @@ def rank_kit(report):
                           and not item["self_crossings"] for item in report["clothing"]))
     anatomy = sum(checks) / len(checks)
     vision = report["kit_review"].get("overall")
-    review = report["kit_review"]
-    visual_weight = 4 if review.get("reliability") == "unreliable" else 8
-    total = 30 * coverage + 30 * anatomy + (visual_weight * vision if vision is not None else 0)
+    total = 50 * coverage + 50 * anatomy
     return {"total": round(total, 2), "coverage": round(coverage, 3), "anatomy": round(anatomy, 3),
-            "vision": vision}
+            "vision": vision, "vision_label": "по мнению vision-модели, не влияет на total"}

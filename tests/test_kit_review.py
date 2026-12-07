@@ -27,7 +27,10 @@ def test_reviews_six_views_and_ranks(tmp_path):
         review = review_kit(workspace, report, router, client)
     assert review["status"] == "assessed" and review["overall"] == 4
     rank = rank_kit(report | {"kit_review": review})
-    assert rank["total"] == 92 and rank["vision"] == 4
+    assert rank["total"] == 100 and rank["vision"] == 4
+    # Оценка критика справочная — не должна влиять на total (best-of-N).
+    low_vision = rank_kit(report | {"kit_review": review | {"overall": 1}})
+    assert low_vision["total"] == rank["total"]
     router.cfg.roles.clear()
     assert review_kit(workspace, report, router, None) == {"status": "not_configured"}
 
