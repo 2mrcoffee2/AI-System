@@ -79,8 +79,8 @@ def skeleton_layout(body, pose):
             ("elbow", .145, .035, .039, "shoulder"),
             ("forearm", .212, .036, .040, "elbow"),
             ("wrist", .279, .022, .024, "forearm"),
-            ("palm", .315, .033, .024, "wrist"),
-            ("fingers", .359, .021, .015, "palm"),
+            ("palm", .305, .026, .022, "wrist"),
+            ("fingers", .322, .019, .015, "palm"),
         ):
             distance = length * limb * (.82 if chibi else 1)
             sided(name, sx + distance * math.cos(arm_angle), -.012, shoulder - .025 - distance * math.sin(arm_angle),

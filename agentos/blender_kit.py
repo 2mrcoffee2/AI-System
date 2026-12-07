@@ -97,54 +97,68 @@ def count_digits(parts, points, meshes):
 
 
 def hands(parts, rig, body):
-    """Сегменты кисти и опциональные цепочки костей пальцев."""
+    """Сегменты кисти: читаемые пальцы с суставом и отведённым большим пальцем."""
     skin = parts.material(body["skin"], "leather", "skin")
     articulated = body["style"] == "mid"
     import_source = parts.sheet.get("cc0_preset")
     if import_source:
         return {side: count_digits(parts, [parts.marks[f"digit{i}{side}"] for i in range(1, 6)],
                                    [parts.body]) for side in ("L", "R")}
-    segments = []
     held = {row["id"] for row in parts.sheet["accessories"]}
     right = bool({"sword", "staff"} & held)
     left = "bow" in held or (parts.sheet.get("bag") or {}).get("id") == "hand_bag"
+    # Каждая запись: сторона, имя, начало пальца (ближе к середине ладони,
+    # а не к уже заострённому концу кисти), прямое направление и угол сгиба
+    # сустава (° на дистальный сегмент), чтобы палец не был идеально прямым.
+    digits_layout = []
     for side in ("L", "R"):
         palm, tip = (parts.marks[key + side] for key in ("palm", "fingers"))
         axis = (tip - palm).normalized()
         spread = Vector((0, 1, 0))
-        for index, (name, length) in enumerate((("Index", .025), ("Middle", .032),
-                                                ("Ring", .028), ("Little", .021))):
-            start = tip - axis * parts.h * .008 + spread * (index - 1.5) * parts.h * .015
-            curl = -spread * parts.h * .007 if (right if side == "R" else left) else Vector((0, 0, 0))
-            segments.append((side, name, start, axis * (length + .012) * parts.h + curl))
-        segments.append((side, "Thumb", palm - spread * parts.h * .013,
-                         (axis * .018 - spread * .037) * parts.h))
+        curl_dir = axis.cross(spread).normalized()
+        base = palm.lerp(tip, .45)
+        curling = right if side == "R" else left
+        for index, (name, length) in enumerate((("Index", .066), ("Middle", .076),
+                                                ("Ring", .070), ("Little", .056))):
+            start = base + spread * (index - 1.5) * parts.h * .025
+            bend = math.radians(45 if curling else 20)
+            digits_layout.append((side, name, start, axis, curl_dir, length * parts.h, bend, .0062))
+        thumb_base = base + spread * (-2.1) * parts.h * .025
+        thumb_axis = (axis * .62 - spread * .78).normalized()
+        thumb_curl = thumb_axis.cross(spread).normalized()
+        digits_layout.append((side, "Thumb", thumb_base, thumb_axis, thumb_curl,
+                              .060 * parts.h, math.radians(40 if curling else 15), .0074))
     use_rig = articulated and body.get("finger_rig")
-    phalanges = ("Proximal", "Intermediate", "Distal")
+    phalanges = ("Proximal", "Distal") if articulated else ("Digit",)
     if use_rig:
         bpy.context.view_layer.objects.active = rig
         rig.select_set(True)
         bpy.ops.object.mode_set(mode="EDIT")
-        for side, name, start, vector in segments:
+        for side, name, start, axis, curl_dir, length, bend, _radius in digits_layout:
             parent = rig.data.edit_bones["Hand." + side]
-            for i, phalanx in enumerate(phalanges):
+            point, direction = start, axis
+            for phalanx in phalanges:
+                step = direction * (length / len(phalanges))
                 bone = rig.data.edit_bones.new(f"{name}.{phalanx}.{side}")
-                bone.head = start + vector * i / 3
-                bone.tail = start + vector * (i + 1) / 3
+                bone.head, bone.tail = point, point + step
                 bone.parent = parent
-                parent = bone
+                parent, point = bone, point + step
+                direction = (direction * math.cos(bend) + curl_dir * math.sin(bend)).normalized()
         bpy.ops.object.mode_set(mode="OBJECT")
     points = {"L": {}, "R": {}}
     digits = {"L": [parts.body], "R": [parts.body]}
-    for side, name, start, vector in segments:
-        points[side][name] = start + .83 * vector
-        for i, phalanx in enumerate(phalanges if articulated else ("Thumb",)):
-            count = 3 if articulated else 1
-            root = start + vector * i / count
-            tail = start + vector * (i + 1) / count
-            radius = parts.h * (.007 if name == "Thumb" else .0057)
+    for side, name, start, axis, curl_dir, length, bend, radius in digits_layout:
+        point, direction = start, axis
+        for phalanx in phalanges:
+            step = direction * (length / len(phalanges))
+            tail = point + step
             bone = f"{name}.{phalanx}.{side}" if use_rig else "Hand." + side
-            digits[side].append(parts.beam("Палец " + name, root, tail, (radius, radius*.87), skin, bone, 5))
+            segment_radius = parts.h * radius
+            digits[side].append(parts.beam("Палец " + name, point, tail,
+                                           (segment_radius, segment_radius * .82), skin, bone, 6))
+            points[side][name] = tail
+            direction = (direction * math.cos(bend) + curl_dir * math.sin(bend)).normalized()
+            point = tail
     bpy.context.view_layer.update()
     return {side: count_digits(parts, [points[side][n] for n in ("Thumb", "Index", "Middle", "Ring", "Little")],
                                digits[side]) for side in ("L", "R")}

@@ -45,7 +45,7 @@ def test_kit_optional_digit_chains_export_and_bend(tmp_path):
     _, report = render_kit(tmp_path, SandboxCfg(), lambda *_: None, data)
     assert report["body"]["anatomy"]["fingers"] == {"L": 5, "R": 5}
     assert all(report["body"]["anatomy"]["face"].values())
-    assert report["roundtrip"]["bones"] == 51 and report["roundtrip"]["animated"]
+    assert report["roundtrip"]["bones"] == 41 and report["roundtrip"]["animated"]
     assert report["validity"]["status"] == "passed", report["validity"]
 
 
