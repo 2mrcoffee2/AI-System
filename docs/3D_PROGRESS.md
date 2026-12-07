@@ -211,3 +211,19 @@ R11.4. Четыре клипа прошли повторный импорт GLB/
 (индекс был подготовлен, но коммит не сделан) и несохранённый вывод первого
 прогона тестов «318 ошибок git show HEAD» из-за несуществующего на тот момент
 коммита — после коммита 8e523c9 полный набор дал 2389 passed.
+
+## C1.1 · проверка в чистом клоне (Сессия 1)
+
+Клон sprint-3d-2 на d1f842b в /tmp, свежий venv, pip install -e .[dev].
+
+| Проверка | Результат |
+|---|---|
+| ruff check . | All checks passed |
+| pytest -q -m 'not live and not docker' | 2390 passed, 1 deselected, 110,56 с |
+| pytest integration_tests -m docker | 99 passed, 2 skipped, 833,45 с (0:13:53) |
+| pytest -q -m security | 158 passed, 2233 deselected, 14,79 с |
+| scripts/check_state.py | код возврата 0 |
+
+Первый прогон до правки режима файла дал 2 провала (исполняемый бит у нового
+теста integration_tests/test_character_face_expression.py) — исправлено
+коммитом d1f842b, повторный прогон чистый. [Журналы](../runs/3d-run11/verification).
