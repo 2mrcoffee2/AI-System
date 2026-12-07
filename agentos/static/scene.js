@@ -416,7 +416,7 @@ function renderViewer(reloadModel = false) {
       onclick:() => download('model.glb')}),
     ...(files.includes('model.fbx') ? [el('button', {type:'button', class:'btn btn-outline', text:'Скачать FBX',
       onclick:() => download('model.fbx')})] : []),
-    ...["lod1.glb","lod2.glb","lod1.fbx","lod2.fbx"].filter(name => files.includes(name)).map(name =>
+    ...["game.glb","game.fbx","lod1.glb","lod2.glb","lod1.fbx","lod2.fbx"].filter(name => files.includes(name)).map(name =>
       el("button", {type:"button", class:"btn btn-outline", text:name.toUpperCase(), onclick:() => download(name)})),
     ...[['front.png','Вид спереди'], ['side.png','Вид сбоку'], ['back.png','Вид сзади'], ['pose.png','Поза'], ['scene-reference.png','Референс']].filter(([name]) => files.includes(name))
       .map(([name, label]) => el('button', {type:'button', class:'btn btn-outline', text:label,

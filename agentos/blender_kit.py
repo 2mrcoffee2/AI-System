@@ -284,9 +284,8 @@ def build_character(sheet, generated=()):
     orient((1.15, -2.45, .58))
     scene.camera.data.ortho_scale = body.dimensions.length * 1.06
     meshes = [body]
-    if not sheet.get("creature"):
-        if sheet["body"]["style"] == "mid":
-            meshes = export_slots(body, slot_names)
+    if not sheet.get("creature") and sheet["body"]["style"] == "mid":
+        meshes = export_slots(body, slot_names)
     materials = sorted({mat.name for obj in meshes for mat in obj.data.materials})
     joint_height = None if sheet.get("creature") else (
         rig.data.bones["Head"].head_local.z - rig.data.bones["Foot.L"].head_local.z)

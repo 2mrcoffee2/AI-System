@@ -55,6 +55,7 @@ def test_oak_export(tmp_path):
                         "rounded foliage clusters", [], None, lambda *a: None, preset="unreal")
     ws, report = render_prop(tmp_path, SandboxCfg(), lambda *a: None, data)
     assert report["validity"]["status"] == "passed", report["validity"]
+    assert all(report["game_import"][fmt]["passed"] for fmt in ("glb", "fbx"))
     assert report["export"]["fbx_up"] == "Z"
     assert {row["id"] for row in report["coverage"] if row["status"] == "built"} == {"trunk", "roots", "canopy"}
     assert all(ws.resolve(name).stat().st_size for name in PROP_FILES)

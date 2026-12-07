@@ -28,6 +28,7 @@ PROP_FILES = (
     "lod2.glb",
     "lod1.fbx",
     "lod2.fbx",
+    "game.glb", "game.fbx", "detail-upper.png", "detail-lower.png",
 )
 
 
@@ -101,7 +102,7 @@ def prepare_prop(
 def render_prop(work, sandbox, stage, data):
     ws = Workspace(work)
     source = Path(__file__).parent
-    for name in ("blender_asset.py", "prop_geometry.py"):
+    for name in ("blender_asset.py", "prop_geometry.py", "blender_kit_style.py", "blender_prop_import.py"):
         with ws.open_file(name, "w") as stream:
             stream.write((source / name).read_text(encoding="utf-8"))
     with ws.open_file("spec.json", "w") as stream:

@@ -212,6 +212,16 @@ class Prop:
             )
 
     def rock(self):
+        shape = self.spec.get("rock_shape", "cluster")
+        if shape == "spire":
+            self.loft("spire", [((0, 0, 0), .46), ((.06, 0, .6), .35), ((.12, 0, 1.1), .06)],
+                      STONE, rugged=.13)
+            return
+        if shape == "slab":
+            for i, radius in enumerate((.62, .51, .43)):
+                self.loft("strata", [((i*.04, 0, .12*i), radius), ((i*.04, 0, .12*i+.14), radius*.94)],
+                          (STONE, "#666B81", "#A5A2AF")[i], rugged=.08)
+            return
         self.blob("base_flat", (0, 0, 0.27), (0.73, 0.55, 0.56), STONE, flat=True)
         self.blob(
             "strata", (0.29, -0.14, 0.24), (0.43, 0.39, 0.31), "#666B81", flat=True
@@ -504,6 +514,53 @@ class Prop:
                 4,
                 axis=(1, 0, 0),
             )
+
+    def bow(self):
+        rings = [((x, 0, z), r) for x, z, r in
+                 ((.10, 0, .013), (.16, .1, .018), (.12, .28, .023), (0, .5, .034),
+                  (.12, .72, .023), (.16, .9, .018), (.10, 1., .013))]
+        self.loft("limb", rings, WOOD)
+        self.rod("string", (.1, 0, .009), (.1, 0, .991), .004, "#BCA380")
+
+    def dagger(self):
+        self.loft("blade", [((0, 0, .35), .12), ((0, 0, .58), .11), ((0, 0, .92), .008)], METAL, 4)
+        self.rod("grip", (0, 0, 0), (0, 0, .35), .06, WOOD)
+        self.box("guard", (0, 0, .34), (.32, .1, .055), METAL)
+
+    def torch(self):
+        self.rod("handle", (0, 0, 0), (0, 0, .76), .055, WOOD, end=.09)
+        self.loft("flame", [((0, 0, .72), .10), ((0, 0, .86), .14), ((.05, 0, 1.15), .012)], "#E49038")
+
+    def bed(self):
+        self.box("frame", (0, 0, .22), (1, 2, .24), WOOD)
+        self.box("quilt", (0, -.14, .37), (.95, 1.65, .14), "#54758E")
+        self.blob("pillow", (0, .68, .43), (.39, .22, .11), "#CEC7B0")
+
+    def shelf(self):
+        for x in (-.46, .46):
+            self.box("upright", (x, 0, .7), (.08, .35, 1.4), WOOD)
+        for z in (.12, .55, .98, 1.38):
+            self.box("shelf", (0, 0, z), (.92, .34, .055), "#A47852")
+
+    def stump(self):
+        self.loft("stump", [((0, 0, 0), .53), ((0, 0, .22), .37), ((.03, 0, .65), .32)], WOOD, rugged=.08)
+        self.rod("rings", (.03, 0, .64), (.03, 0, .67), .29, "#BB9466")
+
+    def tower(self):
+        self.loft("walls", [((0, 0, 0), .68), ((0, 0, 1.75), .52), ((0, 0, 1.88), .65)], STONE)
+        for i in range(8):
+            angle = i * math.tau / 8
+            self.box("merlon", (.53*math.cos(angle), .53*math.sin(angle), 1.97), (.22, .22, .23), STONE)
+        self.box("door", (0, -.57, .32), (.3, .12, .64), WOOD)
+
+    def gate(self):
+        for x in (-.7, .7):
+            self.rod("post", (x, 0, 0), (x, 0, 1.5), .13, WOOD)
+        for i in range(8):
+            x = (i-3.5)*.15
+            self.box("plank", (x, 0, .61), (.14, .10, 1.22-.10*abs(x)), "#A27855")
+        for z in (.25, .91):
+            self.box("strap", (0, -.07, z), (1.19, .04, .075), METAL)
 
     def cart(self):
         self.box("bed", (0, 0, 0.54), (1.39, 0.89, 0.12), WOOD)

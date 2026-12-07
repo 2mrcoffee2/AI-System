@@ -9,6 +9,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from .scene_coverage import affirmed
 
 PROP_WORDS = {
+    "bow": r"\bbows?\b|\bлук\w*", "dagger": r"\bdaggers?\b|кинжал",
+    "torch": r"\btorch(?:es)?\b|факел", "bed": r"\bbeds?\b|кроват",
+    "shelf": r"\b(?:shelf|shelves)\b|полк[аиу]", "stump": r"\bstumps?\b|пень|пн[яи]",
+    "tower": r"\btowers?\b|башн", "gate": r"\bgates?\b|ворота",
     "tree": r"\b(?:trees?|oaks?|pine tree|birch)\b|дерев(?!янн)|дуб|сосн|бер[её]з",
     "bush": r"\b(?:bush(?:es)?|shrub)s?\b|куст\w*",
     "rock": r"\b(?:rock|boulder)s?\b|скал|камень|камн|валун",
@@ -22,7 +26,7 @@ PROP_WORDS = {
     "shield": r"\bshields?\b|\bщит\w*",
     "staff": r"\b(?:staff|stave)\b|посох",
     "potion": r"\bpotions?\b|зель[ея]|флакон",
-    "lantern": r"\blanterns?\b|фонар[ьи]",
+    "lantern": r"\b(?:lantern|lamp)s?\b|фонар[ьи]|ламп",
     "table": r"\btables?\b|\bстол(?:а|ом|ы)?\b",
     "chair": r"\bchairs?\b|стул",
     "stool": r"\bstools?\b|табурет",
@@ -34,6 +38,7 @@ PROP_WORDS = {
     "cart": r"\b(?:cart|wagon)s?\b|телег|тележк",
 }
 PropKind = Literal[
+    "bow", "dagger", "torch", "bed", "shelf", "stump", "tower", "gate",
     "tree",
     "bush",
     "rock",
@@ -71,6 +76,7 @@ class PropParameters(BaseModel):
     count: int = Field(default=1, ge=1, le=8)
     seed: int = Field(default=0, ge=0, le=2**32 - 1)
     style: Literal["low", "mid"] = "low"
+    rock_shape: Literal["cluster", "spire", "slab"] = "cluster"
     variant: Literal["oak", "pine", "birch"] = "oak"
 
 
@@ -80,6 +86,9 @@ class PropSheet(PropParameters):
 
 
 SIZES = {
+    "bow": (.38, .06, 1.35), "dagger": (.13, .035, .39), "torch": (.15, .15, .8),
+    "bed": (1., 2., .5), "shelf": (1., .35, 1.4), "stump": (.8, .75, .62),
+    "tower": (3.4, 3.4, 6.), "gate": (2.6, .4, 1.75),
     "tree": (4, 4, 5),
     "bush": (1.4, 1.1, 0.8),
     "rock": (1.25, 0.97, 0.65),
@@ -139,6 +148,8 @@ def rule_parameters(kind, prompt, dimensions_mm=None):
         count=int(match[1]) if match else 1,
         seed=int.from_bytes(hashlib.sha256(prompt.encode()).digest()[:4], "big"),
         style="mid" if re.search(r"mid[- ]poly|среднеполигон", text) else "low",
+        rock_shape="spire" if re.search(r"spire|пик|шпиль", text) else
+                  "slab" if re.search(r"slab|плит", text) else "cluster",
         variant="pine"
         if re.search(r"\bpine\b|сосн", text)
         else "birch"

@@ -126,11 +126,25 @@ def decimate(obj, n, ratio):
     modifier.ratio = ratio
     modifier.use_collapse_triangulate = True
     bpy.ops.object.modifier_apply(modifier=modifier.name)
+    if n != 1:
+        return clone
+    # После схлопывания тонкой детали Blender иногда оставляет две наложенные грани.
+    # Такие оболочки имеют нулевой объём и теряют одну сторону при экспорте.
+    bm = bmesh.new()
+    bm.from_mesh(clone.data)
+    flat = [v for v in bm.verts if len(v.link_faces) <= 2]
+    if flat:
+        bmesh.ops.delete(bm, geom=flat, context="VERTS")
+        bm.to_mesh(clone.data)
+    bm.free()
     return clone
 
 
-def export(obj, name, preset):
+def export(obj, name, preset, extras=()):
     select(obj)
+    for extra in extras:
+        extra.hide_set(False)
+        extra.select_set(True)
     forward, up, scale = FBX[preset]
     bpy.ops.export_scene.gltf(
         filepath=str(WORK / (name + ".glb")),
@@ -149,6 +163,7 @@ def export(obj, name, preset):
         apply_unit_scale=True,
         apply_scale_options="FBX_SCALE_UNITS",
         bake_anim=False,
+        path_mode="COPY", embed_textures=True,
     )
 
 
@@ -161,6 +176,11 @@ def build():
     scene.unit_settings.system = "METRIC"
     obj, parts = prepare(spec, data.get("vary_palette", False))
     lods = [obj, decimate(obj, 1, 0.5), decimate(obj, 2, 0.25)]
+    from blender_kit_style import palette
+
+    for model in lods:
+        palette(model.data)
+        model.data.materials[0] = obj.data.materials[0]
     rows = []
     for model, filename, ratio in zip(
         lods, ("model", "lod1", "lod2"), (1, 0.5, 0.25), strict=True
@@ -172,6 +192,7 @@ def build():
             model.hide_set(True)
     select(obj)
     orient = camera(scene, obj)
+    scene.display.shading.color_type = "TEXTURE"
     scene.world.color = (0.78, 0.78, 0.78)
     for filename, direction in (
         ("preview.png", (1.15, -2.45, 0.94)),
@@ -182,6 +203,22 @@ def build():
         orient(direction)
         render(scene, filename)
     orient((1.15, -2.45, 0.94))
+    for filename, fraction in (("detail-upper.png", .72), ("detail-lower.png", .27)):
+        orient((.7, -2., .3))
+        scene.camera.location.z += (fraction-.5)*spec["height_m"]
+        scene.camera.data.ortho_scale = max(size(obj))*.65
+        render(scene, filename)
+    orient((1.15, -2.45, .94))
+    scene.camera.data.ortho_scale = obj.dimensions.length*1.06
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, spec["height_m"]/2))
+    collider = bpy.context.object
+    collider.name = "UCX_" + spec["kind"]
+    collider.dimensions = size(obj)
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    export(obj, "game", spec["preset"], (lods[1], collider))
+    collider.hide_render = True
+    collider.hide_set(True)
+    lods[1].hide_set(True)
     bpy.ops.wm.save_as_mainfile(filepath=str(WORK / "model.blend"), compress=True)
     base = rows[0]
     before = set(scene.objects)
@@ -232,6 +269,11 @@ def build():
             },
         }
     )
+    from blender_prop_import import audit
+
+    result["game_import"] = audit()
+    checks["game_import"] = all(row["passed"] for row in result["game_import"].values())
+    result["validity"]["status"] = "passed" if all(checks.values()) else "failed"
     (WORK / "scene-report.json").write_text(json.dumps(result, ensure_ascii=False))
 
 

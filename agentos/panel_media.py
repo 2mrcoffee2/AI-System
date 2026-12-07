@@ -109,6 +109,8 @@ ARTIFACT_TYPES = {
     "model.glb": "model/gltf-binary", "model.blend": "application/octet-stream",
     "model.fbx": "application/octet-stream", "back.png": "image/png",
     "left.png": "image/png", "face.png": "image/png", "hands.png": "image/png",
+    "game.glb": "model/gltf-binary", "game.fbx": "application/octet-stream",
+    "detail-upper.png": "image/png", "detail-lower.png": "image/png",
     "lod1.glb": "model/gltf-binary", "lod2.glb": "model/gltf-binary",
     "lod1.fbx": "application/octet-stream", "lod2.fbx": "application/octet-stream",
     "front.png": "image/png", "side.png": "image/png", "pose.png": "image/png", "scene-reference.png": "image/png",
