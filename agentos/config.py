@@ -10,6 +10,7 @@ import yaml
 from pydantic import BaseModel, Field, StrictInt, ValidationError, model_validator
 
 from .neural_config import Neural3DCfg
+from .resources import REPO_ROOT
 
 
 class OllamaCfg(BaseModel):
@@ -308,7 +309,7 @@ def find_config(explicit: str | os.PathLike | None = None) -> Path:
     if os.environ.get("AGENTOS_CONFIG"):
         candidates.append(Path(os.environ["AGENTOS_CONFIG"]))
     candidates.append(Path.cwd() / "config.yaml")
-    candidates.append(Path(__file__).resolve().parent.parent / "config.yaml")
+    candidates.append(REPO_ROOT / "config.yaml")
     for c in candidates:
         if c.is_file():
             return c

@@ -5,9 +5,9 @@ import json
 import math
 import re
 from datetime import UTC, datetime
-from pathlib import Path
 from uuid import uuid4
 
+from .resources import read_script, repo_file
 from .scene_tools import ASSET_IMAGE
 from .tools.base import ToolError
 from .tools.sandbox import DockerExecutor
@@ -16,7 +16,7 @@ from .tools.workspace import Workspace
 SLOTS = {"head": ("brow", "Head"), "back": ("chest", "Chest"), "hand": ("palmL", "Hand.L")}
 OPERATIONS = {"box": 6, "oval": 6, "bevel": 1, "mirror": 0, "array": 4,
               "subdivide": 1, "displace": 1}
-LIBRARY = Path(__file__).resolve().parents[1] / "assets" / "kit" / "parts" / "generated"
+LIBRARY = repo_file("assets", "kit", "parts", "generated")
 SLOT_RADII = {"head": .13, "back": .23, "hand": .12}
 
 
@@ -68,7 +68,7 @@ def generate_candidate(root, project_id, prompt, slot, source, model, date, sand
         json.dump({"recipe": recipe, "radius": SLOT_RADII[slot]}, stream)
     for name in ("blender_forge.py", "blender_asset.py"):
         with ws.open_file(name, "w") as stream:
-            stream.write(Path(__file__).with_name(name).read_text(encoding="utf-8"))
+            stream.write(read_script(name))
     executor = DockerExecutor(ws, ASSET_IMAGE, sandbox.memory, sandbox.cpus, False)
     run = executor.run("blender --background --factory-startup --threads 2 --python-exit-code 1 "
                        "--python /work/blender_forge.py", 80)

@@ -2,8 +2,8 @@
 
 import hashlib
 import os
-from pathlib import Path
 
+from .resources import repo_file
 from .tools.base import ToolError
 from .tools.workspace import Workspace
 
@@ -43,7 +43,7 @@ def body_origin(preset):
     if not preset:
         return {"type": "own", "source": "AgentOS", "license": "Собственная работа проекта",
                 "version": "CharacterSheet v2", "attribution": None}
-    attribution = Path(__file__).resolve().parents[1] / "licenses" / "ATTRIBUTION.md"
+    attribution = repo_file("licenses", "ATTRIBUTION.md")
     return {"type": "makehuman", "source": "MakeHuman Community", "license": "CC0 1.0",
             "version": REVISION, "preset": preset, "attribution": "licenses/ATTRIBUTION.md" if attribution.is_file() else None}
 

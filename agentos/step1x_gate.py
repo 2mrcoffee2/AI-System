@@ -12,6 +12,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from .licenses import violation
+from .resources import repo_file
 from .tools.base import ToolError
 from .tools.workspace import Workspace
 
@@ -19,7 +20,7 @@ WEIGHTS_REVISION = "bf7084495b3a72222f36549b7942948aa4d9daa7"
 WEIGHTS_COMPONENT = "Step1X-3D Geometry 1300m weights"
 CODE_COMPONENT = "Step1X-3D code"
 GEOMETRY_DIR = "Step1X-3D-Geometry-1300m"
-GATE_PATH = Path(__file__).resolve().parents[1] / "docs" / "NEURAL_LICENSE_GATE.md"
+GATE_PATH = repo_file("docs", "NEURAL_LICENSE_GATE.md")
 WEIGHT_FILES = {
     "model_index.json": (670, "d5ab48389b3079791b79b28989c6681d5a4ed085"),
     "scheduler/scheduler_config.json": (414, "c050b0603691e1e6151ea3c445317b2f05fa0ef4"),

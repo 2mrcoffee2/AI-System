@@ -11,6 +11,8 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
+from .resources import repo_file
+
 PERMISSIVE = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MPL-2.0",
               "CC0-1.0", "Unlicense", "PSF-2.0", "Python-2.0"}
 Profile = Literal["commercial", "personal"]
@@ -37,7 +39,7 @@ class Registry(BaseModel):
 
 
 def registry_path() -> Path:
-    checkout = Path(__file__).resolve().parents[1] / "licenses" / "registry.yaml"
+    checkout = repo_file("licenses", "registry.yaml")
     return checkout if checkout.is_file() else Path(sysconfig.get_path("data")) / "share/agentos/licenses/registry.yaml"
 
 
