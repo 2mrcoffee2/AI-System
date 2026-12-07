@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from agentos.project_sync import ProjectSync, sync_profile, unity_allowed
+from agentos.projects.project_sync import ProjectSync, sync_profile, unity_allowed
 
 
 def make_unity(root: Path) -> Path:

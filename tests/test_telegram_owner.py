@@ -6,11 +6,11 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from agentos.config import Config, TelegramCfg
-from agentos.connectors import TelegramTransport
-from agentos.outbox import Outbox
-from agentos.panel import PanelWorker
-from agentos.telegram_bot import TelegramBot, resolve_recipient
+from agentos.core.config import Config, TelegramCfg
+from agentos.integrations.connectors import TelegramTransport
+from agentos.integrations.outbox import Outbox
+from agentos.integrations.telegram_bot import TelegramBot, resolve_recipient
+from agentos.panel.panel import PanelWorker
 from tests.telegram_mock import MockBotAPI
 
 

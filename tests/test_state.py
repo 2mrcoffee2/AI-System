@@ -1,6 +1,6 @@
 import pytest
 
-from agentos.state import SCHEMA_VERSION, Store
+from agentos.core.state import SCHEMA_VERSION, Store
 
 
 def test_recovery_preserves_unknown_action(tmp_path):
@@ -65,7 +65,7 @@ def test_migration_preserves_old_task(tmp_path, old_version):
 
 
 def test_newer_schema_is_not_silently_downgraded(tmp_path):
-    from agentos.state import SCHEMA_VERSION
+    from agentos.core.state import SCHEMA_VERSION
     path = tmp_path / "future.sqlite"
     store = Store(path)
     task = store.create("future data")
@@ -124,7 +124,7 @@ def test_parallel_migrations_preserve_old_task(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
-    from agentos.state import SCHEMA_VERSION
+    from agentos.core.state import SCHEMA_VERSION
 
     path = tmp_path / "old.sqlite"
     with sqlite3.connect(path) as db:
@@ -153,7 +153,7 @@ def test_running_owner_cannot_be_stolen(tmp_path, monkeypatch):
     other_pid = os.getpid() + 100
     with store.connection() as db:
         db.execute("UPDATE tasks SET owner_pid=?,owner_start=? WHERE id=?", (other_pid, "active", task))
-    monkeypatch.setattr("agentos.state._owner_alive", lambda pid, start: pid == other_pid and start == "active")
+    monkeypatch.setattr("agentos.core.state._owner_alive", lambda pid, start: pid == other_pid and start == "active")
     with pytest.raises(RuntimeError, match="другому работающему"):
         store.transition(task, "running")
     assert store.task(task)["owner_pid"] == other_pid

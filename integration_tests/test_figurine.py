@@ -4,9 +4,13 @@ from shutil import copyfile
 
 import pytest
 
-from agentos.character_kit import prepare_kit, render_kit
-from agentos.config import PrintCfg, SandboxCfg
-from agentos.figurine import FIGURINE_FILES, FigurineSettings, prepare_figurine
+from agentos.core.config import PrintCfg, SandboxCfg
+from agentos.studios.scene.character_kit import prepare_kit, render_kit
+from agentos.studios.scene.figurine import (
+    FIGURINE_FILES,
+    FigurineSettings,
+    prepare_figurine,
+)
 
 pytestmark = pytest.mark.docker
 

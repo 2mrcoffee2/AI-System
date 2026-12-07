@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from agentos import stacks, unity
+from agentos.core import stacks, unity
 from agentos.tools import DockerExecutor, Workspace
 
 pytestmark = pytest.mark.docker

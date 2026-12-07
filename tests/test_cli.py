@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 from agentos.cli import cmd_run_report
-from agentos.state import Store
+from agentos.core.state import Store
 
 
 def test_run_report_shows_tokens(tmp_path, monkeypatch, capsys):

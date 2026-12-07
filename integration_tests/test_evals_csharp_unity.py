@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentos.evals import eval_executor, load_eval_task, validate_reference
+from agentos.agent.evals import eval_executor, load_eval_task, validate_reference
 
 pytestmark = pytest.mark.docker
 ROOT = Path(__file__).parents[1] / "evals"

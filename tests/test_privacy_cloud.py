@@ -3,10 +3,10 @@ import json
 import httpx
 import pytest
 
-from agentos.cloud import CloudBlocked, ask_cloud
-from agentos.config import load_config
-from agentos.privacy import scan
-from agentos.project import PROJECT_FILE, load_project
+from agentos.core.config import load_config
+from agentos.core.privacy import scan
+from agentos.integrations.cloud import CloudBlocked, ask_cloud
+from agentos.projects.project import PROJECT_FILE, load_project
 
 
 # ---------- privacy ----------

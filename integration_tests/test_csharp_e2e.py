@@ -4,10 +4,10 @@ import subprocess
 
 import pytest
 
-from agentos import dotnet
-from agentos.config import Config
-from agentos.engine import TaskService
-from agentos.router import ChatResult
+from agentos.agent.engine import TaskService
+from agentos.core import dotnet
+from agentos.core.config import Config
+from agentos.core.router import ChatResult
 
 pytestmark = pytest.mark.docker
 

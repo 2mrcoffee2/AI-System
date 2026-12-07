@@ -1,13 +1,13 @@
 # VIDEO-1 · CPU-сборщик вертикального MP4
 
-В WSL/Linux вызовите `agentos.video_assembler.assemble_video` из Python. Корень должен быть существующей рабочей папкой задачи, выбранной вызывающим кодом. Входы и результат передаются как относительные строки с разделителем `/`. Родительский каталог результата должен существовать.
+В WSL/Linux вызовите `agentos.studios.video.video_assembler.assemble_video` из Python. Корень должен быть существующей рабочей папкой задачи, выбранной вызывающим кодом. Входы и результат передаются как относительные строки с разделителем `/`. Родительский каталог результата должен существовать.
 
 ```python
 import json
 from pathlib import Path
 from threading import Event
 
-from agentos.video_assembler import VideoExport, assemble_video
+from agentos.studios.video.video_assembler import VideoExport, assemble_video
 
 root = Path("проверка-video-1").absolute()
 cancel = Event()

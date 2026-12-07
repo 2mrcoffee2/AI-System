@@ -1,5 +1,5 @@
-from agentos.code_index import RepoIndexer, register_find_code
-from agentos.memory import VectorIndex
+from agentos.agent.code_index import RepoIndexer, register_find_code
+from agentos.core.memory import VectorIndex
 from agentos.tools import Snapshots, ToolRegistry, Workspace
 
 

@@ -16,19 +16,45 @@ ComfyUI, собирает 3D-модели и печатные STL через Ble
 
 ## Основные папки и их роль
 
-- **`agentos/`** — весь код пакета (без подпакетов, кроме `tools/`).
-  Единый плоский пакет: ориентируйтесь по [MODULE_INDEX.md](MODULE_INDEX.md),
-  не по дереву файлов.
-  - **`agentos/tools/`** — базовые примитивы инструментов агента
-    (`ToolError`, реестр, `DockerExecutor`, `Workspace`, снапшоты git).
-  - **`agentos/scripts_data/`** — `.py`-файлы, которые не импортируются
-    как модули: читаются как текст (`agentos/resources.py:read_script`)
-    и отправляются в Docker-песочницу, где их исполняет Blender или
-    отдельный интерпретатор. Сюда входят все процедурные генераторы 3D
-    (`character_body.py`, `character_parts.py`, `blender_kit.py` и т.д.)
-    и анализаторы печати/сетки. **Заморожено** — см. раздел «Границы».
-  - **`agentos/static/`** — JS/CSS панели, без сборки (ванильный JS,
-    модули через `<script type="module">`), плюс `panel.html`.
+`agentos/` — весь код пакета, разложенный по подпакетам (P3). Ориентируйтесь
+по [MODULE_INDEX.md](MODULE_INDEX.md), не по дереву файлов.
+
+- **`agentos/resources.py`** — единственное место, знающее корень репозитория
+  и расположение `scripts_data/`; остальные пути выводятся из него.
+- **`agentos/cli/`** — командная строка `agentos ...`.
+- **`agentos/core/`** — общая инфраструктура: конфиг, роутер моделей Ollama,
+  SQLite-состояние (`state.py`), безопасность путей (`paths.py`), реестр
+  стеков (`stacks.py`), память, журнал диалогов и т.д.
+- **`agentos/agent/`** — цикл программного агента: `engine.py` (исполнение
+  задачи в Docker-песочнице), `orchestrator.py`/`planner.py` (план),
+  `critic.py`/`escalation.py` (проверка и лестница попыток),
+  `agent/forge/` (создание и ревизия сгенерированных инструментов).
+- **`agentos/studios/`** — предметные студии:
+  - **`studios/image/`** — локальный ComfyUI, проверка контента (`art_review.py`).
+  - **`studios/video/`** — Wan-видео через ComfyUI, озвучка, сборка ролика.
+  - **`studios/research/`** — конвейер исследований (декомпозиция/поиск/отчёт).
+  - **`studios/scene/`** — 3D-персонажи, предметы, печать, нейро-3D.
+    **Заморожено** — см. раздел «Границы».
+- **`agentos/panel/`** — локальная веб-панель: `panel.py` (приложение и
+  воркер задач) и маршруты по областям (`panel_media.py`, `panel_video.py`,
+  `research_panel.py`, `panel_history.py`, `panel_system.py`, `activity.py`,
+  `project_admin.py`). `agentos/panel/static/` — JS/CSS без сборки
+  (ванильный JS, модули через `<script type="module">`), плюс `panel.html`.
+- **`agentos/projects/`** — реестр проектов владельца и синхронизация с
+  папкой Windows.
+- **`agentos/integrations/`** — внешние каналы: Telegram, почта, черновики,
+  журнал исходящих (`outbox.py`).
+- **`agentos/tools/`** — базовые примитивы инструментов агента (`ToolError`,
+  реестр, `DockerExecutor`, `Workspace`, снапшоты git).
+- **`agentos/scripts_data/`** — `.py`-файлы, которые не импортируются как
+  модули: читаются как текст (`agentos/resources.py:read_script`) и
+  отправляются в Docker-песочницу, где их исполняет Blender или отдельный
+  интерпретатор. Сюда входят все процедурные генераторы 3D
+  (`character_body.py`, `character_parts.py`, `blender_kit.py` и т.д.) и
+  анализаторы печати/сетки. **Заморожено** — см. раздел «Границы».
+
+Остальные папки репозитория:
+
 - **`sandbox/`** — Dockerfile-ы песочниц: `py`, `node`, `build-tools`,
   `dotnet`, `3d` (OpenSCAD), `3d-assets` (Blender). Собираются
   `agentos sandbox build --all`.
@@ -47,56 +73,58 @@ ComfyUI, собирает 3D-модели и печатные STL через Ble
 
 ## Точки запуска
 
-- `agentos panel` (`agentos/cli.py:cmd_panel` → `agentos/panel.py:create_app`)
-  — локальный веб-сервер на `127.0.0.1`, единственный пользовательский
-  интерфейс. Требует `AGENTOS_PANEL_TOKEN`.
+- `agentos panel` (`agentos/cli/__init__.py:cmd_panel` →
+  `agentos/panel/panel.py:create_app`) — локальный веб-сервер на
+  `127.0.0.1`, единственный пользовательский интерфейс. Требует
+  `AGENTOS_PANEL_TOKEN`.
 - `agentos run` — выполнить одну программную задачу в Docker напрямую из
   терминала (минуя панель и очередь).
 - `agentos queue add/list/run` — та же очередь задач, что видит панель.
 - `agentos scene`, `agentos print`, `agentos video`, `agentos message`,
   `agentos backup`, `agentos bot` — отдельные CLI для 3D/печати/видео/
   переписки/бэкапа/Telegram-бота; у каждого есть зеркало в панели.
-- Полный список подкоманд: `agentos --help`, либо `agentos/cli.py` (секция
-  `add_parser`).
+- Полный список подкоманд: `agentos --help`, либо `agentos/cli/__init__.py`
+  (секция `add_parser`).
 
 ## Ключевые потоки данных
 
-1. **Код-задача**: панель/CLI → `agentos/engine.py` (цикл агента) →
-   `agentos/orchestrator.py`/`agentos/queue.py` → `agentos/tools/sandbox.py`
-   (Docker без сети) → результат и журнал действий в SQLite.
-2. **3D/печать**: запрос → `agentos/character_kit.py` или `scene_asset.py`/
-   `prop_scene.py`/`print_scene.py`/`figurine.py` на хосте собирают
-   спецификацию → копируют нужные файлы из `agentos/scripts_data/` в
-   рабочую папку контейнера `agentos-sandbox:3d-assets` → Blender/OpenSCAD
-   строит сетку и пишет `scene-report.json` → хост читает отчёт и
-   проверяет валидность. Хост никогда не импортирует `bpy`.
-3. **Изображения/видео**: панель → `agentos/image_providers.py`/
-   `comfyui.py`/`comfy_video.py` → локальный ComfyUI по HTTP/WS
-   (`comfy_ws.py`) → файлы в рабочей папке проекта, модерация в
+1. **Код-задача**: панель/CLI → `agentos/agent/engine.py` (цикл агента) →
+   `agentos/agent/orchestrator.py`/`agentos/agent/queue.py` →
+   `agentos/tools/sandbox.py` (Docker без сети) → результат и журнал
+   действий в SQLite.
+2. **3D/печать**: запрос → `agentos/studios/scene/character_kit.py` или
+   `scene_asset.py`/`prop_scene.py`/`print_scene.py`/`figurine.py` на хосте
+   собирают спецификацию → копируют нужные файлы из `agentos/scripts_data/`
+   в рабочую папку контейнера `agentos-sandbox:3d-assets` → Blender/OpenSCAD
+   строит сетку и пишет `scene-report.json` → хост читает отчёт и проверяет
+   валидность. Хост никогда не импортирует `bpy`.
+3. **Изображения/видео**: панель → `agentos/studios/image/image_providers.py`/
+   `comfyui.py` и `agentos/studios/video/comfy_video.py` → локальный ComfyUI
+   по HTTP/WS (`comfy_ws.py`) → файлы в рабочей папке проекта, модерация в
    `art_review.py`.
-4. **Исследования**: панель → `agentos/research_panel.py` (API) →
-   `research_pipeline.py` (декомпозиция запроса, поиск, чтение страниц,
-   анализ) → `research_core.py` (хранение шагов/источников/отчёта) →
-   таблицы `research*` в SQLite.
+4. **Исследования**: панель → `agentos/panel/research_panel.py` (API) →
+   `agentos/studios/research/research_pipeline.py` (декомпозиция запроса,
+   поиск, чтение страниц, анализ) → `research_core.py` (хранение
+   шагов/источников/отчёта) → таблицы `research*` в SQLite.
 
 ## Где что искать
 
-- **API панели**: `agentos/panel.py` — создаёт `FastAPI`-приложение и
+- **API панели**: `agentos/panel/panel.py` — создаёт `FastAPI`-приложение и
   подключает роутеры: `activity.py`, `panel_media.py` (сцены/медиа/3D),
   `panel_video.py`, `research_panel.py`, `panel_history.py`,
   `panel_system.py`. Авторизация — Bearer-токен (`AGENTOS_PANEL_TOKEN`),
   проверяется в `panel.py:authorize`.
-- **БД**: `agentos/state.py` — единственный модуль, создающий и мигрирующий
-  схему SQLite (`SCHEMA_VERSION`, таблицы `tasks`/`events`/`projects`/
-  `scene_*`/`research_*`/`video_*` и т.д.). Остальной код получает доступ
-  через `Store`/`PanelWorker`, не трогает схему напрямую.
-- **Интерфейс**: `agentos/panel.html` + `agentos/static/*.js` (по одному
-  файлу на вкладку/область: `scene.js`, `video.js`, `system.js`,
+- **БД**: `agentos/core/state.py` — единственный модуль, создающий и
+  мигрирующий схему SQLite (`SCHEMA_VERSION`, таблицы `tasks`/`events`/
+  `projects`/`scene_*`/`research_*`/`video_*` и т.д.). Остальной код получает
+  доступ через `Store`/`PanelWorker`, не трогает схему напрямую.
+- **Интерфейс**: `agentos/panel/panel.html` + `agentos/panel/static/*.js`
+  (по одному файлу на вкладку/область: `scene.js`, `video.js`, `system.js`,
   `project-overview.js` и т.д.) + `*.css`. Без сборки — правите файл,
   обновляете страницу.
 - **Конфигурация**: `config.yaml` (в репозитории, без секретов) +
   необязательный `config.local.yaml` (не в git, переопределяет). Схема и
-  загрузка — `agentos/config.py:Config`/`load_config`. Секреты — `.env`
+  загрузка — `agentos/core/config.py:Config`/`load_config`. Секреты — `.env`
   (не в git, агенту недоступен).
 - **Тесты**: `tests/` (unit, маркеры `security`/`slow`/`live`),
   `integration_tests/` (маркер `docker`). Команды — см. ниже.
@@ -106,21 +134,25 @@ ComfyUI, собирает 3D-модели и печатные STL через Ble
 ## Важные зависимости и границы между модулями
 
 - **Ollama** (хост Windows, `http://localhost:11434`) — языковые модели,
-  доступ только через `agentos/router.py`.
+  доступ только через `agentos/core/router.py`.
 - **Docker** — обязателен для кода агента (`sandbox/py` и др.) и для 3D/
   печати (`agentos-sandbox:3d`, `agentos-sandbox:3d-assets`). Хост не
   исполняет и не импортирует код из песочницы напрямую.
 - **ComfyUI** (локальный, отдельный процесс) — изображения и видео (Wan).
 - **Blender / OpenSCAD** — только внутри Docker-контейнера `3d-assets`/`3d`,
   никогда на хосте.
-- **Границы**: 3D-модуль (`agentos/scripts_data/`, `character_*.py`,
-  `blender_*.py`, `scene_*.py`, `*_scene.py`, `figurine*.py`, `print_*.py`,
-  `part_forge.py`, `neural_3d.py`, `step1x_*.py`) — **заморожен**: не
-  менять без отдельной постановки задачи, даже «заодно» с другой правкой.
-  Research (`research_*.py`) — отдельная область, недавно влитая, активно
-  развивается. Video (`video_*.py`, `comfy_video.py`) и Image/ComfyUI
-  (`comfyui.py`, `comfy_ws.py`, `image_*.py`, `art_review.py`) — отдельные
-  области; не смешивать правки между ними в одном коммите.
+- **Границы**: `agentos/studios/scene/` и `agentos/scripts_data/`
+  (`character_*.py`, `blender_*.py`, `scene_*.py`, `*_scene.py`,
+  `figurine*.py`, `print_*.py`, `part_forge.py`, `neural_3d.py`,
+  `step1x_*.py`) — **заморожены**: не менять без отдельной постановки
+  задачи, даже «заодно» с другой правкой.
+  `agentos/studios/research/` — отдельная область, недавно влитая, активно
+  развивается. `agentos/studios/video/` и `agentos/studios/image/` —
+  отдельные области; не смешивать правки между ними в одном коммите.
+  `agentos/core/` не импортирует из `agentos/studios/`, `agentos/agent/` или
+  `agentos/panel/` — известное текущее исключение (`core/config.py` зависит
+  от `studios/scene/neural_config.py`) задокументировано в P3 как находка,
+  требующая отдельного решения.
 
 ## Команды запуска и проверки
 

@@ -6,10 +6,10 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from agentos.comfyui import validate_art_content
-from agentos.config import Config
-from agentos.panel import PanelWorker, create_app
-from agentos.telegram_bot import TelegramBot
+from agentos.core.config import Config
+from agentos.integrations.telegram_bot import TelegramBot
+from agentos.panel.panel import PanelWorker, create_app
+from agentos.studios.image.comfyui import validate_art_content
 
 HEADERS = {"Authorization": "Bearer t", "Host": "localhost"}
 

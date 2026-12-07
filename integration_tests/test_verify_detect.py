@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from agentos import stacks
+from agentos.core import stacks
 from agentos.tools import DockerExecutor, Workspace
 
 pytestmark = pytest.mark.docker

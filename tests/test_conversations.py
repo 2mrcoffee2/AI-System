@@ -8,13 +8,13 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from agentos.config import Config
-from agentos.conversations import History
-from agentos.engine import ApprovalPending, TaskService, approval_required
-from agentos.memory import ProjectMemory
-from agentos.panel import ApprovalDecision, NewTask, PanelWorker, create_app
-from agentos.router import ChatResult
-from agentos.state import SCHEMA_VERSION, Store
+from agentos.agent.engine import ApprovalPending, TaskService, approval_required
+from agentos.core.config import Config
+from agentos.core.conversations import History
+from agentos.core.memory import ProjectMemory
+from agentos.core.router import ChatResult
+from agentos.core.state import SCHEMA_VERSION, Store
+from agentos.panel.panel import ApprovalDecision, NewTask, PanelWorker, create_app
 from agentos.tools import DockerExecutor, Workspace
 from agentos.tools.sandbox import ExecResult
 
@@ -148,8 +148,8 @@ def test_approval_survives_age_restart_and_changed_arguments(tmp_path):
 
 @pytest.mark.parametrize("approved", [True, False])
 def test_engine_resumes_exact_tool_calls_without_replanning(tmp_path, monkeypatch, approved):
-    from agentos.critic import Verdict
-    monkeypatch.setattr("agentos.critic.review_step", lambda *_args, **_kwargs: Verdict.model_validate({"pass": True}))
+    from agentos.agent.critic import Verdict
+    monkeypatch.setattr("agentos.agent.critic.review_step", lambda *_args, **_kwargs: Verdict.model_validate({"pass": True}))
     calls = [{"function": {"name": "write_file", "arguments": {"path": "safe.txt", "content": "safe"}}},
              {"function": {"name": "finish", "arguments": {"success": True, "summary": "готово"}}}]
 

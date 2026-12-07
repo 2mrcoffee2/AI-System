@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 (async () => {
-  const filename = path.resolve(__dirname, '../../agentos/static/project-drafts.js');
+  const filename = path.resolve(__dirname, '../../agentos/panel/static/project-drafts.js');
   const moduleUrl = 'data:text/javascript;base64,' + fs.readFileSync(filename).toString('base64');
   const {projectDrafts} = await import(moduleUrl);
   const writes = [];

@@ -1,6 +1,6 @@
 import httpx
 
-from agentos.doctor import (
+from agentos.core.doctor import (
     check_disk,
     check_docker,
     check_ollama,

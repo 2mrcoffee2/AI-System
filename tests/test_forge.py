@@ -3,8 +3,12 @@ import subprocess
 
 import pytest
 
-from agentos.config import SandboxCfg
-from agentos.forge import load_generated_tool, run_generated_tool, tool_digest
+from agentos.agent.forge.forge import (
+    load_generated_tool,
+    run_generated_tool,
+    tool_digest,
+)
+from agentos.core.config import SandboxCfg
 from agentos.tools import ToolError, Workspace
 from agentos.tools import sandbox as sandbox_mod
 

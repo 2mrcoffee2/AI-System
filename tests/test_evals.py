@@ -1,6 +1,6 @@
 import pytest
 
-from agentos.evals import (
+from agentos.agent.evals import (
     compare_eval_results,
     load_eval_task,
     save_eval_results,

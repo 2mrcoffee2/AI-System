@@ -10,11 +10,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from agentos import panel
-from agentos.config import Config
-from agentos.panel import create_app
-from agentos.perf import PANEL_QUERIES
-from agentos.state import INDEXES, SCHEMA_VERSION, Store
+from agentos.core.config import Config
+from agentos.core.perf import PANEL_QUERIES
+from agentos.core.state import INDEXES, SCHEMA_VERSION, Store
+from agentos.panel import panel
+from agentos.panel.panel import create_app
 
 STATIC = Path(panel.__file__).with_name("static")
 HOST = {"Host": "localhost"}

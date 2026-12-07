@@ -9,11 +9,11 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from agentos.config import Config
-from agentos.engine import ApprovalPending
-from agentos.panel import ApprovalDecision, NewTask, PanelWorker, create_app
-from agentos.paths import ProjectPathError, to_wsl_path
-from agentos.router import ChatResult, OllamaTimeout, OllamaUnavailable
+from agentos.agent.engine import ApprovalPending
+from agentos.core.config import Config
+from agentos.core.paths import ProjectPathError, to_wsl_path
+from agentos.core.router import ChatResult, OllamaTimeout, OllamaUnavailable
+from agentos.panel.panel import ApprovalDecision, NewTask, PanelWorker, create_app
 from agentos.tools.sandbox import ExecResult
 
 
@@ -115,7 +115,7 @@ def test_worker_records_error_type_without_exception_text(tmp_path, monkeypatch)
     def broken_run(*args, **kwargs):
         raise RuntimeError("SECRET_TOKEN_from_worker")
 
-    monkeypatch.setattr("agentos.panel.TaskService.run", broken_run)
+    monkeypatch.setattr("agentos.panel.panel.TaskService.run", broken_run)
     try:
         worker.start()
         for _ in range(200):
@@ -143,7 +143,7 @@ def test_unknown_worker_exception_retains_action_and_keeps_queue(tmp_path, monke
             raise UnknownAdapterError("synthetic-secret")
         worker.store.transition(task, "done")
 
-    monkeypatch.setattr("agentos.panel.TaskService.run", run)
+    monkeypatch.setattr("agentos.panel.panel.TaskService.run", run)
     worker.start()
     try:
         for _ in range(200):
@@ -160,12 +160,12 @@ def test_unknown_worker_exception_retains_action_and_keeps_queue(tmp_path, monke
 
 
 def test_windows_path_and_allowlist_preflight(tmp_path, monkeypatch):
-    monkeypatch.setattr("agentos.paths.Path.is_mount", lambda self: True)
+    monkeypatch.setattr("agentos.core.paths.Path.is_mount", lambda self: True)
     assert str(to_wsl_path(r"D:\test_agent\1")) == "/mnt/d/test_agent/1"
     with pytest.raises(ProjectPathError):
         to_wsl_path(r"D:\test_agent\..\escape")
     with pytest.raises(ProjectPathError, match="не подключён"), monkeypatch.context() as temporary:
-        temporary.setattr("agentos.paths.Path.is_mount", lambda self: False)
+        temporary.setattr("agentos.core.paths.Path.is_mount", lambda self: False)
         to_wsl_path(r"D:\test_agent\1")
     parent = tmp_path / "тест с пробелом"
     project_folder = parent / "1"
@@ -183,10 +183,10 @@ def test_windows_path_and_allowlist_preflight(tmp_path, monkeypatch):
             return parent
         raise ProjectPathError("Недопустимый путь")
 
-    monkeypatch.setattr("agentos.panel.to_wsl_path", fake_path)
-    monkeypatch.setattr("agentos.project.to_wsl_path", fake_path)
-    monkeypatch.setattr("agentos.panel.to_windows_path", lambda path: r"D:\test_agent\1" if path == project_folder else r"D:\test_agent")
-    monkeypatch.setattr("agentos.project.to_windows_path", lambda path: r"D:\test_agent\1" if path == project_folder else r"D:\test_agent")
+    monkeypatch.setattr("agentos.panel.panel.to_wsl_path", fake_path)
+    monkeypatch.setattr("agentos.projects.project.to_wsl_path", fake_path)
+    monkeypatch.setattr("agentos.panel.panel.to_windows_path", lambda path: r"D:\test_agent\1" if path == project_folder else r"D:\test_agent")
+    monkeypatch.setattr("agentos.projects.project.to_windows_path", lambda path: r"D:\test_agent\1" if path == project_folder else r"D:\test_agent")
     check = client.get("/fs/check", params={"path": r"D:\test_agent\1"}, headers=headers)
     assert check.json()["allowed"] is False
     assert check.json()["exists"] is True
@@ -212,7 +212,7 @@ def test_windows_path_and_allowlist_preflight(tmp_path, monkeypatch):
             return second
         return fake_path(value, **kwargs)
 
-    monkeypatch.setattr("agentos.project.to_wsl_path", both_paths)
+    monkeypatch.setattr("agentos.projects.project.to_wsl_path", both_paths)
     posted = client.post("/tasks", headers=headers, json={"request": "проверка", "project_id": "direct"})
     assert posted.status_code == 200
     second.rmdir()
@@ -229,7 +229,7 @@ def test_picker_unavailable_has_manual_fallback(tmp_path, monkeypatch):
     client = TestClient(app)
     def missing(*args, **kwargs):
         raise FileNotFoundError("powershell.exe")
-    monkeypatch.setattr("agentos.panel.subprocess.run", missing)
+    monkeypatch.setattr("agentos.panel.panel.subprocess.run", missing)
     response = client.post("/fs/select-windows", headers={"Authorization": "Bearer test-token", "Host": "localhost"})
     assert response.status_code == 503
     assert "введите путь вручную" in response.json()["detail"]
@@ -244,7 +244,7 @@ def test_status_checks_only_local_ollama(tmp_path, monkeypatch):
         calls.append((url, timeout, trust_env))
         return type("Response", (), {"raise_for_status": lambda self: None})()
 
-    monkeypatch.setattr("agentos.panel.httpx.get", local_get)
+    monkeypatch.setattr("agentos.panel.panel.httpx.get", local_get)
     result = client.get("/status", headers={"Authorization": "Bearer test-token", "Host": "localhost"})
     assert result.json() == {"backend": "ok", "ollama": "доступна"}
     assert calls == [("http://localhost:11434/api/tags", 2, False)]
@@ -302,7 +302,7 @@ def test_queue_reports_other_project_approval_then_continues(tmp_path, monkeypat
                 executed.append(task)
         worker.store.transition(task, "done")
 
-    monkeypatch.setattr("agentos.panel.TaskService.run", run)
+    monkeypatch.setattr("agentos.panel.panel.TaskService.run", run)
     worker.start()
     try:
         for _ in range(100):
@@ -347,7 +347,7 @@ def test_queue_reports_other_project_approval_then_continues(tmp_path, monkeypat
 
 @pytest.mark.security
 def test_approval_requires_repeat_after_files_change_or_24_hours(tmp_path):
-    from agentos.panel import ApprovalStale
+    from agentos.panel.panel import ApprovalStale
 
     app = create_app(FakeRouter(), tmp_path / "data", token="test-token")
     worker = app.state.worker
@@ -416,7 +416,7 @@ def test_worker_retries_sqlite_operational_error(tmp_path, monkeypatch):
         worker.store.transition(options["resume"], "done")
 
     monkeypatch.setattr(worker.store, "claim_next", claim)
-    monkeypatch.setattr("agentos.panel.TaskService.run", run)
+    monkeypatch.setattr("agentos.panel.panel.TaskService.run", run)
     worker.start()
     try:
         for _ in range(100):
@@ -483,10 +483,10 @@ def test_direct_task_writes_safe_template_visible_through_api(tmp_path, monkeypa
         return ExecResult(0, "", "")
 
     monkeypatch.setattr("agentos.tools.sandbox.DockerExecutor.run", run)
-    monkeypatch.setattr("agentos.critic.review_step", lambda *args, **kwargs: type("Verdict", (), {
+    monkeypatch.setattr("agentos.agent.critic.review_step", lambda *args, **kwargs: type("Verdict", (), {
         "passed": True, "issues": []})())
-    monkeypatch.setattr("agentos.project.to_wsl_path", lambda path, **_: source if path.endswith("project") else drive)
-    monkeypatch.setattr("agentos.project.to_windows_path", lambda path: "D:\\\\allowed\\\\project" if path == source else "D:\\\\allowed")
+    monkeypatch.setattr("agentos.projects.project.to_wsl_path", lambda path, **_: source if path.endswith("project") else drive)
+    monkeypatch.setattr("agentos.projects.project.to_windows_path", lambda path: "D:\\\\allowed\\\\project" if path == source else "D:\\\\allowed")
     app = create_app(ScriptedModel(), tmp_path / "data", token="test-token")
     app.state.worker.projects.allow_root(r"D:\allowed")
     headers = {"Authorization": "Bearer test-token", "Host": "localhost"}
@@ -515,8 +515,8 @@ def test_direct_task_writes_safe_template_visible_through_api(tmp_path, monkeypa
 
 def test_panel_uses_text_insertion_for_untrusted_content():
     from pathlib import Path
-    static = Path(__file__).parents[1] / "agentos" / "static"
-    markup = (Path(__file__).parents[1] / "agentos" / "panel.html").read_text(encoding="utf-8")
+    static = Path(__file__).parents[1] / "agentos" / "panel" / "static"
+    markup = (Path(__file__).parents[1] / "agentos" / "panel" / "panel.html").read_text(encoding="utf-8")
     scripts = {path.name: path.read_text(encoding="utf-8") for path in static.glob("*.js")}
     assert "innerHTML" not in markup
     assert not [name for name, text in scripts.items() if "innerHTML" in text]
@@ -604,7 +604,7 @@ def test_code_options_and_task_specific_report(tmp_path, monkeypatch):
         report.write_text("отчёт более новой задачи", encoding="utf-8")
         worker.store.transition(first, "done")
 
-    monkeypatch.setattr("agentos.panel.TaskService.run", run)
+    monkeypatch.setattr("agentos.panel.panel.TaskService.run", run)
     worker.start()
     try:
         for _ in range(200):

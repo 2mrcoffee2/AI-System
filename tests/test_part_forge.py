@@ -2,7 +2,7 @@
 
 import pytest
 
-from agentos.part_forge import approve, parse_generator
+from agentos.studios.scene.part_forge import approve, parse_generator
 from tests.test_panel_media import panel as forge_panel  # noqa: F401 — используется pytest
 
 GOOD = "def generate():\n    return [('box',0,0,0,.10,.08,.07),('bevel',.005)]"
@@ -33,9 +33,9 @@ def test_candidate_requires_confirmation_and_verified_geometry(tmp_path):
 
 
 def test_anatomy_is_a_separate_slot_and_detected_in_russian():
-    from agentos.character_kit import select_slots
-    from agentos.character_sheet import CharacterSheet
-    from agentos.scene_coverage import requested_features
+    from agentos.studios.scene.character_kit import select_slots
+    from agentos.studios.scene.character_sheet import CharacterSheet
+    from agentos.studios.scene.scene_coverage import requested_features
 
     prompt = "гном с бородой, рогами и хвостом"
     sheet = select_slots(prompt, requested_features(prompt, [], None), CharacterSheet().model_dump())
@@ -51,7 +51,7 @@ def test_forge_approval_api_is_project_scoped(tmp_path, monkeypatch, request):
 
     app, client = request.getfixturevalue("forge_panel")()
     project(app, tmp_path)
-    monkeypatch.setattr("agentos.panel_media.approve", lambda record, confirmed: approve(record, confirmed, tmp_path))
+    monkeypatch.setattr("agentos.panel.panel_media.approve", lambda record, confirmed: approve(record, confirmed, tmp_path))
     candidate_id = "forge-" + "2"*32
     data = app.state.worker.data_dir / "part-forge" / candidate_id
     data.mkdir(parents=True)

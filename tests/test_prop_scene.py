@@ -2,10 +2,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentos.prop_scene import prepare_prop
-from agentos.prop_sheet import PROP_WORDS, PropParameters, PropSheet, prop_kind
-from agentos.scene_asset import scene_route
-from agentos.scene_coverage import FeatureRequest
+from agentos.studios.scene.prop_scene import prepare_prop
+from agentos.studios.scene.prop_sheet import (
+    PROP_WORDS,
+    PropParameters,
+    PropSheet,
+    prop_kind,
+)
+from agentos.studios.scene.scene_asset import scene_route
+from agentos.studios.scene.scene_coverage import FeatureRequest
 
 
 @pytest.mark.parametrize(("text", "kind"), [
@@ -32,7 +37,7 @@ def test_prop_model_only_selects_parameters():
     data = prepare_prop("Oak with roots", [], router, lambda *a: None, dimensions_mm=(2000, 1500, 3500))
     assert data["spec"]["kind"] == "tree" and data["spec"]["height_m"] == 3.5
     # Передача анкеты параметров отдельно от детерминированной категории.
-    from agentos.prop_sheet import rule_parameters
+    from agentos.studios.scene.prop_sheet import rule_parameters
 
     assert "kind" not in rule_parameters("tree", "oak").model_dump()
     assert len(PROP_WORDS) >= 20

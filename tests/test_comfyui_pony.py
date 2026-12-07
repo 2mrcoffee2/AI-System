@@ -5,14 +5,14 @@ from pathlib import Path
 
 import pytest
 
-from agentos.comfyui import (
+from agentos.core.config import ComfyUICfg
+from agentos.studios.image.comfyui import (
     ComfyOptions,
     ComfyUIProvider,
     apply_preset,
     find_preset,
     prompt_with_prefix,
 )
-from agentos.config import ComfyUICfg
 
 REFERENCE = json.loads((Path(__file__).parents[1] / "evals" / "comfyui" / "pony_basic_api.json")
                        .read_text(encoding="utf-8"))["prompt"]

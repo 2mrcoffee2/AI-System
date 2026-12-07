@@ -4,10 +4,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentos.config import Config
-from agentos.panel import PanelWorker
-from agentos.telegram_bot import TelegramBot
-from agentos.telegram_owner import owner_template
+from agentos.core.config import Config
+from agentos.integrations.telegram_bot import TelegramBot
+from agentos.integrations.telegram_owner import owner_template
+from agentos.panel.panel import PanelWorker
 from tests.telegram_mock import MockBotAPI
 from tests.test_telegram_owner import message
 

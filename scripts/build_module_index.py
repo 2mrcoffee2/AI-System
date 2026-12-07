@@ -26,8 +26,14 @@ Docker-песочницы (см. `agentos/resources.py`).
 MAX_NAMES = 10
 
 
+EXCLUDED_DIRS = {"scripts_data", "static", "__pycache__"}
+
+
 def discover() -> list[Path]:
-    files = [*PACKAGE.glob("*.py"), *(PACKAGE / "tools").glob("*.py")]
+    files = [
+        p for p in PACKAGE.rglob("*.py")
+        if not EXCLUDED_DIRS & set(p.relative_to(PACKAGE).parts[:-1])
+    ]
     return sorted(files, key=lambda p: p.relative_to(ROOT).as_posix())
 
 

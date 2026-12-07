@@ -9,7 +9,7 @@ import subprocess
 import pytest
 from pydantic import BaseModel
 
-from agentos.config import Config
+from agentos.core.config import Config
 from agentos.tools import (
     DockerExecutor,
     LocalExecutor,

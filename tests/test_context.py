@@ -1,5 +1,5 @@
-from agentos.context import ContextBuilder
-from agentos.router import estimate_tokens
+from agentos.core.context import ContextBuilder
+from agentos.core.router import estimate_tokens
 
 
 def test_context_budget_and_priorities():

@@ -8,11 +8,15 @@ from pathlib import Path
 
 import pytest
 
-from agentos import neural_3d, step1x_gate
-from agentos.config import Config, load_config
-from agentos.gpu import GpuCoordinator
-from agentos.neural_3d import NeuralRegistry, NeuralRequest, Step1X3DProvider
-from agentos.neural_runtime import NeuralDocker, RunControl
+from agentos.core.config import Config, load_config
+from agentos.core.gpu import GpuCoordinator
+from agentos.studios.scene import neural_3d, step1x_gate
+from agentos.studios.scene.neural_3d import (
+    NeuralRegistry,
+    NeuralRequest,
+    Step1X3DProvider,
+)
+from agentos.studios.scene.neural_runtime import NeuralDocker, RunControl
 from agentos.tools.base import ToolError
 from agentos.tools.workspace import Workspace
 
@@ -116,7 +120,7 @@ def test_worker_contract_uses_venv_and_reads_progress(tmp_path, monkeypatch):
         def poll(self):
             return self.returncode
 
-    monkeypatch.setattr("agentos.neural_runtime.subprocess.Popen", FakeProcess)
+    monkeypatch.setattr("agentos.studios.scene.neural_runtime.subprocess.Popen", FakeProcess)
     req = NeuralRequest(provider="step1x-3d", reference="reference.png", seed=11)
     assert Step1X3DProvider().run(req, runtime=runtime).mesh == "step1x.glb"
     assert events == [25]

@@ -23,7 +23,8 @@ import httpx
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from agentos.eval_3d import (
+from agentos.core.router import AgentOSError
+from agentos.studios.scene.eval_3d import (
     SHEET_NAME,
     TABLE_NAME,
     contact_sheet,
@@ -37,8 +38,7 @@ from agentos.eval_3d import (
     table,
     write_table,
 )
-from agentos.router import AgentOSError
-from agentos.scene_pipeline import vision_available
+from agentos.studios.scene.scene_pipeline import vision_available
 from agentos.tools.base import ToolError
 
 REQUESTS = ROOT / "evals" / "3d" / "requests.json"
@@ -49,8 +49,8 @@ RUN2_REQUESTS = ROOT / "evals" / "3d" / "run2.json"
 def build_router():
     """Роутер по конфигурации владельца; облако выключено принудительно."""
 
-    from agentos.config import load_config
-    from agentos.router import Router
+    from agentos.core.config import load_config
+    from agentos.core.router import Router
 
     cfg = load_config(ROOT / "config.yaml")
     cfg.cloud.enabled = False

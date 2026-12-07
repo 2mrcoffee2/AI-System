@@ -25,4 +25,4 @@ def test_module_index_covers_every_top_level_module():
     rows = INDEX.read_text(encoding="utf-8").splitlines()
     indexed = {line.split("|")[1].strip().strip("`") for line in rows if line.startswith("| `")}
     assert indexed == discovered
-    assert (PACKAGE / "panel.py").relative_to(ROOT).as_posix() in discovered
+    assert (PACKAGE / "panel" / "panel.py").relative_to(ROOT).as_posix() in discovered

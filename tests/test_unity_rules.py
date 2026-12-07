@@ -2,13 +2,13 @@
 
 import pytest
 
-from agentos import stacks
-from agentos.config import Config
-from agentos.engine import TaskService
-from agentos.router import ChatResult
+from agentos.agent.engine import TaskService
+from agentos.core import stacks
+from agentos.core.config import Config
+from agentos.core.router import ChatResult
+from agentos.core.unity_rules import check_project, check_sources, strip_code
 from agentos.tools import DockerExecutor
 from agentos.tools.sandbox import ExecResult
-from agentos.unity_rules import check_project, check_sources, strip_code
 
 
 def rules(source: str, extra: dict[str, str] | None = None) -> list[str]:

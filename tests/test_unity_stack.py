@@ -4,12 +4,12 @@ import json
 
 import pytest
 
-from agentos import stacks, unity
-from agentos.config import Config
-from agentos.engine import TaskService
-from agentos.paths import ProjectPathError, to_wsl_path
-from agentos.project import ProjectRegistry
-from agentos.router import ChatResult
+from agentos.agent.engine import TaskService
+from agentos.core import stacks, unity
+from agentos.core.config import Config
+from agentos.core.paths import ProjectPathError, to_wsl_path
+from agentos.core.router import ChatResult
+from agentos.projects.project import ProjectRegistry
 from agentos.tools import DockerExecutor, Workspace
 from agentos.tools.sandbox import ExecResult
 
@@ -24,7 +24,7 @@ def config(**unity_cfg):
 
 @pytest.mark.security
 def test_unity_install_exception_is_narrow(monkeypatch):
-    monkeypatch.setattr("agentos.paths.Path.is_mount", lambda self: True)
+    monkeypatch.setattr("agentos.core.paths.Path.is_mount", lambda self: True)
     assert str(to_wsl_path(MANAGED, unity_install=True)).startswith("/mnt/c/Program Files/Unity/Hub/Editor/")
     with pytest.raises(ProjectPathError, match="Системная папка"):
         to_wsl_path(MANAGED)
@@ -43,7 +43,7 @@ def fake_drive(tmp_path, monkeypatch):
         if ".." in relative.split("/"):
             raise ProjectPathError("Недопустимый компонент пути")
         return tmp_path / "c" / relative
-    monkeypatch.setattr("agentos.unity.to_wsl_path", convert)
+    monkeypatch.setattr("agentos.core.unity.to_wsl_path", convert)
     managed = tmp_path / "c" / MANAGED.split(":\\", 1)[1].replace("\\", "/")
     managed.mkdir(parents=True)
     (managed / "UnityEngine.dll").write_bytes(b"MZ")
@@ -178,7 +178,7 @@ def test_engine_compiles_unity_without_tests_and_records_source(tmp_path):
 def test_engine_mounts_configured_unity_dir(tmp_path, monkeypatch):
     managed = tmp_path / "managed"
     managed.mkdir()
-    monkeypatch.setattr("agentos.unity.resolve", lambda cfg, data_dir=None: unity.References(
+    monkeypatch.setattr("agentos.core.unity.resolve", lambda cfg, data_dir=None: unity.References(
         "unity", "каталог Unity разрешён в конфиге", managed, True))
     runs = []
 
@@ -201,9 +201,9 @@ def test_program_files_exception_only_for_read_only_reference_mount(tmp_path, mo
     import re as regex
     from pathlib import Path
 
-    from agentos.state import Store
+    from agentos.core.state import Store
 
-    monkeypatch.setattr("agentos.paths.Path.is_mount", lambda self: True)
+    monkeypatch.setattr("agentos.core.paths.Path.is_mount", lambda self: True)
     registry = ProjectRegistry(Store(tmp_path / "state.sqlite"), tmp_path, config())
     for raw in (MANAGED, ROOT, r"C:\Program Files\Unity\Hub\Editor\2022.3\Editor\Data\Managed",
                 r"C:\Program Files\Microsoft Visual Studio\x", r"C:\Program Files (x86)\Steam\games"):

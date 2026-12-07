@@ -1,4 +1,4 @@
-from agentos.memory import VectorIndex, chunk_markdown, chunk_python
+from agentos.core.memory import VectorIndex, chunk_markdown, chunk_python
 
 
 def test_chunk_python_by_function_and_class():

@@ -1,6 +1,6 @@
-from agentos.recipes import RecipeManager
-from agentos.router import estimate_tokens
-from agentos.state import Store
+from agentos.agent.recipes import RecipeManager
+from agentos.core.router import estimate_tokens
+from agentos.core.state import Store
 
 
 def test_five_recipe_queries_and_budget(tmp_path):

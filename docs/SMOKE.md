@@ -37,9 +37,9 @@ python - <<'PY'
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from agentos.config import load_config
-from agentos.engine import TaskService
-from agentos.router import Router
+from agentos.core.config import load_config
+from agentos.agent.engine import TaskService
+from agentos.core.router import Router
 from agentos.tools import Snapshots, Workspace
 
 cfg = load_config()

@@ -10,9 +10,9 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from agentos.config import Config
-from agentos.gpu import GpuBusy, GpuCoordinator
-from agentos.panel import create_app
+from agentos.core.config import Config
+from agentos.core.gpu import GpuBusy, GpuCoordinator
+from agentos.panel.panel import create_app
 
 HEADERS = {"Authorization": "Bearer t", "Host": "localhost"}
 
@@ -178,7 +178,7 @@ def test_waiting_is_cancellable(tmp_path):
 
 
 def test_task_service_holds_shared_lock_for_whole_run(tmp_path, monkeypatch):
-    from agentos.engine import TaskService
+    from agentos.agent.engine import TaskService
 
     seen = []
     gpu = GpuCoordinator(tmp_path, poll_s=0.01)

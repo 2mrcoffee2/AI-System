@@ -3,9 +3,9 @@
 from collections import Counter
 from pathlib import Path
 
-from agentos.eval_3d import dry_run, load_requests, runs_on
-from agentos.prop_sheet import prop_kind
-from agentos.scene_templates import VERSIONS
+from agentos.studios.scene.eval_3d import dry_run, load_requests, runs_on
+from agentos.studios.scene.prop_sheet import prop_kind
+from agentos.studios.scene.scene_templates import VERSIONS
 
 DATA = Path(__file__).parents[1] / "evals" / "3d" / "run2.json"
 

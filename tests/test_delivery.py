@@ -3,7 +3,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from agentos.delivery import archive_workspace, run_orchestrated
+from agentos.agent.delivery import archive_workspace, run_orchestrated
 from agentos.tools import ToolError, Workspace
 
 

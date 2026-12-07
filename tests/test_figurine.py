@@ -1,7 +1,7 @@
 import pytest
 
-from agentos.config import PrintCfg, SandboxCfg
-from agentos.figurine import FigurineSettings, prepare_figurine
+from agentos.core.config import PrintCfg, SandboxCfg
+from agentos.studios.scene.figurine import FigurineSettings, prepare_figurine
 from agentos.tools.base import ToolError
 
 

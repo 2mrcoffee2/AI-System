@@ -2,8 +2,8 @@
 
 import pytest
 
-from agentos.communications import CommStore
-from agentos.outbox import Outbox
+from agentos.integrations.communications import CommStore
+from agentos.integrations.outbox import Outbox
 
 
 class Transport:

@@ -2,7 +2,7 @@
 
 from PIL import Image, ImageDraw
 
-from agentos.fidelity import color_delta, fidelity, silhouette_iou
+from agentos.studios.scene.fidelity import color_delta, fidelity, silhouette_iou
 
 
 def _circle(size=64, center=(32, 32), radius=20, color=(10, 10, 10)):

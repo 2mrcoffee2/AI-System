@@ -4,8 +4,8 @@ from threading import Event
 
 import pytest
 
-from agentos.engine import ApprovalPending, TaskService
-from agentos.panel import ApprovalDecision, PanelWorker
+from agentos.agent.engine import ApprovalPending, TaskService
+from agentos.panel.panel import ApprovalDecision, PanelWorker
 from tests.test_panel_api import FakeRouter
 
 
@@ -13,7 +13,7 @@ def test_project_reservation_does_not_hold_worker_or_gpu(tmp_path, monkeypatch):
     worker = PanelWorker(FakeRouter(), tmp_path)
     monkeypatch.setattr(worker.store, "now", lambda: "2026-11-19T10:00:00+00:00")
     monkeypatch.setattr(worker, "_revision", lambda _: None)
-    monkeypatch.setattr("agentos.panel.age_seconds", lambda _: 0)
+    monkeypatch.setattr("agentos.panel.panel.age_seconds", lambda _: 0)
     a = worker.enqueue("Код", "", "one", "code", {})
     other = worker.enqueue("Кадр", "", "two", "image", {})
     same = worker.enqueue("Кадр", "", "one", "image", {})
@@ -50,7 +50,7 @@ def test_project_reservation_does_not_hold_worker_or_gpu(tmp_path, monkeypatch):
 def test_activity_api_reports_wait_reasons(tmp_path):
     from fastapi.testclient import TestClient
 
-    from agentos.panel import create_app
+    from agentos.panel.panel import create_app
 
     app = create_app(FakeRouter(), tmp_path, token="t")
     client = TestClient(app, headers={"Authorization": "Bearer t", "Host": "localhost"})

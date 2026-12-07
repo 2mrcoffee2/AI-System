@@ -8,7 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from agentos.character_finish_tools import ASSET_IMAGE, CharacterFinishTools, FinishSpec
+from agentos.studios.scene.character_finish_tools import (
+    ASSET_IMAGE,
+    CharacterFinishTools,
+    FinishSpec,
+)
 from agentos.tools.sandbox import DockerExecutor
 from agentos.tools.workspace import Workspace
 

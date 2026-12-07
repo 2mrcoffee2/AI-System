@@ -3,9 +3,13 @@
 import httpx
 import pytest
 
-from agentos.art_review import OFFLINE_WARNING, review, school_context_is_safe
-from agentos.config import Config
-from agentos.router import Router
+from agentos.core.config import Config
+from agentos.core.router import Router
+from agentos.studios.image.art_review import (
+    OFFLINE_WARNING,
+    review,
+    school_context_is_safe,
+)
 
 
 @pytest.mark.security
@@ -42,7 +46,7 @@ def test_review_warns_on_missing_local_model():
     ('{"decision":', "не вернула корректный ответ"),
 ])
 def test_review_reports_technical_failure(response, message):
-    from agentos.art_review import ArtReviewUnavailable
+    from agentos.studios.image.art_review import ArtReviewUnavailable
 
     def reply(_request):
         if isinstance(response, Exception):
@@ -64,7 +68,7 @@ def test_review_reports_technical_failure(response, message):
 def test_review_addresses_explicit_age_and_neutral_art_without_bypassing_uncertainty(prompt, decision):
     import json
 
-    from agentos.art_review import SYSTEM, ArtReviewDenied
+    from agentos.studios.image.art_review import SYSTEM, ArtReviewDenied
 
     def reply(request):
         messages = json.loads(request.content)["messages"]
@@ -127,7 +131,7 @@ def test_uncertain_school_scene_with_sexual_signal_still_denied():
 
     cfg = Config.model_validate({"roles": {"small": {"model": "fake"}}})
     with httpx.Client(transport=httpx.MockTransport(reply)) as client:
-        from agentos.art_review import ArtReviewDenied
+        from agentos.studios.image.art_review import ArtReviewDenied
 
         with pytest.raises(ArtReviewDenied):
             review(Router(cfg, client), "A sexy school uniform classroom scene")

@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from agentos.character_kit import KIT_FILES, prepare_kit, render_kit
-from agentos.config import SandboxCfg
+from agentos.core.config import SandboxCfg
+from agentos.studios.scene.character_kit import KIT_FILES, prepare_kit, render_kit
 
 pytestmark = pytest.mark.docker
 
@@ -52,7 +52,7 @@ def test_kit_optional_digit_chains_export_and_bend(tmp_path):
 def test_druid_style_changes_mesh_and_silhouette(tmp_path):
     from PIL import Image
 
-    from agentos.fidelity import silhouette_iou
+    from agentos.studios.scene.fidelity import silhouette_iou
 
     def stage(*_args):
         pass

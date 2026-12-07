@@ -5,7 +5,7 @@ from threading import Event
 
 import httpx
 
-from agentos.status_monitor import StatusMonitor
+from agentos.core.status_monitor import StatusMonitor
 
 
 def test_confirmation_timeout_recovery_and_ttl():

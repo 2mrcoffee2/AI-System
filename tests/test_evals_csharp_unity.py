@@ -5,10 +5,10 @@ from pathlib import Path
 import pytest
 
 from agentos import cli
-from agentos.config import Config
-from agentos.evals import _file_digest, dry_run, load_eval_task
+from agentos.agent.evals import _file_digest, dry_run, load_eval_task
+from agentos.core.config import Config
+from agentos.core.unity_rules import check_project
 from agentos.tools import Workspace
-from agentos.unity_rules import check_project
 
 ROOT = Path(__file__).parents[1] / "evals"
 

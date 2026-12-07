@@ -1,5 +1,5 @@
-from agentos.execution import execute_plan
-from agentos.planner import Plan
+from agentos.agent.execution import execute_plan
+from agentos.agent.planner import Plan
 
 
 def test_failed_step_rolls_back_only_its_changes(tmp_path):

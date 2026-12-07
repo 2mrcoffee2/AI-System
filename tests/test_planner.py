@@ -3,8 +3,8 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from agentos.orchestrator import Spec
-from agentos.planner import Plan, build_plan
+from agentos.agent.orchestrator import Spec
+from agentos.agent.planner import Plan, build_plan
 
 
 @pytest.mark.parametrize("steps", [

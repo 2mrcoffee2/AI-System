@@ -7,8 +7,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from agentos.image_trash import RETENTION
-from agentos.paths import ProjectPathMissing
+from agentos.core.image_trash import RETENTION
+from agentos.core.paths import ProjectPathMissing
 from tests.test_image_trash import make_frame
 from tests.test_panel_media import HEADERS, TestAdapter, bitmap, finish, project
 from tests.test_panel_media import panel as base_panel
@@ -128,7 +128,7 @@ def test_publication_ignores_user_file_collision(image_panel, tmp_path, monkeypa
 
 
 def test_static_keeps_process_build_until_restart(image_panel, tmp_path, monkeypatch):
-    import agentos.panel as panel_module
+    import agentos.panel.panel as panel_module
 
     static = tmp_path / "static"
     static.mkdir()
@@ -149,7 +149,7 @@ def test_static_keeps_process_build_until_restart(image_panel, tmp_path, monkeyp
 def test_restart_collects_committed_comfy_prompt_without_posting_again(image_panel, tmp_path, monkeypatch):
     import httpx
 
-    from agentos.comfyui import ComfyUIProvider
+    from agentos.studios.image.comfyui import ComfyUIProvider
 
     app, client = image_panel()
     root = project(app, tmp_path)

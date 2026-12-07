@@ -5,9 +5,9 @@ import os
 
 import pytest
 
-from agentos.cc0_body import cc0_available
-from agentos.character_kit import prepare_kit, render_kit
-from agentos.config import SandboxCfg
+from agentos.core.config import SandboxCfg
+from agentos.studios.scene.cc0_body import cc0_available
+from agentos.studios.scene.character_kit import prepare_kit, render_kit
 
 pytestmark = pytest.mark.docker
 

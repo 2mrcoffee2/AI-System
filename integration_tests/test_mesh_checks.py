@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from agentos.scene_tools import InspectMeshArgs, SceneTools
+from agentos.studios.scene.scene_tools import InspectMeshArgs, SceneTools
 from agentos.tools import DockerExecutor, Workspace
 
 pytestmark = pytest.mark.docker

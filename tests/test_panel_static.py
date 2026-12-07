@@ -8,11 +8,12 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from agentos import cli, panel_system
-from agentos.config import Config
-from agentos.panel import create_app
+from agentos import cli
+from agentos.core.config import Config
+from agentos.panel import panel_system
+from agentos.panel.panel import create_app
 
-ROOT = Path(__file__).parents[1] / "agentos"
+ROOT = Path(__file__).parents[1] / "agentos" / "panel"
 STATIC = ROOT / "static"
 HEADERS = {"Authorization": "Bearer test-token", "Host": "localhost"}
 

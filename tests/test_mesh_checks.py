@@ -7,14 +7,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentos import scene_pipeline
-from agentos.scene_pipeline import (
+from agentos.studios.scene import scene_pipeline
+from agentos.studios.scene.scene_pipeline import (
     SceneRequirements,
     _geometry_feedback,
     build_scene,
     unavailable_checks,
 )
-from agentos.scene_tools import MESH_REPORT, InspectMeshArgs, SceneTools
+from agentos.studios.scene.scene_tools import MESH_REPORT, InspectMeshArgs, SceneTools
 from agentos.tools import DockerExecutor, Workspace
 
 MESHES = Path(__file__).parent / "data" / "meshes"
@@ -160,7 +160,7 @@ def test_blender_checks_generated_script_in_blender_and_keeps_child_id(tmp_path,
 
 
 def test_blender_render_requires_successful_python_exit(tmp_path):
-    from agentos.scene_tools import RenderSceneArgs
+    from agentos.studios.scene.scene_tools import RenderSceneArgs
     from agentos.tools.base import ToolError
     from agentos.tools.sandbox import ExecResult
 
@@ -355,7 +355,7 @@ def test_photo_review_requires_matching_arrangement_and_proportions(tmp_path):
 
 
 def test_openscad_keeps_candidate_without_regeneration_on_vision_error(tmp_path, monkeypatch):
-    from agentos.router import StructuredOutputError
+    from agentos.core.router import StructuredOutputError
 
     monkeypatch.setattr(scene_pipeline.ModelManager, "switch", lambda *_: None)
     monkeypatch.setattr(scene_pipeline, "vision_available", lambda _: True)

@@ -3,8 +3,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from agentos import licenses
 from agentos.cli import main
+from agentos.studios.scene import licenses
 
 
 def entry(**overrides):

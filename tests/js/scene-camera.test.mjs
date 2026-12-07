@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-const source = await readFile(new URL('../../agentos/static/scene-camera.js', import.meta.url), 'utf8');
+const source = await readFile(new URL('../../agentos/panel/static/scene-camera.js', import.meta.url), 'utf8');
 const {fitDistance, verticalPan, zoomDistance} = await import('data:text/javascript,' + encodeURIComponent(source));
 for (const radius of [Math.hypot(1.4, .6, 1.8) / 2, .025]) {
   for (const aspect of [.5, 1, 2]) {

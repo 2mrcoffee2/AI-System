@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from agentos.model_manager import ModelManager
+from agentos.core.model_manager import ModelManager
 
 
 def test_switch_unloads_previous_heavy_model():

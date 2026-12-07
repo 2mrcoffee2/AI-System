@@ -1,7 +1,7 @@
 import pytest
 
-from agentos.queue import TaskQueue
-from agentos.state import Store
+from agentos.agent.queue import TaskQueue
+from agentos.core.state import Store
 
 
 def test_queue_survives_new_store_instance(tmp_path):

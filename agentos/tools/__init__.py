@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..config import Config
+from ..core.config import Config
 from .base import Tool, ToolError, ToolRegistry, ToolResult
 from .fs import register_fs_tools
 from .gitsnap import Snapshots, register_git_tools

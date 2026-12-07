@@ -4,17 +4,17 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from agentos.coding_sprint import (
+from agentos.agent.coding_sprint import (
     Repair,
     apply_repair,
     collapse_plan,
     useful_command,
     worker_context,
 )
-from agentos.model_versions import assign, details, reserve, safe_title
-from agentos.planner import Plan, PlanStep
-from agentos.scene_asset import explicit_design
-from agentos.state import Store
+from agentos.agent.planner import Plan, PlanStep
+from agentos.core.state import Store
+from agentos.studios.scene.model_versions import assign, details, reserve, safe_title
+from agentos.studios.scene.scene_asset import explicit_design
 from agentos.tools.base import ToolError
 
 

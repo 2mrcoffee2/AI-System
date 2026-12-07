@@ -2,8 +2,8 @@
 
 import pytest
 
-from agentos.project_sync import ProjectSync
-from agentos.sync_fs import SyncFiles
+from agentos.core.sync_fs import SyncFiles
+from agentos.projects.project_sync import ProjectSync
 
 
 @pytest.mark.security
@@ -91,7 +91,7 @@ def test_sync_write_keeps_open_directory_after_swap(tmp_path, monkeypatch):
         (root / "nested").rename(root / "saved")
         (root / "nested").symlink_to(outside, target_is_directory=True)
         return original(source, target, **kwargs)
-    monkeypatch.setattr("agentos.sync_fs.os.replace", replace)
+    monkeypatch.setattr("agentos.core.sync_fs.os.replace", replace)
     tree.write("nested/a.txt", b"safe")
     assert (outside / "a.txt").read_text(encoding="utf-8") == "private"
     assert (root / "saved" / "a.txt").read_bytes() == b"safe"

@@ -7,12 +7,12 @@ import httpx
 import pytest
 from PIL import Image
 
-from agentos.communications import CommStore
-from agentos.config import Config
-from agentos.connectors import _PERMIT, TelegramTransport
-from agentos.outbox import Outbox
-from agentos.panel import PanelWorker
-from agentos.telegram_bot import TelegramBot
+from agentos.core.config import Config
+from agentos.integrations.communications import CommStore
+from agentos.integrations.connectors import _PERMIT, TelegramTransport
+from agentos.integrations.outbox import Outbox
+from agentos.integrations.telegram_bot import TelegramBot
+from agentos.panel.panel import PanelWorker
 
 
 def worker(tmp_path):

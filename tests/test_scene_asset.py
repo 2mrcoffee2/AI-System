@@ -6,8 +6,8 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from agentos.router import StructuredOutputError
-from agentos.scene_asset import (
+from agentos.core.router import StructuredOutputError
+from agentos.studios.scene.scene_asset import (
     AssetSpec,
     ReferenceObservation,
     build_asset_spec,
@@ -16,8 +16,12 @@ from agentos.scene_asset import (
     scene_route,
     structured_scene,
 )
-from agentos.scene_diagnostics import scene_failure
-from agentos.scene_templates import PlateParameters, catalog, plate_from_dimensions
+from agentos.studios.scene.scene_diagnostics import scene_failure
+from agentos.studios.scene.scene_templates import (
+    PlateParameters,
+    catalog,
+    plate_from_dimensions,
+)
 from agentos.tools.base import ToolError
 
 OAK_PROMPT = (
@@ -148,7 +152,7 @@ def test_render_asset_adds_fidelity_against_reference_photo(tmp_path, monkeypatc
                     '{"triangles": 10, "roundtrip": {"ok": true}}', encoding="utf-8")
         return Scene()
 
-    monkeypatch.setattr("agentos.scene_asset.SceneTools", fake_scene_tools)
+    monkeypatch.setattr("agentos.studios.scene.scene_asset.SceneTools", fake_scene_tools)
     sandbox = SimpleNamespace(memory="1g", cpus=1.0)
     reference = Image.new("RGB", (32, 32), (255, 255, 255))
     reference_bytes = BytesIO()

@@ -6,11 +6,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from agentos import stacks
-from agentos.config import Config
-from agentos.critic import review_commands
-from agentos.delivery import ensure_delivery_files
-from agentos.panel import create_app
+from agentos.agent.critic import review_commands
+from agentos.agent.delivery import ensure_delivery_files
+from agentos.core import stacks
+from agentos.core.config import Config
+from agentos.panel.panel import create_app
 from agentos.tools import Workspace
 from agentos.tools.sandbox import image_for_stack
 
@@ -108,12 +108,12 @@ def test_no_second_stack_list_in_code():
     pattern = re.compile(r"""["'](?:build-tools|agentos-sandbox:(?:node|build-tools|dotnet))["']"""
                          r"""|\{\s*["']empty["']\s*,\s*["']python["']|pattern="\^\((?:empty\|)?python\|node""")
     offenders = []
-    for path in [*ROOT.rglob("*.py"), *(ROOT / "static").glob("*.js")]:
+    for path in [*ROOT.rglob("*.py"), *(ROOT / "panel" / "static").glob("*.js")]:
         if path.name == "stacks.py" or "__pycache__" in path.parts:
             continue
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if pattern.search(line):
                 offenders.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
     assert offenders == []
-    code_js = (ROOT / "static" / "code.js").read_text(encoding="utf-8")
+    code_js = (ROOT / "panel" / "static" / "code.js").read_text(encoding="utf-8")
     assert "api('/stacks')" in code_js and "'node'" not in code_js

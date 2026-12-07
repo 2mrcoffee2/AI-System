@@ -2,10 +2,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentos.character_kit import prepare_kit
-from agentos.character_sheet import CharacterSheet
-from agentos.router import StructuredOutputError
-from agentos.scene_coverage import FeatureRequest
+from agentos.core.router import StructuredOutputError
+from agentos.studios.scene.character_kit import prepare_kit
+from agentos.studios.scene.character_sheet import CharacterSheet
+from agentos.studios.scene.scene_coverage import FeatureRequest
 
 DRUID = ("Stylized 3D character model of a forest druid in a leafy cloak and simple leather tunic, "
          "standing in an A-pose, full body, mid-poly game character, chunky stylized leaves, "

@@ -279,7 +279,7 @@ class DockerExecutor(Executor):
 
 def image_for_stack(stack: str, python_image: str = "agentos-sandbox:py") -> str:
     """Выбрать образ по стеку спецификации без выполнения входного текста."""
-    from ..stacks import for_text
+    from ..core.stacks import for_text
 
     return for_text(stack).image_or(python_image)
 

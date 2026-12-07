@@ -1,7 +1,7 @@
 import pytest
 
-from agentos.config import PrintCfg, SandboxCfg
-from agentos.print_scene import inspect_print
+from agentos.core.config import PrintCfg, SandboxCfg
+from agentos.studios.scene.print_scene import inspect_print
 from agentos.tools.base import ToolError
 
 
@@ -25,7 +25,7 @@ def test_analyzer_requires_workspace_stl_and_new_export(tmp_path):
 def test_default_repository_print_profile_and_old_override():
     from pathlib import Path
 
-    from agentos.config import load_config
+    from agentos.core.config import load_config
 
     config = load_config(Path(__file__).parents[1] / "config.yaml")
     profile = config.print.analysis_settings()

@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from agentos.config import PONY_NEGATIVE, PONY_PREFIX
-from agentos.scene_asset import CRITERIA
+from agentos.core.config import PONY_NEGATIVE, PONY_PREFIX
+from agentos.studios.scene.scene_asset import CRITERIA
 
 SPIKE = Path(__file__).parents[1] / "scripts" / "spike_image_to_3d"
 CANDIDATES = {"hunyuan3d_2_mini.json": "Hunyuan3D 2 (mini)", "triposr.json": "TripoSR",

@@ -9,7 +9,10 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from agentos.comfyui import (
+from agentos.core.config import ComfyUICfg, Config
+from agentos.core.png_meta import a1111_text, with_text
+from agentos.panel.panel import create_app
+from agentos.studios.image.comfyui import (
     ComfyOptions,
     ComfyUIProvider,
     apply_preset,
@@ -17,9 +20,6 @@ from agentos.comfyui import (
     find_preset,
     prompt_with_prefix,
 )
-from agentos.config import ComfyUICfg, Config
-from agentos.panel import create_app
-from agentos.png_meta import a1111_text, with_text
 from tests.test_comfyui import isolated_router, server
 
 PRESETS = ComfyUICfg().presets

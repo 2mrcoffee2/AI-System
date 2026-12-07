@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from agentos.character_finish_tools import (
+from agentos.studios.scene.character_finish_tools import (
     ASSET_IMAGE,
     CharacterFinishTools,
     FinishSpec,

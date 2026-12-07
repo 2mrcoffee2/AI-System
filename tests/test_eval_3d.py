@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from agentos import eval_3d
-from agentos.eval_3d import (
+from agentos.studios.scene import eval_3d
+from agentos.studios.scene.eval_3d import (
     CRITERION_KEYS,
     VIEW_NAMES,
     Eval3DRequest,
@@ -24,7 +24,7 @@ from agentos.eval_3d import (
     view_strip,
     write_table,
 )
-from agentos.scene_asset import quality_state
+from agentos.studios.scene.scene_asset import quality_state
 
 ROOT = Path(__file__).parents[1]
 REQUESTS = ROOT / "evals" / "3d" / "requests.json"
@@ -208,4 +208,4 @@ def test_blender_script_renders_back_view_only_on_request():
     source = read_script("blender_asset.py")
     assert 'if "back" in (data.get("views") or ()):' in source
     assert 'render(scene, "back.png")' in source
-    assert "back.png" not in str(__import__("agentos.scene_asset", fromlist=["ASSET_FILES"]).ASSET_FILES)
+    assert "back.png" not in str(__import__("agentos.studios.scene.scene_asset", fromlist=["ASSET_FILES"]).ASSET_FILES)

@@ -12,9 +12,9 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from agentos.config import Config
-from agentos.panel import create_app
-from agentos.state import Store
+from agentos.core.config import Config
+from agentos.core.state import Store
+from agentos.panel.panel import create_app
 
 HOST = {"Host": "localhost"}
 AUTH = {**HOST, "Authorization": "Bearer video-test"}
@@ -177,7 +177,7 @@ def test_missing_tts_only_blocks_its_language(tmp_path, monkeypatch, provider, m
 
 
 def test_prepare_keeps_english_scene_and_uses_local_translation_for_russian(tmp_path, monkeypatch):
-    from agentos.panel_video import VideoInput
+    from agentos.panel.panel_video import VideoInput
 
     worker, _ = setup(tmp_path, monkeypatch)
     worker.router.cfg.roles["fast"] = worker.router.cfg.roles["coder"]
@@ -206,7 +206,7 @@ def test_historical_russian_keeps_legacy_voice(tmp_path, monkeypatch):
 
 
 def test_russian_motion_translation_carries_scene_context(tmp_path, monkeypatch):
-    from agentos.panel_video import VideoInput
+    from agentos.panel.panel_video import VideoInput
 
     worker, _ = setup(tmp_path, monkeypatch)
     worker.router.cfg.roles["fast"] = worker.router.cfg.roles["coder"]
@@ -251,7 +251,7 @@ def test_i2v_snapshot_and_project_scope(tmp_path, monkeypatch):
     assert worker.video.first_frame(tid, options).startswith(b"\x89PNG")
     with worker.media.workspace(tid).open_file("reference.png", "wb") as stream:
         stream.write(b"tampered")
-    from agentos.panel_video import PipelineFailure
+    from agentos.panel.panel_video import PipelineFailure
     with pytest.raises(PipelineFailure, match="отсутствует или изменился"):
         worker.video.first_frame(tid, options)
 

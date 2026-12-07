@@ -7,9 +7,9 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from agentos.research_core import ResearchParams
-from agentos.research_panel import PanelResearch
-from agentos.state import Store
+from agentos.core.state import Store
+from agentos.panel.research_panel import PanelResearch
+from agentos.studios.research.research_core import ResearchParams
 
 
 def make_research(cfg, tmp_path, privacy="open"):

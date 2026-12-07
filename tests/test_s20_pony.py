@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from agentos.comfyui import ComfyOptions, ComfyUIProvider
+from agentos.studios.image.comfyui import ComfyOptions, ComfyUIProvider
 
 
 def test_pony_workflow_matches_saved_graph():

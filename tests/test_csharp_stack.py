@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from agentos import dotnet, stacks
-from agentos.config import Config
-from agentos.engine import TaskService, approval_required
-from agentos.project import ProjectRegistry
-from agentos.router import ChatResult
+from agentos.agent.engine import TaskService, approval_required
+from agentos.core import dotnet, stacks
+from agentos.core.config import Config
+from agentos.core.router import ChatResult
+from agentos.projects.project import ProjectRegistry
 from agentos.tools import DockerExecutor, Workspace
 from agentos.tools.sandbox import ExecResult
 

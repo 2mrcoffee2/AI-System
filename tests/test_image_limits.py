@@ -9,9 +9,9 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from agentos.bitmaps import MAX_UPLOAD, decode_bitmap
-from agentos.config import Config
-from agentos.panel import create_app
+from agentos.core.bitmaps import MAX_UPLOAD, decode_bitmap
+from agentos.core.config import Config
+from agentos.panel.panel import create_app
 
 HEADERS = {"Authorization": "Bearer t", "Host": "localhost"}
 

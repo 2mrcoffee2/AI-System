@@ -3,7 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
-from agentos.config import StatusCfg, load_config
+from agentos.core.config import StatusCfg, load_config
 
 
 def test_local_overlay_and_explicit_config_precedence(tmp_path, monkeypatch):

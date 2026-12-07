@@ -5,9 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentos.config import Config
-from agentos.dependencies import DependencyArgs, DependencyBroker, cached_wheel
-from agentos.engine import TaskService
+from agentos.agent.dependencies import DependencyArgs, DependencyBroker, cached_wheel
+from agentos.agent.engine import TaskService
+from agentos.core.config import Config
 from agentos.tools import DockerExecutor, Workspace, build_executor
 from agentos.tools import sandbox as sandbox_module
 from agentos.tools.base import ToolError
@@ -159,7 +159,7 @@ class ClosingExecutor:
 
 
 def test_engine_closes_container_on_success_and_on_crash(tmp_path):
-    from agentos.router import ChatResult
+    from agentos.core.router import ChatResult
 
     made = []
 

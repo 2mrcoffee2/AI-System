@@ -4,9 +4,9 @@ import json
 
 import pytest
 
-from agentos.character_sheet import PART_IDS, CharacterSheet, Cloak, Part
 from agentos.resources import SCRIPTS_DIR as SCRIPTS
-from agentos.scene_tools import ASSET_IMAGE
+from agentos.studios.scene.character_sheet import PART_IDS, CharacterSheet, Cloak, Part
+from agentos.studios.scene.scene_tools import ASSET_IMAGE
 from agentos.tools.sandbox import DockerExecutor
 from agentos.tools.workspace import Workspace
 

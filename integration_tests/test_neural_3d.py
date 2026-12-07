@@ -6,15 +6,15 @@ from threading import Event, Timer
 import pytest
 from PIL import Image
 
-from agentos.config import Config, SandboxCfg
-from agentos.gpu import GpuCoordinator
-from agentos.neural_3d import (
+from agentos.core.config import Config, SandboxCfg
+from agentos.core.gpu import GpuCoordinator
+from agentos.studios.scene.neural_3d import (
     Image3DProvider,
     NeuralRegistry,
     NeuralRequest,
     ProviderResult,
 )
-from agentos.neural_runtime import NeuralDocker, RunControl
+from agentos.studios.scene.neural_runtime import NeuralDocker, RunControl
 from agentos.tools.workspace import Workspace
 
 pytestmark = pytest.mark.docker
@@ -86,7 +86,10 @@ def test_vertex_projection_exports_color_and_marks_occlusion(tmp_path):
 
     from PIL import ImageDraw
 
-    from agentos.character_finish_tools import CharacterFinishTools, FinishSpec
+    from agentos.studios.scene.character_finish_tools import (
+        CharacterFinishTools,
+        FinishSpec,
+    )
     from agentos.tools.sandbox import DockerExecutor
 
     (tmp_path / "mesh.glb").write_bytes(GLB.read_bytes())

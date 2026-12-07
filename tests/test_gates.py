@@ -4,10 +4,11 @@ import json
 
 import pytest
 
-from agentos import gates, stacks
-from agentos.config import Config
-from agentos.engine import TaskService
-from agentos.router import ChatResult
+from agentos.agent import gates
+from agentos.agent.engine import TaskService
+from agentos.core import stacks
+from agentos.core.config import Config
+from agentos.core.router import ChatResult
 from agentos.tools.sandbox import ExecResult, Executor
 
 PY = stacks.require("python")
@@ -73,9 +74,9 @@ def test_loop_guard_order():
 
 @pytest.fixture(autouse=True)
 def critic_passes(monkeypatch):
-    from agentos.critic import Verdict
+    from agentos.agent.critic import Verdict
 
-    monkeypatch.setattr("agentos.critic.review_step", lambda *a, **k: Verdict.model_validate({"pass": True}))
+    monkeypatch.setattr("agentos.agent.critic.review_step", lambda *a, **k: Verdict.model_validate({"pass": True}))
 
 
 class Model:

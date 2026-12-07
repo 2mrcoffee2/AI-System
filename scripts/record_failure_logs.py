@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from agentos import stacks
+from agentos.core import stacks
 from agentos.tools import DockerExecutor, Workspace
 
 TEST = "from app import total\n\ndef test_total():\n    assert total([1, 2]) == 3\n"

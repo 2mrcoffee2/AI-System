@@ -6,11 +6,11 @@ import argparse
 import os
 from pathlib import Path
 
-from agentos.config import load_config
-from agentos.engine import TaskService
-from agentos.project import load_project
-from agentos.router import Router
-from agentos.web_tools import WebClient
+from agentos.agent.engine import TaskService
+from agentos.agent.web_tools import WebClient
+from agentos.core.config import load_config
+from agentos.core.router import Router
+from agentos.projects.project import load_project
 
 
 def main() -> int:

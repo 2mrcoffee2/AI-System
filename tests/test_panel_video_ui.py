@@ -10,11 +10,11 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).parents[1]
-STATIC = ROOT / "agentos" / "static"
+STATIC = ROOT / "agentos" / "panel" / "static"
 VIDEO = (STATIC / "video.js").read_text(encoding="utf-8")
 WORKSPACES = (STATIC / "workspaces.js").read_text(encoding="utf-8")
 PANEL_JS = (STATIC / "panel.js").read_text(encoding="utf-8")
-PANEL_PY = (ROOT / "agentos" / "panel.py").read_text(encoding="utf-8")
+PANEL_PY = (ROOT / "agentos" / "panel" / "panel.py").read_text(encoding="utf-8")
 CSS = (STATIC / "panel-v3.css").read_text(encoding="utf-8")
 CONTRACT = (ROOT / "docs" / "VIDEO_WEB.md").read_text(encoding="utf-8")
 

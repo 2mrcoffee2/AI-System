@@ -1,9 +1,9 @@
 """F4.3: вторая попытка оркестратора получает диагностику провала сама, без ручной передачи traceback."""
 
-from agentos import execution
-from agentos.execution import execute_plan, last_verify_diagnostic
-from agentos.planner import Plan
-from agentos.state import Store
+from agentos.agent import execution
+from agentos.agent.execution import execute_plan, last_verify_diagnostic
+from agentos.agent.planner import Plan
+from agentos.core.state import Store
 
 
 def test_last_verify_diagnostic_summarizes_last_failed_verify(tmp_path):

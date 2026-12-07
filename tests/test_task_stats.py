@@ -6,10 +6,11 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from agentos import cli, task_stats
-from agentos.config import Config
-from agentos.panel import create_app
-from agentos.state import Store
+from agentos import cli
+from agentos.core import task_stats
+from agentos.core.config import Config
+from agentos.core.state import Store
+from agentos.panel.panel import create_app
 
 
 def at(seconds):
@@ -114,7 +115,7 @@ def test_empty_summary_and_text():
 
 
 def test_profile_stage_durations_use_same_spans(store):
-    from agentos import perf
+    from agentos.core import perf
 
     store, _, _ = store
     names = {row.name: row.value for row in perf.stage_durations(store, source="x")}

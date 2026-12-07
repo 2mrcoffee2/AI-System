@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from agentos.art_review import ArtReviewDenied
-from agentos.comfyui import validate_art_content
+from agentos.studios.image.art_review import ArtReviewDenied
+from agentos.studios.image.comfyui import validate_art_content
 from tests.test_panel_media import HEADERS, TestAdapter, finish
 from tests.test_panel_media import panel as base_panel
 
@@ -98,7 +98,7 @@ def test_school_context_with_unclear_age_is_rejected_without_legacy_fields(image
 
 
 def test_review_failure_is_not_a_content_verdict(image_panel, monkeypatch):
-    from agentos.art_review import ArtReviewUnavailable
+    from agentos.studios.image.art_review import ArtReviewUnavailable
 
     adapter = TestAdapter()
     app, client = image_panel({"local": adapter})
@@ -127,7 +127,7 @@ def test_review_failure_is_not_a_content_verdict(image_panel, monkeypatch):
 
 
 def test_modern_translation_keeps_the_lower_prompt(image_panel, monkeypatch):
-    from agentos.comfyui import ComfyUIProvider
+    from agentos.studios.image.comfyui import ComfyUIProvider
 
     app, _ = image_panel()
     media = app.state.worker.media

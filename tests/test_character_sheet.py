@@ -1,6 +1,6 @@
 import pytest
 
-from agentos.character_sheet import CharacterSheet, parse_sheet
+from agentos.studios.scene.character_sheet import CharacterSheet, parse_sheet
 
 
 def test_roundtrip_slots_and_defaults():
@@ -56,7 +56,7 @@ def test_model_schema_lists_ids_for_each_slot():
 def test_targeted_revision(species, instruction, key, value):
     import copy
 
-    from agentos.character_kit import edit_sheet
+    from agentos.studios.scene.character_kit import edit_sheet
 
     original = CharacterSheet(body={"species": species}, seed=371, cloak={"id": "cloak_long"},
                               accessories=[{"id": "staff"}, {"id": "shield"}]).model_dump()
@@ -82,7 +82,7 @@ def test_named_skin_hair_and_eye_colors():
 
 
 def test_cloak_length_is_independent_of_hair_length():
-    from agentos.character_kit import prepare_kit
+    from agentos.studios.scene.character_kit import prepare_kit
 
     for text, cloak, hair in [
         ("Orc with long cloak and short hair", "cloak_long", "hair_short"),

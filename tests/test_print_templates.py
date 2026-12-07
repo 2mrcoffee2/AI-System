@@ -1,7 +1,12 @@
 import pytest
 
-from agentos.print_templates import PRINT_DESIGNS, print_source
-from agentos.scene_templates import PLATE_ID, catalog, supported, template_record
+from agentos.studios.scene.print_templates import PRINT_DESIGNS, print_source
+from agentos.studios.scene.scene_templates import (
+    PLATE_ID,
+    catalog,
+    supported,
+    template_record,
+)
 
 
 def test_catalog_and_source_generation():

@@ -1,5 +1,5 @@
-from agentos.forge import tool_digest
-from agentos.generated_registry import GeneratedRegistry
+from agentos.agent.forge.forge import tool_digest
+from agentos.agent.forge.generated_registry import GeneratedRegistry
 
 
 def test_registry_returns_at_most_eight_relevant_schemas(tmp_path):

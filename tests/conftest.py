@@ -1,8 +1,8 @@
 import httpx
 import pytest
 
-from agentos.config import Config
-from agentos.router import Router
+from agentos.core.config import Config
+from agentos.core.router import Router
 
 
 @pytest.fixture

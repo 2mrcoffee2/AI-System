@@ -7,7 +7,7 @@ from io import BytesIO
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from agentos.image_trash import RETENTION, ImageTrash
+from agentos.core.image_trash import RETENTION, ImageTrash
 from tests.test_panel_media import HEADERS, bitmap, project
 from tests.test_panel_media import panel as base_panel
 

@@ -2,11 +2,11 @@ import subprocess
 
 import pytest
 
-from agentos import tool_lifecycle as lifecycle_module
-from agentos.forge import tool_digest
-from agentos.generated_registry import GeneratedRegistry
-from agentos.state import Store
-from agentos.tool_lifecycle import ToolLifecycle
+from agentos.agent.forge import tool_lifecycle as lifecycle_module
+from agentos.agent.forge.forge import tool_digest
+from agentos.agent.forge.generated_registry import GeneratedRegistry
+from agentos.agent.forge.tool_lifecycle import ToolLifecycle
+from agentos.core.state import Store
 from agentos.tools import ToolError
 
 

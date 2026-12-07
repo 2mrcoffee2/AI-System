@@ -1,9 +1,9 @@
 import pytest
 
-from agentos.config import SandboxCfg
-from agentos.forge import ToolManifest
-from agentos.generated_registry import GeneratedRegistry
-from agentos.tool_forge import ToolForge, scan_generated_source
+from agentos.agent.forge.forge import ToolManifest
+from agentos.agent.forge.generated_registry import GeneratedRegistry
+from agentos.agent.forge.tool_forge import ToolForge, scan_generated_source
+from agentos.core.config import SandboxCfg
 from agentos.tools import ToolError, Workspace
 from agentos.tools.sandbox import ExecResult
 

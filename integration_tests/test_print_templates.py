@@ -5,9 +5,9 @@ import shlex
 
 import pytest
 
-from agentos.config import SandboxCfg
-from agentos.print_templates import PRINT_DESIGNS, print_source
-from agentos.scene_templates import render_organizer, template_record
+from agentos.core.config import SandboxCfg
+from agentos.studios.scene.print_templates import PRINT_DESIGNS, print_source
+from agentos.studios.scene.scene_templates import render_organizer, template_record
 from agentos.tools.sandbox import DockerExecutor
 from agentos.tools.workspace import Workspace
 

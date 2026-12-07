@@ -3,7 +3,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from agentos.panel import create_app
+from agentos.panel.panel import create_app
 from tests.test_panel_api import FakeRouter
 
 HEADERS = {"Authorization": "Bearer t", "Host": "localhost"}
@@ -71,8 +71,8 @@ def test_overview_exposes_project_local_counts_and_empty_state(tmp_path):
 
 @pytest.mark.security
 def test_pending_mirror_changes_block_delete_and_switch(tmp_path, monkeypatch):
-    from agentos.project import ProjectRegistry
-    from agentos.project_sync import ProjectSync
+    from agentos.projects.project import ProjectRegistry
+    from agentos.projects.project_sync import ProjectSync
 
     app = create_app(FakeRouter(), tmp_path / "data", token="t")
     client = TestClient(app, headers=HEADERS)
@@ -83,7 +83,7 @@ def test_pending_mirror_changes_block_delete_and_switch(tmp_path, monkeypatch):
     folder = worker.data_dir / "projects" / "p"
     work = folder / "work"
     ProjectSync(source, work, folder).sync_in()
-    monkeypatch.setattr("agentos.project_admin.to_wsl_path", lambda *args, **kwargs: source)
+    monkeypatch.setattr("agentos.panel.project_admin.to_wsl_path", lambda *args, **kwargs: source)
     monkeypatch.setattr(ProjectRegistry, "allowed_roots", lambda _: [tmp_path])
     with worker.store.connection() as db:
         db.execute("INSERT INTO projects VALUES(?,?,?,?,?,?,?,0)",

@@ -4,11 +4,11 @@ import json
 
 import pytest
 
-from agentos.config import SandboxCfg
-from agentos.prop_scene import PROP_FILES, prepare_prop, render_prop
-from agentos.prop_sheet import PROP_WORDS, PropSheet
+from agentos.core.config import SandboxCfg
 from agentos.resources import SCRIPTS_DIR as SOURCE
-from agentos.scene_tools import ASSET_IMAGE
+from agentos.studios.scene.prop_scene import PROP_FILES, prepare_prop, render_prop
+from agentos.studios.scene.prop_sheet import PROP_WORDS, PropSheet
+from agentos.studios.scene.scene_tools import ASSET_IMAGE
 from agentos.tools.sandbox import DockerExecutor
 from agentos.tools.workspace import Workspace
 

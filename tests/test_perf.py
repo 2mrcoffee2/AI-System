@@ -4,9 +4,10 @@ import json
 
 import httpx
 
-from agentos import cli, perf
-from agentos.config import Config
-from agentos.state import Store
+from agentos import cli
+from agentos.core import perf
+from agentos.core.config import Config
+from agentos.core.state import Store
 
 
 def cfg():
@@ -14,7 +15,7 @@ def cfg():
 
 
 def test_dry_run_collects_every_group_without_real_services(monkeypatch):
-    monkeypatch.setattr("agentos.perf.subprocess.run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no process")))
+    monkeypatch.setattr("agentos.core.perf.subprocess.run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no process")))
     rows = perf.collect(cfg(), dry_run=True, roles=None, docker_runs=2)
     groups = {row.group for row in rows}
     assert {"ollama", "gpu", "docker", "sqlite", "sse", "панель", "comfyui"} <= groups

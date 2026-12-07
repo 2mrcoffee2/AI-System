@@ -8,20 +8,20 @@ from pathlib import Path
 import pytest
 import yaml
 
-from agentos import task_stats
-from agentos.config import Config, SandboxCfg
-from agentos.engine import TaskService
-from agentos.forge import (
+from agentos.agent.engine import TaskService
+from agentos.agent.forge.forge import (
     ToolManifest,
     load_generated_tool,
     run_generated_tool,
     tool_digest,
 )
-from agentos.generated_registry import GeneratedRegistry
-from agentos.router import ChatResult
-from agentos.state import Store
-from agentos.tool_forge import ToolForge, write_manifest
-from agentos.tool_lifecycle import ToolLifecycle
+from agentos.agent.forge.generated_registry import GeneratedRegistry
+from agentos.agent.forge.tool_forge import ToolForge, write_manifest
+from agentos.agent.forge.tool_lifecycle import ToolLifecycle
+from agentos.core import task_stats
+from agentos.core.config import Config, SandboxCfg
+from agentos.core.router import ChatResult
+from agentos.core.state import Store
 from agentos.tools import ToolError, Workspace
 from agentos.tools import sandbox as sandbox_mod
 from agentos.tools.sandbox import ExecResult
@@ -188,12 +188,12 @@ def test_tool_cannot_read_outside_project(tmp_path, monkeypatch, path):
 
 
 def test_revoke_keeps_finished_task_intact(tmp_path, monkeypatch):
-    from agentos.critic import Verdict
+    from agentos.agent.critic import Verdict
 
-    monkeypatch.setattr("agentos.critic.review_step", lambda *a, **k: Verdict.model_validate({"pass": True}))
+    monkeypatch.setattr("agentos.agent.critic.review_step", lambda *a, **k: Verdict.model_validate({"pass": True}))
     generated = tmp_path / "tools" / "generated"
     make(generated)
-    monkeypatch.setattr("agentos.engine.run_generated_tool", lambda *a, **k: {"words": 3})
+    monkeypatch.setattr("agentos.agent.engine.run_generated_tool", lambda *a, **k: {"words": 3})
     turns = [[], [("find_tool", {"query": "посчитать слова"})], [("word_count", {"path": "a.txt"})],
              [("write_file", {"path": "result.txt", "content": "3\n"}), ("finish", {"success": True, "summary": "ok"})]]
 

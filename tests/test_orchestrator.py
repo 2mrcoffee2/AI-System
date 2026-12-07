@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentos.orchestrator import Spec, intake
+from agentos.agent.orchestrator import Spec, intake
 
 
 @pytest.mark.parametrize("prompt", [

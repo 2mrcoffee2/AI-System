@@ -4,9 +4,9 @@ import argparse
 import json
 import time
 
-from agentos.character_kit import prepare_kit
-from agentos.config import load_config
-from agentos.router import AgentOSError, Router
+from agentos.core.config import load_config
+from agentos.core.router import AgentOSError, Router
+from agentos.studios.scene.character_kit import prepare_kit
 
 # Явно запрошенные свойства и запреты заданы независимо от словаря интерпретатора.
 CASES = [

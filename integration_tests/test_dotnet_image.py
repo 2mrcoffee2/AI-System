@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from agentos.stacks import NETWORK_PROBE
+from agentos.core.stacks import NETWORK_PROBE
 from agentos.tools import DockerExecutor, Workspace
 
 pytestmark = pytest.mark.docker

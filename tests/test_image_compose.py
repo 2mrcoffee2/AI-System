@@ -6,9 +6,9 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from agentos.config import Config
-from agentos.panel import create_app
-from agentos.router import ChatResult, OllamaUnavailable
+from agentos.core.config import Config
+from agentos.core.router import ChatResult, OllamaUnavailable
+from agentos.panel.panel import create_app
 
 HEADERS = {"Host": "localhost", "Authorization": "Bearer t"}
 
@@ -66,7 +66,7 @@ def test_compose_reports_local_model_unavailable(tmp_path):
     ("sdxl.safetensors", False),
 ])
 def test_queue_composes_description_and_saves_clip_graph(tmp_path, monkeypatch, checkpoint, pony):
-    from agentos.comfyui import CYRILLIC, ComfyOptions, ComfyUIProvider
+    from agentos.studios.image.comfyui import CYRILLIC, ComfyOptions, ComfyUIProvider
 
     description = "портрет рыцаря в доспехах, мягкий свет, масляная живопись"
     tags = "knight portrait, armor, soft lighting, oil painting"

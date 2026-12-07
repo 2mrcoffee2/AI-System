@@ -3,8 +3,8 @@ from types import SimpleNamespace
 import httpx
 from PIL import Image
 
-from agentos.config import Config
-from agentos.kit_review import KIT_VIEWS, KitReview, rank_kit, review_kit
+from agentos.core.config import Config
+from agentos.studios.scene.kit_review import KIT_VIEWS, KitReview, rank_kit, review_kit
 from agentos.tools.workspace import Workspace
 
 
@@ -51,8 +51,8 @@ def test_calibrated_checklist_keeps_owner_rating_separate(tmp_path, monkeypatch)
     import json
 
     workspace = Workspace(tmp_path)
-    monkeypatch.setattr("agentos.kit_review.CHECKLIST_RELIABLE", True)
-    monkeypatch.setattr("agentos.kit_review.CHECKLIST_THRESHOLD", 4)
+    monkeypatch.setattr("agentos.studios.scene.kit_review.CHECKLIST_RELIABLE", True)
+    monkeypatch.setattr("agentos.studios.scene.kit_review.CHECKLIST_THRESHOLD", 4)
     for _, name in KIT_VIEWS:
         Image.new("RGB", (16, 16), "white").save(tmp_path / name)
     fields = ("face", "hands", "grip", "clothing", "proportions", "pose")
@@ -73,7 +73,7 @@ def test_calibrated_checklist_keeps_owner_rating_separate(tmp_path, monkeypatch)
 
 
 def test_checklist_rejects_missing_anatomy_and_counts_uncertainty():
-    from agentos.kit_review import KitChecklist, checklist_score
+    from agentos.studios.scene.kit_review import KitChecklist, checklist_score
 
     keys = ("face", "hands", "grip", "clothing", "proportions", "pose")
     scores = dict.fromkeys(keys, "yes") | {"defects": [], "comment": ""}
@@ -87,8 +87,8 @@ def test_checklist_rejects_missing_anatomy_and_counts_uncertainty():
 def test_retry_uses_schema_and_returns_no_score_on_exhaustion(tmp_path):
     import json
 
-    from agentos.kit_review import KitChecklist
-    from agentos.router import Router
+    from agentos.core.router import Router
+    from agentos.studios.scene.kit_review import KitChecklist
 
     work = Workspace(tmp_path)
     for _, filename in KIT_VIEWS:

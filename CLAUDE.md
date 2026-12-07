@@ -42,8 +42,10 @@
 
 ## Основные папки
 
-`agentos/` — ядро (роутер моделей, движок агента, оркестратор, инструменты,
-песочница, память); `agentos/static/` — панель (JS/CSS, без сборки);
+`agentos/` — пакет по подпакетам (P3): `core/` (инфраструктура), `agent/`
+(цикл агента, движок, оркестратор), `studios/` (image/video/research/scene),
+`panel/` (веб-панель и `panel/static/` — JS/CSS без сборки), `projects/`,
+`integrations/`, `tools/`, `cli/`; `agentos/scripts_data/` — см. выше.
 `sandbox/` — Dockerfile-ы песочниц (`py`, `node`, `build-tools`, `dotnet`,
 `3d-assets`); `tests/` — unit/security-тесты; `integration_tests/` — тесты
 с маркером `docker`; `docs/` — документация и аудиты.

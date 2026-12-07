@@ -8,11 +8,11 @@ from pathlib import Path
 import httpx
 import yaml
 
-from agentos.cc0_body import stage_cc0
-from agentos.character_kit import ASSET_IMAGE, KIT_SCRIPTS, prepare_kit
-from agentos.config import Config
-from agentos.kit_review import KIT_VIEWS, review_kit
-from agentos.router import Router
+from agentos.core.config import Config
+from agentos.core.router import Router
+from agentos.studios.scene.cc0_body import stage_cc0
+from agentos.studios.scene.character_kit import ASSET_IMAGE, KIT_SCRIPTS, prepare_kit
+from agentos.studios.scene.kit_review import KIT_VIEWS, review_kit
 from agentos.tools.sandbox import DockerExecutor
 from agentos.tools.workspace import Workspace
 

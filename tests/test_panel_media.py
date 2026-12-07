@@ -9,12 +9,12 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from agentos.config import Config
-from agentos.panel import create_app
-from agentos.scene_pipeline import SceneResult
-from agentos.scene_templates import OrganizerParameters, organizer_source
-from agentos.scene_tools import openscad_command
-from agentos.state import Store
+from agentos.core.config import Config
+from agentos.core.state import Store
+from agentos.panel.panel import create_app
+from agentos.studios.scene.scene_pipeline import SceneResult
+from agentos.studios.scene.scene_templates import OrganizerParameters, organizer_source
+from agentos.studios.scene.scene_tools import openscad_command
 from agentos.tools import Snapshots, Workspace
 from agentos.tools.base import ToolError
 
@@ -135,14 +135,14 @@ def test_scene_template_versions_and_validation(panel, monkeypatch):
     def model(*args):
         pytest.fail("Шаблон не должен обращаться к Ollama")
 
-    monkeypatch.setattr("agentos.panel_media.local_ollama", model)
-    monkeypatch.setattr("agentos.panel_media.render_organizer", render)
+    monkeypatch.setattr("agentos.panel.panel_media.local_ollama", model)
+    monkeypatch.setattr("agentos.panel.panel_media.render_organizer", render)
     catalog = client.get("/scene/templates", headers=HEADERS).json()
     assert catalog[0]["schema"]["properties"]["width_mm"]["default"] == 120
     start = {"project_id": None, "template_id": "organizer", "template_version": 1, "parameters": {}}
-    monkeypatch.setattr("agentos.panel_media.scene_image_available", lambda: False)
+    monkeypatch.setattr("agentos.panel.panel_media.scene_image_available", lambda: False)
     assert client.post("/scene/template-tasks", headers=HEADERS, json=start).status_code == 503
-    monkeypatch.setattr("agentos.panel_media.scene_image_available", lambda: True)
+    monkeypatch.setattr("agentos.panel.panel_media.scene_image_available", lambda: True)
     assert client.post("/scene/template-tasks", headers=HEADERS, json={**start, "template_version": 2}).status_code == 404
     assert client.post("/scene/template-tasks", headers=HEADERS, json={**start, "source": "cube(3);"}).status_code == 422
     for changes in ({"width_mm": "150"}, {"width_mm": True}, {"unknown": 42},
@@ -195,9 +195,9 @@ def test_character_is_project_scoped_and_text_does_not_require_vision(panel, tmp
     project(app, tmp_path)
     worker = app.state.worker
     monkeypatch.setattr(worker.media.managed, "root", lambda _: tmp_path / "work")
-    monkeypatch.setattr("agentos.panel_media.installed_roles", lambda _: {"fast": True})
-    monkeypatch.setattr("agentos.panel_media.scene_image_available", lambda: True)
-    monkeypatch.setattr("agentos.panel_media.docker_image_available", lambda _: True)
+    monkeypatch.setattr("agentos.panel.panel_media.installed_roles", lambda _: {"fast": True})
+    monkeypatch.setattr("agentos.panel.panel_media.scene_image_available", lambda: True)
+    monkeypatch.setattr("agentos.panel.panel_media.docker_image_available", lambda _: True)
     body = {"backend": "auto", "prompt": "Masked human character", "project_id": "project"}
     denied = client.post("/scene/tasks", headers=HEADERS,
                          json={**body, "reference": base64.b64encode(bitmap()).decode(), "mime": "image/png"})
@@ -283,11 +283,11 @@ def test_invalid_image_upload_is_rejected(panel, data, mime, status):
 
 def test_scene_preflight_and_export(panel, monkeypatch):
     app, client = panel()
-    monkeypatch.setattr("agentos.panel_media.installed_roles",
+    monkeypatch.setattr("agentos.panel.panel_media.installed_roles",
                         lambda router: {"coder": True, "heavy": True, "vision": False})
-    monkeypatch.setattr("agentos.panel_media.scene_image_available", lambda: False)
+    monkeypatch.setattr("agentos.panel.panel_media.scene_image_available", lambda: False)
     assert client.post("/scene/tasks", headers=HEADERS, json={"prompt": "куб"}).status_code == 503
-    monkeypatch.setattr("agentos.panel_media.scene_image_available", lambda: True)
+    monkeypatch.setattr("agentos.panel.panel_media.scene_image_available", lambda: True)
     photo = {"reference": base64.b64encode(bitmap("JPEG")).decode(), "mime": "image/jpeg"}
     assert client.post("/scene/tasks", headers=HEADERS, json={"prompt": "куб", **photo}).status_code == 503
 
@@ -301,7 +301,7 @@ def test_scene_preflight_and_export(panel, monkeypatch):
         (workspace / "file.png").write_bytes(bitmap())
         return SceneResult("geometry_only", 1, workspace, "file.stl", "file.png", "")
 
-    monkeypatch.setattr("agentos.panel_media.build_scene", build)
+    monkeypatch.setattr("agentos.panel.panel_media.build_scene", build)
     response = client.post("/scene/tasks", headers=HEADERS, json={
         "prompt": "куб", "backend": "blender", "dimensions_mm": [1, 2, 3], "features": ["отверстие"],
     })
@@ -333,8 +333,8 @@ def test_openscad_source_is_published_with_scene_and_scoped_to_project(panel, tm
         db.execute("INSERT INTO projects VALUES(?,?,?,?,?,?,?,0)",
                    ("other", "other", r"D:\other", str(tmp_path / "other"), "mirror", "confidential", "now"))
     monkeypatch.setattr(worker.media.managed, "root", lambda _: target)
-    monkeypatch.setattr("agentos.panel_media.installed_roles", lambda _: {"coder": True})
-    monkeypatch.setattr("agentos.panel_media.scene_image_available", lambda: True)
+    monkeypatch.setattr("agentos.panel.panel_media.installed_roles", lambda _: {"coder": True})
+    monkeypatch.setattr("agentos.panel.panel_media.scene_image_available", lambda: True)
     source = b"// byte fidelity\r\ncube(7);\r\n"
 
     def build(requirements, router, data_dir, workspace, **options):
@@ -343,7 +343,7 @@ def test_openscad_source_is_published_with_scene_and_scoped_to_project(panel, tm
         (workspace / "file.png").write_bytes(bitmap())
         return SceneResult("done", 2, workspace, "file.stl", "file.png", "", source=source)
 
-    monkeypatch.setattr("agentos.panel_media.build_scene", build)
+    monkeypatch.setattr("agentos.panel.panel_media.build_scene", build)
     task = client.post("/scene/tasks", headers=HEADERS, json={
         "prompt": "куб", "backend": "openscad", "project_id": "project",
     }).json()["id"]
@@ -456,17 +456,17 @@ def test_image_artifact_can_be_saved_downloaded_and_deleted(panel, tmp_path, mon
 
 
 def test_failed_photo_keeps_safe_diagnostic_after_restart(panel, monkeypatch):
-    from agentos.router import StructuredOutputError
+    from agentos.core.router import StructuredOutputError
 
     app, client = panel()
-    monkeypatch.setattr("agentos.panel_media.installed_roles",
+    monkeypatch.setattr("agentos.panel.panel_media.installed_roles",
                         lambda router: dict.fromkeys(("coder", "heavy", "vision"), True))
-    monkeypatch.setattr("agentos.panel_media.scene_image_available", lambda: True)
+    monkeypatch.setattr("agentos.panel.panel_media.scene_image_available", lambda: True)
 
     def describe(*args, **kwargs):
         raise StructuredOutputError("Приватный ответ модели")
 
-    monkeypatch.setattr("agentos.panel_media.describe_photo", describe)
+    monkeypatch.setattr("agentos.panel.panel_media.describe_photo", describe)
     task = client.post("/scene/tasks", headers=HEADERS, json={
         "prompt": "куб", "backend": "blender", "mime": "image/png",
         "reference": base64.b64encode(bitmap()).decode(),
@@ -483,7 +483,7 @@ def test_failed_photo_keeps_safe_diagnostic_after_restart(panel, monkeypatch):
 
 
 def test_archived_scene_recovers_child_review_without_leaking_text(panel):
-    from agentos.state import Store
+    from agentos.core.state import Store
 
     app, client = panel()
     worker = app.state.worker
@@ -534,9 +534,9 @@ def test_scene_vision_keeps_schema_and_budget_for_thinking_model(tmp_path):
 
     import httpx
 
-    from agentos.photo_scene import describe_photo
-    from agentos.router import Router
-    from agentos.scene_pipeline import SceneRequirements, review_image
+    from agentos.core.router import Router
+    from agentos.studios.scene.photo_scene import describe_photo
+    from agentos.studios.scene.scene_pipeline import SceneRequirements, review_image
 
     photo = tmp_path / "photo.png"
     from PIL import ImageDraw
@@ -573,9 +573,9 @@ def test_openscad_photo_records_relations_and_separate_size_axes(tmp_path):
 
     import httpx
 
-    from agentos.photo_scene import describe_photo
-    from agentos.router import Router
-    from agentos.scene_pipeline import PHOTO_LAYOUT_TOKEN_BUDGET
+    from agentos.core.router import Router
+    from agentos.studios.scene.photo_scene import describe_photo
+    from agentos.studios.scene.scene_pipeline import PHOTO_LAYOUT_TOKEN_BUDGET
 
     photo = tmp_path / "photo.png"
     photo.write_bytes(bitmap())
@@ -603,8 +603,8 @@ def test_openscad_photo_records_relations_and_separate_size_axes(tmp_path):
 
 
 def test_archived_scene_reports_known_blender_api_error_without_raw_log(panel):
-    from agentos.scene_diagnostics import scene_failure
-    from agentos.state import Store
+    from agentos.core.state import Store
+    from agentos.studios.scene.scene_diagnostics import scene_failure
 
     app, client = panel()
     worker = app.state.worker
@@ -639,16 +639,16 @@ def test_archived_scene_reports_known_blender_api_error_without_raw_log(panel):
 def test_character_edit_keeps_ancestors_and_sheet(panel, monkeypatch, tmp_path):
     import json
 
-    from agentos.character_sheet import CharacterSheet
-    from agentos.model_versions import details
+    from agentos.studios.scene.character_sheet import CharacterSheet
+    from agentos.studios.scene.model_versions import details
 
     app, client = panel()
     project(app, tmp_path)
     worker = app.state.worker
-    monkeypatch.setattr("agentos.panel_media.installed_roles", lambda *_: {})
-    monkeypatch.setattr("agentos.panel_media.scene_image_available", lambda: True)
-    monkeypatch.setattr("agentos.panel_media.docker_image_available", lambda *_: True)
-    monkeypatch.setattr("agentos.panel_media.cc0_available", lambda *_: False)
+    monkeypatch.setattr("agentos.panel.panel_media.installed_roles", lambda *_: {})
+    monkeypatch.setattr("agentos.panel.panel_media.scene_image_available", lambda: True)
+    monkeypatch.setattr("agentos.panel.panel_media.docker_image_available", lambda *_: True)
+    monkeypatch.setattr("agentos.panel.panel_media.cc0_available", lambda *_: False)
     options = {"windows_path": r"D:\test", "asset": "character"}
     parent = worker.enqueue("Друид", "", "project", "scene", options)
     first = parent

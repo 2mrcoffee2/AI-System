@@ -7,16 +7,16 @@ from threading import Event
 import pytest
 from PIL import Image
 
-from agentos import neural_3d
-from agentos.config import Config, load_config
-from agentos.gpu import GpuCoordinator
-from agentos.neural_3d import (
+from agentos.core.config import Config, load_config
+from agentos.core.gpu import GpuCoordinator
+from agentos.studios.scene import neural_3d
+from agentos.studios.scene.neural_3d import (
     Image3DProvider,
     NeuralRegistry,
     NeuralRequest,
     ProviderResult,
 )
-from agentos.neural_runtime import RunControl
+from agentos.studios.scene.neural_runtime import RunControl
 from agentos.tools.base import ToolError
 
 

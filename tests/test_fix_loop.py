@@ -5,12 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from agentos import failures, stacks
-from agentos.config import Config
-from agentos.critic import Verdict, apply_criteria, review_step, split_criteria
-from agentos.engine import SELF_CHECK, TaskService
-from agentos.orchestrator import Spec
-from agentos.router import ChatResult
+from agentos.agent.critic import Verdict, apply_criteria, review_step, split_criteria
+from agentos.agent.engine import SELF_CHECK, TaskService
+from agentos.agent.orchestrator import Spec
+from agentos.core import failures, stacks
+from agentos.core.config import Config
+from agentos.core.router import ChatResult
 from agentos.tools import ToolRegistry, Workspace
 from agentos.tools.fs import register_fs_tools
 from agentos.tools.sandbox import ExecResult, Executor
@@ -90,7 +90,7 @@ def test_rewrite_with_identical_content_is_rejected(tmp_path):
 
 @pytest.fixture(autouse=True)
 def critic_passes(monkeypatch):
-    monkeypatch.setattr("agentos.critic.review_step", lambda *a, **k: Verdict.model_validate({"pass": True}))
+    monkeypatch.setattr("agentos.agent.critic.review_step", lambda *a, **k: Verdict.model_validate({"pass": True}))
 
 
 class Scripted:

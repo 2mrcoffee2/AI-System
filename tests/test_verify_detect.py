@@ -4,11 +4,11 @@ import json
 
 import pytest
 
-from agentos import stacks
-from agentos.config import Config
-from agentos.delivery import ensure_delivery_files
-from agentos.engine import TaskService
-from agentos.router import ChatResult
+from agentos.agent.delivery import ensure_delivery_files
+from agentos.agent.engine import TaskService
+from agentos.core import stacks
+from agentos.core.config import Config
+from agentos.core.router import ChatResult
 from agentos.tools import DockerExecutor, Workspace
 from agentos.tools.sandbox import ExecResult
 

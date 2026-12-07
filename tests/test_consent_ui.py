@@ -9,11 +9,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from agentos.config import Config
-from agentos.panel import create_app
+from agentos.core.config import Config
+from agentos.panel.panel import create_app
 from tests.test_art_consent import Comfy
 
-ROOT = Path(__file__).parents[1] / "agentos"
+ROOT = Path(__file__).parents[1] / "agentos" / "panel"
 STATIC = ROOT / "static"
 HEADERS = {"Authorization": "Bearer t", "Host": "localhost"}
 INLINE = re.compile(r"""\son[a-z]+\s*=\s*["']""", re.IGNORECASE)

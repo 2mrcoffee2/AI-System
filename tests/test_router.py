@@ -4,7 +4,7 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-from agentos.router import (
+from agentos.core.router import (
     AgentOSError,
     ContextOverflow,
     ModelNotInstalled,

@@ -3,17 +3,17 @@ import sys
 
 import pytest
 
-from agentos.config import Config
-from agentos.engine import TaskService, compact_history
-from agentos.router import ChatResult
+from agentos.agent.engine import TaskService, compact_history
+from agentos.core.config import Config
+from agentos.core.router import ChatResult
 from agentos.tools.sandbox import ExecResult, LocalExecutor
 
 
 @pytest.fixture(autouse=True)
 def fake_critic(monkeypatch):
     """Независимая модель Critic проверяется отдельно от цикла задачи."""
-    from agentos.critic import Verdict
-    monkeypatch.setattr("agentos.critic.review_step", lambda *args, **kwargs: Verdict.model_validate({"pass": True}))
+    from agentos.agent.critic import Verdict
+    monkeypatch.setattr("agentos.agent.critic.review_step", lambda *args, **kwargs: Verdict.model_validate({"pass": True}))
 
 @pytest.mark.slow
 def test_repair_loop(tmp_path):
@@ -251,7 +251,7 @@ def test_episodic_summary_is_saved_and_indexed(tmp_path):
     task = service.run("задача", max_steps=0)
     with service.store.connection() as db:
         assert db.execute("SELECT text FROM summaries WHERE task_id=?", (task,)).fetchone()[0] == "создан файл"
-    from agentos.memory import VectorIndex
+    from agentos.core.memory import VectorIndex
     assert VectorIndex(service.store.path, service.router).search("файл")[0]["path"] == f"episodes/{task}.md"
 
 
@@ -277,7 +277,7 @@ def test_find_tool_exposes_only_selected_generated_schema(tmp_path):
     directory = tmp_path / "tools" / "generated" / "sample_tool"
     (directory / "tests").mkdir(parents=True)
     (directory / "main.py").write_text("print('{}')")
-    from agentos.forge import tool_digest
+    from agentos.agent.forge.forge import tool_digest
 
     # T19.12: в модель попадает только проверенный инструмент с внятным описанием.
     (directory / "manifest.yaml").write_text(
@@ -316,7 +316,7 @@ def test_find_tool_exposes_only_selected_generated_schema(tmp_path):
 
 
 def test_openscad_recovers_text_write_before_native_finish(tmp_path):
-    from agentos.scene_pipeline import OPENSCAD_STACK
+    from agentos.studios.scene.scene_pipeline import OPENSCAD_STACK
 
     source = "cube(12);\n"
     message = {
@@ -345,7 +345,7 @@ def test_openscad_recovers_text_write_before_native_finish(tmp_path):
 
 
 def test_openscad_text_write_refuses_another_path():
-    from agentos.engine import _recover_openscad_write
+    from agentos.agent.engine import _recover_openscad_write
 
     content = ("<function=write_file>\n<parameter=path>\n../model.scad\n</parameter>\n"
                "<parameter=content>\ncube(12);\n</parameter>\n</function>\n</tool_call>")

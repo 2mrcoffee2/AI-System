@@ -6,8 +6,8 @@ from contextlib import redirect_stdout
 
 import pytest
 
-from agentos.perf import context_benchmark
-from agentos.state import Store
+from agentos.core.perf import context_benchmark
+from agentos.core.state import Store
 from agentos.tools import ToolRegistry, Workspace
 from agentos.tools.base import truncate
 from agentos.tools.fs import register_fs_tools

@@ -10,17 +10,17 @@ import threading
 
 import pytest
 
-from agentos.config import default_research_depths
-from agentos.research_core import ResearchParams, ResearchStore
-from agentos.research_pipeline import (
+from agentos.agent.web_tools import SearchHit, WebBlocked, WebPage
+from agentos.core.config import default_research_depths
+from agentos.core.router import ChatResult
+from agentos.core.state import Store
+from agentos.studios.research.research_core import ResearchParams, ResearchStore
+from agentos.studios.research.research_pipeline import (
     Decomposition,
     Extraction,
     ReportResult,
     ResearchPipeline,
 )
-from agentos.router import ChatResult
-from agentos.state import Store
-from agentos.web_tools import SearchHit, WebBlocked, WebPage
 
 
 class FakeSearchProvider:

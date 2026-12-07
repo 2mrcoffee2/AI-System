@@ -6,7 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentos import cli, dotnet, stacks
+from agentos import cli
+from agentos.core import dotnet, stacks
 from agentos.tools import DockerExecutor, Workspace
 from agentos.tools.sandbox import ExecResult
 

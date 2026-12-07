@@ -5,7 +5,12 @@ from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
-from agentos.eval_3d import dry_run, load_requests, score_row, score_with_vision
+from agentos.studios.scene.eval_3d import (
+    dry_run,
+    load_requests,
+    score_row,
+    score_with_vision,
+)
 
 REQUESTS = Path(__file__).parents[1] / "evals" / "3d" / "run1.json"
 
@@ -40,8 +45,8 @@ def test_visual_checklist_is_advisory(tmp_path):
 
 
 def test_kit_eval_recovers_from_rejected_model_sheet(tmp_path, monkeypatch):
-    from agentos import eval_3d
-    from agentos.router import StructuredOutputError
+    from agentos.core.router import StructuredOutputError
+    from agentos.studios.scene import eval_3d
 
     requested = load_requests(REQUESTS)[0]
     real_prepare = eval_3d.prepare_kit

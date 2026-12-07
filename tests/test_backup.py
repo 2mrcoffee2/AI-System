@@ -2,7 +2,12 @@ import tarfile
 
 import pytest
 
-from agentos.backup import RestoreError, backup_sources, create_backup, restore_backup
+from agentos.core.backup import (
+    RestoreError,
+    backup_sources,
+    create_backup,
+    restore_backup,
+)
 
 
 @pytest.fixture

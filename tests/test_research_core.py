@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import pytest
 
-from agentos.research_core import (
+from agentos.agent.web_tools import WebBlocked
+from agentos.core.state import Store
+from agentos.studios.research.research_core import (
     ResearchSource,
     ResearchStore,
     claim_supported,
     normalize_text,
     public_domain,
 )
-from agentos.state import Store
-from agentos.web_tools import WebBlocked
 
 
 @pytest.fixture

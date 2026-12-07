@@ -6,10 +6,10 @@ from itertools import pairwise
 
 import httpx
 
-from agentos.config import Config
-from agentos.model_planner import ModelPlanner
-from agentos.router import Router
-from agentos.state import Store, gpu_group, pick_candidate
+from agentos.core.config import Config
+from agentos.core.router import Router
+from agentos.core.state import Store, gpu_group, pick_candidate
+from agentos.panel.model_planner import ModelPlanner
 
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
 

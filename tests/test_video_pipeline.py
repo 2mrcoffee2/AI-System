@@ -12,9 +12,9 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from agentos import video_pipeline as pipeline
-from agentos.video_assembler import VideoAssemblyResult
-from agentos.video_pipeline import (
+from agentos.studios.video import video_pipeline as pipeline
+from agentos.studios.video.video_assembler import VideoAssemblyResult
+from agentos.studios.video.video_pipeline import (
     BatchSpec,
     JobSpec,
     MediaProbe,
@@ -26,7 +26,12 @@ from agentos.video_pipeline import (
     load_batch,
     to_windows_path,
 )
-from agentos.video_worker import Worker, authored_captions, pyav_conflict, timestamp
+from agentos.studios.video.video_worker import (
+    Worker,
+    authored_captions,
+    pyav_conflict,
+    timestamp,
+)
 
 PROBE = {"streams": [{"codec_type": "video", "width": 704, "height": 1280},
                      {"codec_type": "audio"}],
@@ -346,7 +351,7 @@ def test_resume_rebuilds_when_result_unreadable(tmp_path, assembled):
 
 
 def test_build_pipeline_picks_fixtures(tmp_path):
-    from agentos.config import Config
+    from agentos.core.config import Config
 
     cfg = Config.model_validate({"roles": {"fast": {"model": "x"}}})
     spec = BatchSpec.model_validate(batch_data(tmp_path / "out", count=1))
@@ -482,7 +487,7 @@ def test_stage_requires_produced_file(tmp_path, assembled):
 
 def test_worker_script_native_stays_in_package():
     worker = SpeechWorker(ToolsSpec(worker_python="python3"))
-    assert worker.script().endswith("agentos/video_worker.py")
+    assert worker.script().endswith("agentos/studios/video/video_worker.py")
 
 
 def test_worker_script_without_staging_is_explained():

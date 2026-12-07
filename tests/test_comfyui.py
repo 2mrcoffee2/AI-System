@@ -12,10 +12,14 @@ import httpx
 import pytest
 from PIL import Image
 
-from agentos.comfyui import ComfyUIProvider, ImageCancelled, validate_art_content
-from agentos.config import ComfyUICfg, Config
-from agentos.panel import create_app
-from agentos.router import ChatResult
+from agentos.core.config import ComfyUICfg, Config
+from agentos.core.router import ChatResult
+from agentos.panel.panel import create_app
+from agentos.studios.image.comfyui import (
+    ComfyUIProvider,
+    ImageCancelled,
+    validate_art_content,
+)
 
 pytestmark = pytest.mark.security
 

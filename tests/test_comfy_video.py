@@ -9,13 +9,13 @@ from uuid import uuid4
 
 import pytest
 
-from agentos.comfy_video import (
+from agentos.core.config import ComfyUICfg
+from agentos.studios.video.comfy_video import (
     VideoOptions,
     WanReferenceError,
     WanSubmissionUnknown,
     WanVideoProvider,
 )
-from agentos.config import ComfyUICfg
 
 CLIP = b"\x00\x00\x00\x18ftypmp42" + b"video" * 8
 

@@ -4,10 +4,10 @@ import json
 
 import pytest
 
-from agentos.character_kit import KIT_SCRIPTS
-from agentos.character_sheet import CharacterSheet
 from agentos.resources import SCRIPTS_DIR as SCRIPTS
-from agentos.scene_tools import ASSET_IMAGE
+from agentos.studios.scene.character_kit import KIT_SCRIPTS
+from agentos.studios.scene.character_sheet import CharacterSheet
+from agentos.studios.scene.scene_tools import ASSET_IMAGE
 from agentos.tools.sandbox import DockerExecutor
 from agentos.tools.workspace import Workspace
 

@@ -27,7 +27,8 @@ agentos = "agentos.cli:main"
 include = ["agentos*"]
 
 [tool.setuptools.package-data]
-agentos = ["panel.html", "static/*", "static/vendor/*", "scripts_data/*.py"]
+agentos = ["scripts_data/*.py"]
+"agentos.panel" = ["panel.html", "static/*", "static/vendor/*"]
 
 [tool.setuptools.data-files]
 "share/agentos/licenses" = ["licenses/registry.yaml"]

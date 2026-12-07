@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
-from agentos.router import AgentOSError
-from agentos.scene_coverage import (
+from agentos.core.router import AgentOSError
+from agentos.studios.scene.scene_coverage import (
     FeatureRequest,
     coverage,
     keyword_features,
@@ -46,7 +46,7 @@ def test_rules_when_unavailable(monkeypatch):
 
 
 def test_kit_druid_requirements_exclude_style_and_preserve_negative_clause():
-    from agentos.scene_coverage import kit_requirements
+    from agentos.studios.scene.scene_coverage import kit_requirements
 
     prompt = ("Stylized 3D character model of a forest druid in a leafy cloak and simple leather tunic, "
               "standing in an A-pose, full body, mid-poly game character, chunky stylized leaves, "

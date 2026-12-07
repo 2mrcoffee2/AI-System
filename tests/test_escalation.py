@@ -1,9 +1,9 @@
 from pathlib import Path
 
-from agentos.config import Config
-from agentos.escalation import resolve_failure
-from agentos.planner import PlanStep
-from agentos.project import Project
+from agentos.agent.escalation import resolve_failure
+from agentos.agent.planner import PlanStep
+from agentos.core.config import Config
+from agentos.projects.project import Project
 
 
 def test_escalation_moves_through_local_levels(tmp_path):

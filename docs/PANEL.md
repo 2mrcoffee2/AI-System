@@ -138,7 +138,7 @@ checkpoints и samplers, используется фиксированный г�
 поддерживаемые поля и ограничения отмены — в [COMFYUI.md](COMFYUI.md).
 Панель не устанавливает модели и не переключается на облако при ошибке.
 
-Другой доверенный адаптер `agentos.image_providers.ImageProvider` можно передать
+Другой доверенный адаптер `agentos.studios.image.image_providers.ImageProvider` можно передать
 из локальной точки запуска через
 `create_app(router, data_dir, image_providers={"id": adapter})`.
 Слушайте только `127.0.0.1`. Адаптер объявляет название, назначение, поддержку

@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
-from agentos.critic import Verdict, review_step
-from agentos.orchestrator import Spec
+from agentos.agent.critic import Verdict, review_step
+from agentos.agent.orchestrator import Spec
 from agentos.tools.sandbox import ExecResult
 
 
@@ -36,7 +36,7 @@ def test_critic_accepts_good_step(tmp_path):
 
 
 def test_blender_critic_sees_current_setup_when_only_framing_changed(tmp_path):
-    from agentos.stacks import get
+    from agentos.core.stacks import get
 
     script = "import bpy\nbpy.ops.mesh.primitive_cube_add()\nbpy.context.scene.camera = camera"
     (tmp_path / "model.py").write_text(script, encoding="utf-8")

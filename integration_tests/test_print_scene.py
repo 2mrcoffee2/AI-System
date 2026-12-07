@@ -7,8 +7,8 @@ from zipfile import ZipFile
 
 import pytest
 
-from agentos.config import PrintCfg, SandboxCfg
-from agentos.print_scene import inspect_print
+from agentos.core.config import PrintCfg, SandboxCfg
+from agentos.studios.scene.print_scene import inspect_print
 
 pytestmark = pytest.mark.docker
 DATA = Path(__file__).parents[1] / "tests" / "data" / "meshes"
@@ -41,7 +41,7 @@ def test_analyzer_fixtures(tmp_path, name):
 
 
 def test_printer_profile_reaches_docker_analyzer(tmp_path):
-    from agentos.config import PrintProfile
+    from agentos.core.config import PrintProfile
 
     copyfile(DATA / "oversize-print-box.stl", tmp_path / "sample.stl")
     result = inspect_print(tmp_path, "sample.stl", SandboxCfg(), PrintCfg(profile=PrintProfile()))
@@ -51,7 +51,7 @@ def test_printer_profile_reaches_docker_analyzer(tmp_path):
 
 
 def test_thin_area_and_local_repair(tmp_path):
-    from agentos.config import PrintProfile
+    from agentos.core.config import PrintProfile
 
     copyfile(DATA / "thin-print-plate.stl", tmp_path / "sample.stl")
     before = (tmp_path / "sample.stl").read_bytes()
@@ -66,7 +66,7 @@ def test_thin_area_and_local_repair(tmp_path):
 
 def test_base_guard_rejects_shift_but_accepts_original(tmp_path):
     from agentos.resources import SCRIPTS_DIR
-    from agentos.scene_tools import ASSET_IMAGE
+    from agentos.studios.scene.scene_tools import ASSET_IMAGE
     from agentos.tools.sandbox import DockerExecutor
     from agentos.tools.workspace import Workspace
 

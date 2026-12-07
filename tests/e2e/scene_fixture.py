@@ -6,10 +6,10 @@ from tempfile import TemporaryDirectory
 
 import uvicorn
 
-from agentos.config import Config
-from agentos.panel import create_app
-from agentos.paths import to_windows_path
-from agentos.router import Router
+from agentos.core.config import Config
+from agentos.core.paths import to_windows_path
+from agentos.core.router import Router
+from agentos.panel.panel import create_app
 
 
 def main():

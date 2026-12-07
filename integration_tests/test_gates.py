@@ -2,7 +2,8 @@
 
 import pytest
 
-from agentos import gates, stacks
+from agentos.agent import gates
+from agentos.core import stacks
 from agentos.tools import DockerExecutor, Workspace
 
 pytestmark = pytest.mark.docker

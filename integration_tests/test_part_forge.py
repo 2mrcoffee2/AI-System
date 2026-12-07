@@ -2,8 +2,8 @@
 
 import pytest
 
-from agentos.config import SandboxCfg
-from agentos.part_forge import generate_candidate
+from agentos.core.config import SandboxCfg
+from agentos.studios.scene.part_forge import generate_candidate
 
 pytestmark = pytest.mark.docker
 

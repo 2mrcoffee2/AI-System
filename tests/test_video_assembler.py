@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentos import video_assembler as video
+from agentos.studios.video import video_assembler as video
 
 _CLIPS = ["клипы/первый клип.mp4", "клипы/второй 'клип'.MP4"]
 _WAV = "голос 1.wav"

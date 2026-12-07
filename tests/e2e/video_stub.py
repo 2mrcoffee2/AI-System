@@ -34,7 +34,7 @@ from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 PANEL = ROOT / "agentos" / "panel.html"
-STATIC = ROOT / "agentos" / "static"
+STATIC = ROOT / "agentos" / "panel" / "static"
 PAGE_POLICY = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; "
                "media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; "
                "form-action 'none'; frame-ancestors 'none'")
