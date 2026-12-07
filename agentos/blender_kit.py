@@ -23,8 +23,9 @@ from character_parts import Parts, build_part
 
 
 def eyes(parts):
-    """Условные глаза, размещённые на поверхности лица."""
+    """Условные глаза: белок с глазницей и радужка поверх него."""
     mat = parts.material(parts.sheet["body"].get("eyes", "#352A25"), "cloth", "eyes")
+    white = parts.material("#F2EDE4", "cloth", "sclera")
     brow = parts.marks["brow"]
     for side in (-1, 1):
         x = side * parts.h * (.028 if parts.sheet["body"]["chibi"] else .023)
@@ -32,6 +33,8 @@ def eyes(parts):
         origin = Vector((x, -.29 * parts.h, z))
         hit, location, _normal, _index = parts.body.ray_cast(origin, Vector((0, 1, 0)))
         if hit:
+            parts.oval("Белок", location + Vector((0, .0018*parts.h, 0)),
+                       parts.size(.013, .003, .0085), white, "Head", rings=3, segments=8)
             parts.oval("Глаз", location + Vector((0, -.001*parts.h, 0)),
                        parts.size(.009, .004, .0053), mat, "Head", rings=3, segments=8)
 
@@ -58,9 +61,6 @@ def facial_features(parts):
             parts.beam("Бровь", point, tip, (.003*parts.h, .003*parts.h), dark, "Head", 6)
         ear = brow + Vector(parts.size(side*.049, .006, -.010))
         parts.oval("Ухо", ear, parts.size(.014, .009, .019), skin, "Head", rings=3, segments=8)
-        if (cheek := surface(.026 * side, jaw.z + parts.h*.027)) is not None:
-            parts.oval("Скула", cheek + Vector(parts.size(0, .004, 0)),
-                       parts.size(.019, .008, .011), skin, "Head", rings=3, segments=8)
         if body.get("species") == "elf":
             anchor = brow + Vector(parts.size(side*.043, 0, -.006))
             tip = anchor + Vector(parts.size(side*.044, .011, .033))

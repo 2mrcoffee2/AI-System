@@ -178,7 +178,7 @@ class Parts:
 
     def hood(self, mat, p):
         return self.head_cover("Капюшон", mat, p["scale"],
-                               lambda v, c: c.z + self.h * (.019 if v.y < c.y - self.h*.016 else -.087), .015)
+                               lambda v, c: c.z + self.h * (.055 if v.y < c.y - self.h*.016 else -.087), .022)
 
     def helmet(self, mat, p):
         self.head_cover("Шлем", mat, p["scale"], lambda v, c: c.z + self.h*.006, .016)

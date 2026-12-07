@@ -140,7 +140,7 @@ def select_slots(text, requested, sheet):
     if sheet["body"]["style"] == "mid":
         sheet["body"]["fingers"] = True
     if "druid" in keys and sheet["body"]["style"] == "mid" and re.search(r"\bchunky\b|массивн\w*", text):
-        sheet["body"].update(chunky=True, head_scale=1.23, build="stocky", fingers=True, expression="stern")
+        sheet["body"].update(chunky=True, head_scale=1.23, build="stocky", fingers=True)
         if not sheet["headwear"] and not sheet["hair"]:
             sheet["headwear"] = {"id": "hood", "color": "#4B5736"}
         if "shoes" not in keys:
