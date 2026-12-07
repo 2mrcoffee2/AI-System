@@ -288,7 +288,10 @@ class Parts:
 
         def drape(u, v):
             x = u * width * (1 + v*.43)
-            y = self.h * (.110 + .118*v - .031*u*u + .012*v*math.cos(4*math.pi*u))
+            # Больше объёма у плеч (малые v) за счёт выраженного изгиба по ширине,
+            # чтобы плащ не читался плоской "простынёй" сзади.
+            y = self.h * (.110 + .118*v - .031*u*u + .012*v*math.cos(4*math.pi*u)
+                          + .052*(1-v)*abs(u))
             z = top - length*v - self.h*(.025*u*u + .016*v*abs(u))
             return Vector((x, y, z))
 
@@ -297,7 +300,7 @@ class Parts:
         faces = [(a, a+1, a+columns+2, a+columns+1)
                  for j in range(rows) for i in range(columns) for a in (j*(columns+1)+i,)]
         cloak = self.mesh("Плащ", verts, faces, mat, skin=False)
-        self.solidify(cloak, self.h*.009, "Chest")
+        self.solidify(cloak, self.h*.016, "Chest")
         self.shells.append(cloak)
         for side in ("L", "R"):
             start = self.offset("shoulder" + side, 0, .049, .019)
@@ -305,7 +308,17 @@ class Parts:
             self.beam("Крепление плаща", start, end, (self.h*.022, self.h*.022), mat, "Chest")
         if p["leaves"]:
             self.cloak_leaves(p, drape)
+            if self.smooth:
+                self.cloak_clasp(p)
         return cloak
+
+    def cloak_clasp(self, p):
+        """Застёжка-лист на вороте: две перекрывающиеся створки поверх ткани."""
+        mat = self.material(p["leaf_color"], "foliage")
+        center = self.offset("neck", 0, -.058, -.006)
+        for sign in (-1, 1):
+            self.leaf(center + Vector((sign * self.h*.020, 0, 0)),
+                      self.h * .055 * p["scale"], sign * .40, mat, "Neck")
 
     def cloak_short(self, mat, p):
         return self.cloak(mat, p, .36)
