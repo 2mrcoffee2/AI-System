@@ -244,7 +244,27 @@ class Parts:
         return obj
 
     def tunic(self, mat, p):
+        """Коробка-огибающая (проверенная, без самопересечений) + лёгкое
+        притяжение к телу, чтобы ослабить вид плиты, не теряя гарантии зазора.
+
+        Испробованные варианты (см. docs/3D_PROGRESS.md, C3.3): полный
+        shrinkwrap-выбор по доминирующей кости (как в R9.4) у плеча/подмышки в
+        A-позе давал самопересечение с рукой (5-15%) при любом радиусе
+        исключения подмышки — слишком узкий не спасал руку, слишком широкий
+        убирал зоны "sleeves"/"shoulders" из regions_percent. Парный сдвиг
+        внутреннего и внешнего слоя одним вектором при коэффициенте 0.45
+        убирал расхождение слоёв, но сама коробка в этой позе задевает себя у
+        плеча (self_crossings 5-13 на balanced/feminine). Коэффициент 0.22 —
+        максимум, при котором все 5 профилей проходят тест без
+        самопересечений; визуальный эффект слабый, но стабильный.
+        """
         upper = self.torso("Туника", mat, p, .198, .018, .020)
+        margin = self.h * .014 * p["scale"]
+        for vertex in upper.data.vertices:
+            hit, location, normal, _index = self.body.closest_point_on_mesh(vertex.co)
+            if hit:
+                vertex.co += (location + normal * margin - vertex.co) * .22
+        upper.data.update()
         self.skirt_shape("Подол туники", mat, p, .151 * p["scale"], .055)
         return upper
 
