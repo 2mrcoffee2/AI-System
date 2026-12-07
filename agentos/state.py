@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 STATES = frozenset(["queued", "running", "awaiting_approval", "pause_requested", "cancel_requested", "paused", "interrupted", "completed", "failed", "cancelled", "done", "gave_up", "verify_failed", "unverified", "stuck", "budget_steps", "budget_time", "context_exhausted", "error"])
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 _CHANGES: dict[str, int] = {}
 INDEXES = (
     "CREATE INDEX IF NOT EXISTS actions_task ON actions(task_id,status)",
@@ -164,6 +164,28 @@ class Store:
               windows_path TEXT NOT NULL, folder TEXT NOT NULL, filename TEXT NOT NULL,
               digest TEXT NOT NULL, ready INTEGER NOT NULL, PRIMARY KEY(task_id,artifact))""",
                 "CREATE UNIQUE INDEX IF NOT EXISTS projects_windows_path_unique ON projects(windows_path)",
+                """CREATE TABLE IF NOT EXISTS research(
+              id TEXT PRIMARY KEY, project_id TEXT, request TEXT NOT NULL, depth TEXT NOT NULL,
+              params TEXT NOT NULL, status TEXT NOT NULL, role TEXT NOT NULL,
+              permissions TEXT NOT NULL, stats TEXT NOT NULL DEFAULT '{}',
+              created TEXT NOT NULL, started TEXT, finished TEXT)""",
+                """CREATE TABLE IF NOT EXISTS research_steps(
+              research_id TEXT NOT NULL REFERENCES research(id) ON DELETE CASCADE,
+              seq INTEGER NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL,
+              detail TEXT, started TEXT, finished TEXT, PRIMARY KEY(research_id,seq))""",
+                """CREATE TABLE IF NOT EXISTS research_sources(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, research_id TEXT NOT NULL REFERENCES research(id) ON DELETE CASCADE,
+              url TEXT NOT NULL, domain TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL,
+              http_status INTEGER, content_hash TEXT, excerpt TEXT, relevance INTEGER,
+              fail_reason TEXT, fetched_at TEXT)""",
+                """CREATE TABLE IF NOT EXISTS research_rows(
+              research_id TEXT NOT NULL REFERENCES research(id) ON DELETE CASCADE,
+              row_index INTEGER NOT NULL, fields TEXT NOT NULL, source_ids TEXT NOT NULL,
+              PRIMARY KEY(research_id,row_index))""",
+                """CREATE TABLE IF NOT EXISTS research_report(
+              research_id TEXT PRIMARY KEY REFERENCES research(id) ON DELETE CASCADE,
+              version INTEGER NOT NULL, markdown TEXT NOT NULL, claims TEXT NOT NULL,
+              updated_at TEXT NOT NULL)""",
             ):
                 db.execute(statement)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(tasks)")}

@@ -72,6 +72,38 @@ class ProjectsCfg(BaseModel):
     sensitive_terms: list[str] = Field(default_factory=list)
 
 
+class ResearchDepth(BaseModel):
+    """Пресет глубины исследования: лимиты источников и времени. Значения по умолчанию
+    заданы в `default_research_depths()` и переопределяются в config.yaml (см. docs/RESEARCH.md)."""
+    label: str
+    max_queries: int = Field(ge=1)     # сколько поисковых фраз после декомпозиции
+    max_sources: int = Field(ge=1)     # сколько источников отобрать
+    max_pages: int = Field(ge=1)       # сколько страниц прочитать
+    page_timeout_s: float = Field(ge=1.0)
+    page_max_chars: int = Field(ge=1)  # максимум знаков сохраняемой выдержки
+
+
+class ResearchCfg(BaseModel):
+    """Настройки вкладки «Исследования». Провайдер поиска подключается отдельно."""
+    analyze_role: str = "heavy"        # роль/модель анализа по умолчанию
+    decompose_role: str = "small"      # роль для декомпозиции запроса
+    depths: dict[str, ResearchDepth] = Field(default_factory=dict)
+    search_enabled: bool = True        # глобальный переключатель интернет-поиска
+    fetch_enabled: bool = True         # глобальный переключатель получения страниц
+
+
+def default_research_depths() -> dict[str, ResearchDepth]:
+    """Пресеты по умолчанию; числа задокументированы в config.yaml и docs/RESEARCH.md."""
+    return {
+        "fast": ResearchDepth(label="Быстрый", max_queries=3, max_sources=8, max_pages=3,
+                              page_timeout_s=10, page_max_chars=20_000),
+        "standard": ResearchDepth(label="Стандартный", max_queries=6, max_sources=15, max_pages=8,
+                                  page_timeout_s=15, page_max_chars=60_000),
+        "deep": ResearchDepth(label="Глубокий", max_queries=12, max_sources=40, max_pages=20,
+                              page_timeout_s=20, page_max_chars=120_000),
+    }
+
+
 class UnityCfg(BaseModel):
     """Ссылочные сборки Unity человека. Задаются только в config.local.yaml, не моделью и не API."""
     # Например C:\Program Files\Unity\Hub\Editor\<версия>\Editor\Data\Managed\UnityEngine
@@ -242,10 +274,17 @@ class Config(BaseModel):
     scheduling: SchedulingCfg = Field(default_factory=SchedulingCfg)
     context: ContextCfg = Field(default_factory=ContextCfg)
     telegram: TelegramCfg = Field(default_factory=TelegramCfg)
+    research: ResearchCfg = Field(default_factory=ResearchCfg)
     workspace_root: str = "workspace"
     audit_log: str = "logs/cloud_audit.jsonl"
     # Корень проекта (папка с config.yaml). Не читается из файла.
     root: Path = Path(".")
+
+    @model_validator(mode="after")
+    def _fill_research_depths(self):
+        if not self.research.depths:
+            self.research.depths = default_research_depths()
+        return self
 
 
 def _load_dotenv(path: Path) -> None:

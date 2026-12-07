@@ -30,3 +30,5 @@ runs/
 tests/e2e/node_modules/
 tests/e2e/package-lock.json
 .venv.pre-canonical/
+*:Zone.Identifier
+*:Zone.Identifier

@@ -61,6 +61,7 @@ from .paths import (
 )
 from .project import ProjectRegistry
 from .project_admin import PANEL_PROJECT_LOCK, ProjectAdmin, ProjectConflict
+from .research_panel import PanelResearch, research_routes
 from .state import STATES, Store, gpu_group, pick_candidate
 from .task_view import GPU_WAIT_SQL, frame_time, public_status
 from .tools import Snapshots, Workspace
@@ -230,6 +231,7 @@ class PanelWorker:
         self.planner = ModelPlanner(router.cfg) if hasattr(router.cfg, "scheduling") else None
         self.media = PanelMedia(self, image_providers)
         self.video = PanelVideo(self)
+        self.research = PanelResearch(self)
 
     def start(self) -> None:
         if self.thread and self.thread.is_alive():
@@ -238,7 +240,7 @@ class PanelWorker:
         self.store.recover(panel_only=True)
         self.media.requeue_results()
         with self.store.connection() as db:
-            rows = db.execute("""SELECT id FROM tasks WHERE status='interrupted' AND kind='code'
+            rows = db.execute("""SELECT id FROM tasks WHERE status='interrupted' AND kind IN ('code','research')
                 AND id IN (SELECT task_id FROM panel_jobs)
                 AND NOT EXISTS (SELECT 1 FROM actions WHERE task_id=tasks.id AND status='unknown')""").fetchall()
         for row in rows:
@@ -653,6 +655,9 @@ class PanelWorker:
             final = self.video.run(row, options, cancel)
             if self.store.transition(task_id, final, expected={"running"}) and final == "failed":
                 self.video.series.retry_transient(row)
+        elif row["kind"] == "research":
+            final = self.research.run(row, options, cancel)
+            self.store.transition(task_id, final, expected={"running"})
         else:
             try:
                 final = self.media.run(row, options, cancel)
@@ -761,6 +766,7 @@ def create_app(router, data_dir: str | Path, token: str | None = None,
     app.include_router(activity_routes(worker, authorize))
     app.include_router(media_routes(worker, authorize))
     app.include_router(video_routes(worker, authorize))
+    app.include_router(research_routes(worker, authorize))
     app.include_router(history_routes(worker, authorize))
     app.include_router(system_routes(worker, authorize))
 

@@ -140,6 +140,38 @@ unity:
   allowed_roots: []       # например ['C:\Program Files\Unity\Hub\Editor']
   version: "2022.3"
 
+# Исследования (RESEARCH-1): пресеты глубины задают лимиты источников и времени.
+# Числа ниже — задокументированный минимум по умолчанию; меняйте под свою машину и бюджет.
+# Интернет-поиск и получение страниц — независимые переключатели (дополнительно зависят от
+# режима проекта и подтверждения человека, как у WebClient).
+research:
+  analyze_role: heavy       # роль/модель анализа отчёта
+  decompose_role: small     # роль декомпозиции запроса на поисковые фразы
+  search_enabled: true      # глобальный переключатель интернет-поиска
+  fetch_enabled: true       # глобальный переключатель получения страниц
+  depths:
+    fast:
+      label: Быстрый
+      max_queries: 3
+      max_sources: 8
+      max_pages: 3
+      page_timeout_s: 10
+      page_max_chars: 20000
+    standard:
+      label: Стандартный
+      max_queries: 6
+      max_sources: 15
+      max_pages: 8
+      page_timeout_s: 15
+      page_max_chars: 60000
+    deep:
+      label: Глубокий
+      max_queries: 12
+      max_sources: 40
+      max_pages: 20
+      page_timeout_s: 20
+      page_max_chars: 120000
+
 workspace_root: workspace  # рабочие папки задач внутри проекта
 
 audit_log: logs/cloud_audit.jsonl
