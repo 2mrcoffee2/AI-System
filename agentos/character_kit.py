@@ -101,7 +101,8 @@ def select_slots(text, requested, sheet):
     if "leather" in keys and sheet["torso"]["id"] != "chest_armor":
         sheet["torso"]["material"] = "leather"
     if "cloak" in keys:
-        length = "short" if re.search(r"\bshort\b|коротк\w*", text) else "long"
+        short_cloak = r"\bshort(?:er)?\s+(?:cloak|cape|mantle)\b|коротк\w*\s+(?:плащ|накидк)|плащ\w*\s+коротк"
+        length = "short" if re.search(short_cloak, text) else "long"
         named("cloak", "cloak", "cloak_" + length)
     if "leaves" in keys and sheet["cloak"]:
         sheet["cloak"]["leaves"] = True

@@ -1,0 +1,84 @@
+{
+  "glb": {
+    "meshes": {
+      "tree_LOD0": {
+        "closed": true,
+        "triangles": 1784,
+        "dimensions": [
+          4.0,
+          4.0,
+          5.0
+        ],
+        "uv": true
+      },
+      "tree_LOD1": {
+        "closed": true,
+        "triangles": 892,
+        "dimensions": [
+          3.976677656173706,
+          4.0,
+          4.965496288612485
+        ],
+        "uv": true
+      },
+      "UCX_tree": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          4.0,
+          4.0,
+          5.0
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  },
+  "fbx": {
+    "meshes": {
+      "UCX_tree": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          4.0,
+          4.000000953674316,
+          5.000000802678528
+        ],
+        "uv": true
+      },
+      "tree_LOD0": {
+        "closed": true,
+        "triangles": 1784,
+        "dimensions": [
+          4.0,
+          4.000000238418579,
+          4.999999904491176
+        ],
+        "uv": true
+      },
+      "tree_LOD1": {
+        "closed": true,
+        "triangles": 892,
+        "dimensions": [
+          3.976677656173706,
+          4.000000238418579,
+          4.965496417135
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  }
+}

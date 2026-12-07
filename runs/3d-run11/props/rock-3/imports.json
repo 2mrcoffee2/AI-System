@@ -1,0 +1,84 @@
+{
+  "glb": {
+    "meshes": {
+      "rock_LOD0": {
+        "closed": true,
+        "triangles": 84,
+        "dimensions": [
+          1.25,
+          0.9700000286102295,
+          0.6499999761581421
+        ],
+        "uv": true
+      },
+      "rock_LOD1": {
+        "closed": true,
+        "triangles": 42,
+        "dimensions": [
+          1.1892895698547363,
+          0.9636892676353455,
+          0.6510413885116577
+        ],
+        "uv": true
+      },
+      "UCX_rock": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          1.25,
+          0.9700000286102295,
+          0.6499999761581421
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  },
+  "fbx": {
+    "meshes": {
+      "UCX_rock": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          1.25,
+          0.970000147819519,
+          0.6500001147793242
+        ],
+        "uv": true
+      },
+      "rock_LOD0": {
+        "closed": true,
+        "triangles": 84,
+        "dimensions": [
+          1.25,
+          0.9700000286102295,
+          0.6500001147793242
+        ],
+        "uv": true
+      },
+      "rock_LOD1": {
+        "closed": true,
+        "triangles": 42,
+        "dimensions": [
+          1.1892895698547363,
+          0.9636892676353455,
+          0.6510415271328398
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  }
+}

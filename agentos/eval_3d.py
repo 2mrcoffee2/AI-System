@@ -243,19 +243,19 @@ def _cell(path: Path | None) -> Image.Image:
     return frame
 
 
-def contact_sheet(rows: list[dict], path: str | Path, root: str | Path) -> Path:
+def contact_sheet(rows: list[dict], path: str | Path, root: str | Path, *, names=VIEW_NAMES, title="evals/3d") -> Path:
     """Один PNG: строка на запрос, столбец на вид. Подписи латиницей — шрифт любой.
 
     rows — строки `score_row`; пути видов берутся относительно root.
     """
     root = Path(root)
     font, head = _font(13), _font(15)
-    width = LABEL_WIDTH + len(VIEWS) * (CELL + GUTTER)
+    width = LABEL_WIDTH + len(names) * (CELL + GUTTER)
     height = 28 + len(rows) * (CELL + GUTTER)
     sheet = Image.new("RGB", (width, height), (18, 18, 18))
     draw = ImageDraw.Draw(sheet)
-    draw.text((8, 8), "evals/3d", fill=(230, 230, 230), font=head)
-    for column, name in enumerate(VIEW_NAMES):
+    draw.text((8, 8), title, fill=(230, 230, 230), font=head)
+    for column, name in enumerate(names):
         draw.text((LABEL_WIDTH + column * (CELL + GUTTER) + CELL // 2, 14), name,
                   fill=(198, 198, 198), font=font, anchor="mm")
     for index, row in enumerate(rows):
@@ -264,7 +264,7 @@ def contact_sheet(rows: list[dict], path: str | Path, root: str | Path) -> Path:
         triangles = (row.get("validity") or {}).get("triangles")
         draw.text((8, top + 24), f"{triangles} tri" if triangles else row["status"],
                   fill=(150, 150, 150), font=font)
-        for column, name in enumerate(VIEW_NAMES):
+        for column, name in enumerate(names):
             relative = (row.get("views") or {}).get(name)
             sheet.paste(_cell(root / relative if relative else None),
                         (LABEL_WIDTH + column * (CELL + GUTTER), top))

@@ -19,12 +19,12 @@ from blender_kit_style import export_slots, mark_slot, palette
 from blender_quadruped import build_quadruped
 from blender_unity_checks import check_unity
 from character_body import build_body
-from character_parts import MAX_MATERIALS, Parts, build_part
+from character_parts import Parts, build_part
 
 
 def eyes(parts):
     """Условные глаза, размещённые на поверхности лица."""
-    mat = parts.material(parts.sheet["body"].get("eyes", "#352A25"), "cloth")
+    mat = parts.material(parts.sheet["body"].get("eyes", "#352A25"), "cloth", "eyes")
     brow = parts.marks["brow"]
     for side in (-1, 1):
         x = side * parts.h * (.028 if parts.sheet["body"]["chibi"] else .023)
@@ -38,7 +38,7 @@ def eyes(parts):
 
 def facial_features(parts):
     body = parts.sheet["body"]
-    skin = parts.material(body["skin"], "leather")
+    skin = parts.material(body["skin"], "leather", "skin")
     dark = parts.material("#352A25", "cloth")
     bone = parts.material("#E3D5B6", "leather")
     brow, jaw = parts.marks["brow"], parts.marks["jaw"]
@@ -98,7 +98,7 @@ def count_digits(parts, points, meshes):
 
 def hands(parts, rig, body):
     """Сегменты кисти и опциональные цепочки костей пальцев."""
-    skin = parts.material(body["skin"], "leather")
+    skin = parts.material(body["skin"], "leather", "skin")
     articulated = body["style"] == "mid"
     import_source = parts.sheet.get("cc0_preset")
     if import_source:
@@ -185,7 +185,7 @@ def build_character(sheet, generated=()):
         assemble_body = build_cc0 if sheet.get("cc0_preset") else build_body
         body, rig, marks, metrics = assemble_body(sheet["body"], sheet["pose"])
         parts = Parts(body, marks, sheet)
-        body.data.materials.append(parts.material(sheet["body"]["skin"], "leather"))
+        body.data.materials.append(parts.material(sheet["body"]["skin"], "leather", "skin"))
         eyes(parts)
         facial_features(parts)
         finger_counts = hands(parts, rig, sheet["body"])
@@ -245,8 +245,6 @@ def build_character(sheet, generated=()):
     bpy.context.view_layer.objects.active = body
     bpy.ops.object.join()
     body.name = sheet["name"]
-    if len(body.data.materials) > MAX_MATERIALS:
-        raise ValueError("Превышен бюджет материалов")
     scene.frame_set(1)
     bpy.context.view_layer.update()
     triangles = mesh_metrics(body)

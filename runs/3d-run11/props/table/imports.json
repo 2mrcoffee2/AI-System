@@ -1,0 +1,84 @@
+{
+  "glb": {
+    "meshes": {
+      "table_LOD0": {
+        "closed": true,
+        "triangles": 92,
+        "dimensions": [
+          1.5,
+          0.8199999928474426,
+          0.7599999904632568
+        ],
+        "uv": true
+      },
+      "table_LOD1": {
+        "closed": true,
+        "triangles": 46,
+        "dimensions": [
+          1.5,
+          0.8199999928474426,
+          0.7624754966236651
+        ],
+        "uv": true
+      },
+      "UCX_table": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          1.5,
+          0.8199999928474426,
+          0.7599999904632568
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  },
+  "fbx": {
+    "meshes": {
+      "UCX_table": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          1.5,
+          0.8200001120567322,
+          0.7600001168653847
+        ],
+        "uv": true
+      },
+      "table_LOD0": {
+        "closed": true,
+        "triangles": 92,
+        "dimensions": [
+          1.5,
+          0.8199999928474426,
+          0.7600000991901723
+        ],
+        "uv": true
+      },
+      "table_LOD1": {
+        "closed": true,
+        "triangles": 46,
+        "dimensions": [
+          1.5,
+          0.8199999928474426,
+          0.7624755990691483
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  }
+}

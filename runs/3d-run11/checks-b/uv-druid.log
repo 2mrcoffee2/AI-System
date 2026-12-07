@@ -1,14 +1,14 @@
-22:13:16 | INFO: Data are loaded, start creating Blender stuff
-22:13:16 | INFO: Blender create Mesh node Единая поверхность тела.006
-22:13:16 | INFO: Blender create Mesh node Единая поверхность тела.007
-22:13:16 | INFO: Blender create Mesh node Единая поверхность тела.009
-22:13:16 | INFO: Blender create Mesh node Единая поверхность тела.005
-22:13:16 | INFO: Blender create Mesh node Единая поверхность тела.003
-22:13:16 | INFO: Blender create Mesh node Единая поверхность тела.008
-22:13:16 | INFO: Blender create Mesh node Единая поверхность тела.004
-22:13:16 | INFO: Blender create Mesh node Единая поверхность тела.002
-22:13:16 | INFO: Blender create Mesh node Единая поверхность тела.001
-22:13:16 | INFO: glTF import finished in 0.20s
+07:46:06 | INFO: Data are loaded, start creating Blender stuff
+07:46:06 | INFO: Blender create Mesh node Единая поверхность тела.006
+07:46:06 | INFO: Blender create Mesh node Единая поверхность тела.007
+07:46:06 | INFO: Blender create Mesh node Единая поверхность тела.009
+07:46:06 | INFO: Blender create Mesh node Единая поверхность тела.005
+07:46:06 | INFO: Blender create Mesh node Единая поверхность тела.003
+07:46:06 | INFO: Blender create Mesh node Единая поверхность тела.008
+07:46:06 | INFO: Blender create Mesh node Единая поверхность тела.004
+07:46:06 | INFO: Blender create Mesh node Единая поверхность тела.002
+07:46:06 | INFO: Blender create Mesh node Единая поверхность тела.001
+07:46:06 | INFO: glTF import finished in 0.24s
 FBX version: 7400
 Blender 4.3.2
 

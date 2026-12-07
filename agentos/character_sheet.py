@@ -62,6 +62,13 @@ class Body(SlotModel):
     eyes: Color = "#352A25"
 
 
+    @field_validator("skin", "eyes", mode="before")
+    @classmethod
+    def named_color(cls, value, info):
+        swatches = {"skin": {"fair": "#E6BA9F", "tan": "#BA8267", "deep": "#694532"},
+                    "eyes": {"brown": "#55382B", "blue": "#5189AF", "green": "#59845B"}}
+        return swatches[info.field_name].get(value, value) if isinstance(value, str) else value
+
     @model_validator(mode="before")
     @classmethod
     def defaults_for_species(cls, value):
@@ -93,7 +100,15 @@ def slot_part(slot, base=Part):
     )
 
 
-HairPart = slot_part("hair")
+class Hair(Part):
+    @field_validator("color", mode="before")
+    @classmethod
+    def named_color(cls, value):
+        colors = {"auburn": "#854329", "blond": "#D8BC83", "black": "#282423"}
+        return colors.get(value, value) if isinstance(value, str) else value
+
+
+HairPart = slot_part("hair", Hair)
 HeadwearPart = slot_part("headwear")
 TorsoPart = slot_part("torso")
 CloakPart = slot_part("cloak", Cloak)

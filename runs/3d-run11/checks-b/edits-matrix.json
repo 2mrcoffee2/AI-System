@@ -1,0 +1,365 @@
+[
+  {
+    "actor": "elf",
+    "version": 2,
+    "command": "сделай плащ короче",
+    "seed": 3334960661,
+    "changed": [
+      "cloak"
+    ],
+    "front_differences": [
+      154,
+      85,
+      483,
+      555
+    ],
+    "parts": [
+      "hair_long",
+      "tunic",
+      "cloak_short",
+      "trousers",
+      "shoes",
+      "staff"
+    ],
+    "triangles": 3204
+  },
+  {
+    "actor": "elf",
+    "version": 3,
+    "command": "добавь шлем",
+    "seed": 3334960661,
+    "changed": [
+      "headwear"
+    ],
+    "front_differences": [
+      151,
+      84,
+      489,
+      556
+    ],
+    "parts": [
+      "hair_long",
+      "helmet",
+      "tunic",
+      "cloak_short",
+      "trousers",
+      "shoes",
+      "staff"
+    ],
+    "triangles": 3392
+  },
+  {
+    "actor": "elf",
+    "version": 4,
+    "command": "убери посох",
+    "seed": 3334960661,
+    "changed": [
+      "accessories"
+    ],
+    "front_differences": [
+      152,
+      84,
+      484,
+      556
+    ],
+    "parts": [
+      "hair_long",
+      "helmet",
+      "tunic",
+      "cloak_short",
+      "trousers",
+      "shoes"
+    ],
+    "triangles": 3304
+  },
+  {
+    "actor": "elf",
+    "version": 5,
+    "command": "сделай выше",
+    "seed": 3334960661,
+    "changed": [
+      "body"
+    ],
+    "front_differences": [
+      154,
+      84,
+      487,
+      555
+    ],
+    "parts": [
+      "hair_long",
+      "helmet",
+      "tunic",
+      "cloak_short",
+      "trousers",
+      "shoes"
+    ],
+    "triangles": 3304
+  },
+  {
+    "actor": "elf",
+    "version": 6,
+    "command": "добавь улыбку",
+    "seed": 3334960661,
+    "changed": [
+      "body"
+    ],
+    "front_differences": [
+      293,
+      94,
+      346,
+      178
+    ],
+    "parts": [
+      "hair_long",
+      "helmet",
+      "tunic",
+      "cloak_short",
+      "trousers",
+      "shoes"
+    ],
+    "triangles": 3304
+  },
+  {
+    "actor": "dwarf",
+    "version": 2,
+    "command": "сделай плащ короче",
+    "seed": 613118819,
+    "changed": [
+      "cloak"
+    ],
+    "front_differences": [
+      135,
+      97,
+      504,
+      542
+    ],
+    "parts": [
+      "hair_short",
+      "tunic",
+      "cloak_short",
+      "trousers",
+      "shoes",
+      "staff",
+      "beard"
+    ],
+    "triangles": 3422
+  },
+  {
+    "actor": "dwarf",
+    "version": 3,
+    "command": "добавь шлем",
+    "seed": 613118819,
+    "changed": [
+      "headwear"
+    ],
+    "front_differences": [
+      134,
+      95,
+      506,
+      545
+    ],
+    "parts": [
+      "hair_short",
+      "helmet",
+      "tunic",
+      "cloak_short",
+      "trousers",
+      "shoes",
+      "staff",
+      "beard"
+    ],
+    "triangles": 3618
+  },
+  {
+    "actor": "dwarf",
+    "version": 4,
+    "command": "убери посох",
+    "seed": 613118819,
+    "changed": [
+      "accessories"
+    ],
+    "front_differences": [
+      135,
+      95,
+      504,
+      544
+    ],
+    "parts": [
+      "hair_short",
+      "helmet",
+      "tunic",
+      "cloak_short",
+      "trousers",
+      "shoes",
+      "beard"
+    ],
+    "triangles": 3530
+  },
+  {
+    "actor": "dwarf",
+    "version": 5,
+    "command": "сделай выше",
+    "seed": 613118819,
+    "changed": [
+      "body"
+    ],
+    "front_differences": [
+      136,
+      96,
+      505,
+      543
+    ],
+    "parts": [
+      "hair_short",
+      "helmet",
+      "tunic",
+      "cloak_short",
+      "trousers",
+      "shoes",
+      "beard"
+    ],
+    "triangles": 3530
+  },
+  {
+    "actor": "dwarf",
+    "version": 6,
+    "command": "добавь улыбку",
+    "seed": 613118819,
+    "changed": [
+      "body"
+    ],
+    "front_differences": null,
+    "parts": [
+      "hair_short",
+      "helmet",
+      "tunic",
+      "cloak_short",
+      "trousers",
+      "shoes",
+      "beard"
+    ],
+    "triangles": 3530
+  },
+  {
+    "actor": "orc",
+    "version": 2,
+    "command": "сделай плащ короче",
+    "seed": 2892626976,
+    "changed": [
+      "cloak"
+    ],
+    "front_differences": [
+      129,
+      104,
+      502,
+      533
+    ],
+    "parts": [
+      "hair_short",
+      "tunic",
+      "cloak_short",
+      "trousers",
+      "shoes",
+      "staff"
+    ],
+    "triangles": 3316
+  },
+  {
+    "actor": "orc",
+    "version": 3,
+    "command": "добавь шлем",
+    "seed": 2892626976,
+    "changed": [
+      "headwear"
+    ],
+    "front_differences": [
+      124,
+      102,
+      516,
+      538
+    ],
+    "parts": [
+      "hair_short",
+      "helmet",
+      "tunic",
+      "cloak_short",
+      "trousers",
+      "shoes",
+      "staff"
+    ],
+    "triangles": 3504
+  },
+  {
+    "actor": "orc",
+    "version": 4,
+    "command": "убери посох",
+    "seed": 2892626976,
+    "changed": [
+      "accessories"
+    ],
+    "front_differences": [
+      126,
+      103,
+      515,
+      537
+    ],
+    "parts": [
+      "hair_short",
+      "helmet",
+      "tunic",
+      "cloak_short",
+      "trousers",
+      "shoes"
+    ],
+    "triangles": 3416
+  },
+  {
+    "actor": "orc",
+    "version": 5,
+    "command": "сделай выше",
+    "seed": 2892626976,
+    "changed": [
+      "body"
+    ],
+    "front_differences": [
+      127,
+      103,
+      513,
+      535
+    ],
+    "parts": [
+      "hair_short",
+      "helmet",
+      "tunic",
+      "cloak_short",
+      "trousers",
+      "shoes"
+    ],
+    "triangles": 3416
+  },
+  {
+    "actor": "orc",
+    "version": 6,
+    "command": "добавь улыбку",
+    "seed": 2892626976,
+    "changed": [
+      "body"
+    ],
+    "front_differences": [
+      296,
+      121,
+      338,
+      195
+    ],
+    "parts": [
+      "hair_short",
+      "helmet",
+      "tunic",
+      "cloak_short",
+      "trousers",
+      "shoes"
+    ],
+    "triangles": 3416
+  }
+]

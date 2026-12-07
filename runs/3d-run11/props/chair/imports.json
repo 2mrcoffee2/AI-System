@@ -1,0 +1,84 @@
+{
+  "glb": {
+    "meshes": {
+      "chair_LOD0": {
+        "closed": true,
+        "triangles": 116,
+        "dimensions": [
+          0.47999998927116394,
+          0.5099999904632568,
+          0.9200000166893005
+        ],
+        "uv": true
+      },
+      "chair_LOD1": {
+        "closed": true,
+        "triangles": 58,
+        "dimensions": [
+          0.47999998927116394,
+          0.5151964128017426,
+          0.9194508752407273
+        ],
+        "uv": true
+      },
+      "UCX_chair": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          0.47999998927116394,
+          0.5099999904632568,
+          0.9200000166893005
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  },
+  "fbx": {
+    "meshes": {
+      "UCX_chair": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          0.47999998927116394,
+          0.5100001692771912,
+          0.9200001178387183
+        ],
+        "uv": true
+      },
+      "chair_LOD0": {
+        "closed": true,
+        "triangles": 116,
+        "dimensions": [
+          0.47999998927116394,
+          0.5100000500679016,
+          0.9200000521529006
+        ],
+        "uv": true
+      },
+      "chair_LOD1": {
+        "closed": true,
+        "triangles": 58,
+        "dimensions": [
+          0.47999998927116394,
+          0.5151964724063873,
+          0.9194507874635747
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  }
+}

@@ -1,0 +1,92 @@
+{
+  "instruction": "сделай плащ короче",
+  "spec": {
+    "version": 2,
+    "cc0_preset": null,
+    "creature": null,
+    "creature_gear": null,
+    "name": "Elf with a long cloak",
+    "body": {
+      "species": "elf",
+      "expression": "neutral",
+      "fingers": false,
+      "finger_rig": false,
+      "chunky": false,
+      "height_m": 1.88,
+      "build": "slim",
+      "head_scale": 1.0,
+      "limb_scale": 1.0,
+      "style": "low",
+      "chibi": false,
+      "skin": "#694532",
+      "eyes": "#5189AF"
+    },
+    "pose": "A",
+    "hair": {
+      "id": "hair_long",
+      "color": "#D8BC83",
+      "material": null,
+      "scale": 1.0
+    },
+    "headwear": null,
+    "torso": {
+      "id": "tunic",
+      "color": "#AA2244",
+      "material": null,
+      "scale": 1.0
+    },
+    "cloak": {
+      "id": "cloak_short",
+      "color": null,
+      "material": null,
+      "scale": 1.0,
+      "leaves": false,
+      "leaf_count": 44,
+      "leaf_size": 1.0,
+      "leaf_color": "#718848"
+    },
+    "belt": null,
+    "bag": null,
+    "legs": {
+      "id": "trousers",
+      "color": null,
+      "material": null,
+      "scale": 1.0
+    },
+    "footwear": {
+      "id": "shoes",
+      "color": null,
+      "material": null,
+      "scale": 1.0
+    },
+    "hands": null,
+    "accessories": [
+      {
+        "id": "staff",
+        "color": null,
+        "material": null,
+        "scale": 1.0
+      }
+    ],
+    "anatomy": [],
+    "seed": 3334960661,
+    "white_background": true
+  },
+  "parts": [
+    "hair_long",
+    "tunic",
+    "cloak_short",
+    "trousers",
+    "shoes",
+    "staff"
+  ],
+  "triangles": 3204,
+  "dimensions_m": [
+    1.3672817945480347,
+    0.7172898054122925,
+    1.9114551544189453
+  ],
+  "atlas_colors_checked": true,
+  "formats": true,
+  "glb_sha256": "8124e4d1f2e099417782c34bd7a1ead7e055e5c7af96547faa0e902d1754a944"
+}

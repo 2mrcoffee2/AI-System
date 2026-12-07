@@ -12,7 +12,6 @@ from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 
 ORIGINAL = "Собственная работа проекта AgentOS"
-MAX_MATERIALS = 12
 SURFACES = {"cloth": (.91, 0), "leather": (.68, 0), "metal": (.32, .72),
             "wood": (.82, 0), "foliage": (.83, 0)}
 
@@ -35,18 +34,14 @@ class Parts:
         self.shells = []
         self.body_surface = None
 
-    def material(self, color, surface):
-        key = (color.upper(), surface)
+    def material(self, color, surface, zone=None):
+        key = (color.upper(), surface, zone or surface)
         if key in self.materials:
             return self.materials[key]
         rgb = [int(color[i:i+2], 16) / 255 for i in (1, 3, 5)]
         linear = tuple(v / 12.92 if v <= .04045 else ((v + .055) / 1.055)**2.4 for v in rgb)
         roughness, metallic = SURFACES[surface]
-        if len(self.materials) >= MAX_MATERIALS:
-            return min(self.materials.values(), key=lambda mat: (
-                sum((a - b)**2 for a, b in zip(mat.diffuse_color[:3], linear, strict=True))
-                + abs(mat.metallic - metallic)))
-        mat = bpy.data.materials.new(f"{surface} {color}")
+        mat = bpy.data.materials.new(f"{zone or surface} {color}")
         mat.diffuse_color = (*linear, 1)
         mat.roughness, mat.metallic = roughness, metallic
         self.materials[key] = mat
@@ -535,7 +530,7 @@ def build_part(parts, spec, subset=None):
     identifier = spec["id"]
     slots, budget, surface, color = CATALOG[identifier]
     surface, color = spec["material"] or surface, spec["color"] or color
-    material = parts.material(color, surface)
+    material = parts.material(color, surface, "hair" if identifier.startswith("hair_") else None)
     start = len(parts.objects)
     if subset is None:
         getattr(parts, identifier)(material, spec)

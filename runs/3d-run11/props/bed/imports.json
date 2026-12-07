@@ -1,0 +1,84 @@
+{
+  "glb": {
+    "meshes": {
+      "bed_LOD0": {
+        "closed": true,
+        "triangles": 344,
+        "dimensions": [
+          1.0,
+          2.0,
+          0.5
+        ],
+        "uv": true
+      },
+      "bed_LOD1": {
+        "closed": true,
+        "triangles": 172,
+        "dimensions": [
+          1.0,
+          2.0,
+          0.498129665851593
+        ],
+        "uv": true
+      },
+      "UCX_bed": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          1.0,
+          2.0,
+          0.5
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  },
+  "fbx": {
+    "meshes": {
+      "UCX_bed": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          1.0,
+          2.0,
+          0.5000003417346193
+        ],
+        "uv": true
+      },
+      "bed_LOD0": {
+        "closed": true,
+        "triangles": 344,
+        "dimensions": [
+          1.0,
+          2.0,
+          0.5000000437113954
+        ],
+        "uv": true
+      },
+      "bed_LOD1": {
+        "closed": true,
+        "triangles": 172,
+        "dimensions": [
+          1.0,
+          2.0,
+          0.4981297393653108
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  }
+}

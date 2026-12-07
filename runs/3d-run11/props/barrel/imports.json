@@ -1,0 +1,84 @@
+{
+  "glb": {
+    "meshes": {
+      "barrel_LOD0": {
+        "closed": true,
+        "triangles": 160,
+        "dimensions": [
+          0.7200000286102295,
+          0.7200000286102295,
+          0.949999988079071
+        ],
+        "uv": true
+      },
+      "barrel_LOD1": {
+        "closed": true,
+        "triangles": 80,
+        "dimensions": [
+          0.7200000286102295,
+          0.7200000286102295,
+          0.9482992172706872
+        ],
+        "uv": true
+      },
+      "UCX_barrel": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          0.7200000286102295,
+          0.7200000286102295,
+          0.949999988079071
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  },
+  "fbx": {
+    "meshes": {
+      "UCX_barrel": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          0.7200000286102295,
+          0.7200002074241638,
+          0.950000106335164
+        ],
+        "uv": true
+      },
+      "barrel_LOD0": {
+        "closed": true,
+        "triangles": 160,
+        "dimensions": [
+          0.7200000286102295,
+          0.7200000286102295,
+          0.9500000327051694
+        ],
+        "uv": true
+      },
+      "barrel_LOD1": {
+        "closed": true,
+        "triangles": 80,
+        "dimensions": [
+          0.7200000286102295,
+          0.7200000286102295,
+          0.9482992172706872
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  }
+}

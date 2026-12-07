@@ -1,13 +1,13 @@
 {
   "glb": {
-    "max_edge_scale_ratio": 1.0007610370814735,
+    "max_edge_scale_ratio": 1.0011714195309855,
     "limit": 1.02,
     "overlapping_pairs": 0,
     "degenerate_source_faces": 0,
     "passed": true
   },
   "fbx": {
-    "max_edge_scale_ratio": 1.0007539784601722,
+    "max_edge_scale_ratio": 1.0003405493469983,
     "limit": 1.02,
     "overlapping_pairs": 0,
     "degenerate_source_faces": 0,

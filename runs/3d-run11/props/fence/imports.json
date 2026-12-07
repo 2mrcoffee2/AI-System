@@ -1,0 +1,84 @@
+{
+  "glb": {
+    "meshes": {
+      "fence_LOD0": {
+        "closed": true,
+        "triangles": 108,
+        "dimensions": [
+          2.0,
+          0.1899999976158142,
+          1.0299999713897705
+        ],
+        "uv": true
+      },
+      "fence_LOD1": {
+        "closed": true,
+        "triangles": 54,
+        "dimensions": [
+          2.0,
+          0.1899999976158142,
+          1.0299999713897705
+        ],
+        "uv": true
+      },
+      "UCX_fence": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          2.0,
+          0.1899999976158142,
+          1.0299999713897705
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  },
+  "fbx": {
+    "meshes": {
+      "UCX_fence": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          2.0,
+          0.19000016152858734,
+          1.0299999868672352
+        ],
+        "uv": true
+      },
+      "fence_LOD0": {
+        "closed": true,
+        "triangles": 108,
+        "dimensions": [
+          2.0,
+          0.19000011682510376,
+          1.0299999752088858
+        ],
+        "uv": true
+      },
+      "fence_LOD1": {
+        "closed": true,
+        "triangles": 54,
+        "dimensions": [
+          2.0,
+          0.19000009447336197,
+          1.0299999752088858
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  }
+}

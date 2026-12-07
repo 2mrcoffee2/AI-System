@@ -506,7 +506,13 @@ async function loadModel(taskId, area, name) {
           if (!/^(blob:|data:)/.test(url)) throw new Error('GLB должен содержать все ресурсы внутри файла.');
           return url;
         });
-        gltf = await new GLTFLoader(manager).parseAsync(data, '');
+        const loader = new GLTFLoader(manager);
+        // Встроенный PNG разрешён политикой img-src. Загружаем его как изображение.
+        loader.register(parser => {
+          parser.textureLoader = new three.TextureLoader(manager);
+          return {name: "AgentOS_EmbeddedImages"};
+        });
+        gltf = await loader.parseAsync(data, "");
         const report = task?.media_result?.asset;
         geometryInfo = {triangles: report?.triangles || 0, size: report?.dimensions_m || [], openEdges:null};
       } else {

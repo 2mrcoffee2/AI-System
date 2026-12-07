@@ -1,0 +1,84 @@
+{
+  "glb": {
+    "meshes": {
+      "dagger_LOD0": {
+        "closed": true,
+        "triangles": 60,
+        "dimensions": [
+          0.12999999523162842,
+          0.03500000014901161,
+          0.38999998569488525
+        ],
+        "uv": true
+      },
+      "dagger_LOD1": {
+        "closed": true,
+        "triangles": 30,
+        "dimensions": [
+          0.12999999523162842,
+          0.03500000014901161,
+          0.390207439661026
+        ],
+        "uv": true
+      },
+      "UCX_dagger": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          0.12999999523162842,
+          0.03500000014901161,
+          0.38999998569488525
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  },
+  "fbx": {
+    "meshes": {
+      "UCX_dagger": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          0.12999999523162842,
+          0.035000063478946686,
+          0.38999998854599727
+        ],
+        "uv": true
+      },
+      "dagger_LOD0": {
+        "closed": true,
+        "triangles": 60,
+        "dimensions": [
+          0.12999999523162842,
+          0.03500000014901161,
+          0.38999998712044126
+        ],
+        "uv": true
+      },
+      "dagger_LOD1": {
+        "closed": true,
+        "triangles": 30,
+        "dimensions": [
+          0.12999999523162842,
+          0.03500000014901161,
+          0.3902074409648886
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  }
+}

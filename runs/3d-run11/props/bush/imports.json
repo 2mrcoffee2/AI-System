@@ -1,0 +1,84 @@
+{
+  "glb": {
+    "meshes": {
+      "bush_LOD0": {
+        "closed": true,
+        "triangles": 588,
+        "dimensions": [
+          1.399999976158142,
+          1.100000023841858,
+          0.800000011920929
+        ],
+        "uv": true
+      },
+      "bush_LOD1": {
+        "closed": true,
+        "triangles": 294,
+        "dimensions": [
+          1.4109739065170288,
+          1.093382716178894,
+          0.7990931235981407
+        ],
+        "uv": true
+      },
+      "UCX_bush": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          1.399999976158142,
+          1.100000023841858,
+          0.800000011920929
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  },
+  "fbx": {
+    "meshes": {
+      "UCX_bush": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          1.399999976158142,
+          1.1000001430511475,
+          0.8000002207365995
+        ],
+        "uv": true
+      },
+      "bush_LOD0": {
+        "closed": true,
+        "triangles": 588,
+        "dimensions": [
+          1.399999976158142,
+          1.100000023841858,
+          0.7999999629017172
+        ],
+        "uv": true
+      },
+      "bush_LOD1": {
+        "closed": true,
+        "triangles": 294,
+        "dimensions": [
+          1.4109739065170288,
+          1.093382716178894,
+          0.7990931340755196
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  }
+}

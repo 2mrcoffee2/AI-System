@@ -1,0 +1,84 @@
+{
+  "glb": {
+    "meshes": {
+      "bow_LOD0": {
+        "closed": true,
+        "triangles": 136,
+        "dimensions": [
+          0.3799999952316284,
+          0.05999999865889549,
+          1.350000023841858
+        ],
+        "uv": true
+      },
+      "bow_LOD1": {
+        "closed": true,
+        "triangles": 68,
+        "dimensions": [
+          0.3799999952316284,
+          0.05999999865889549,
+          1.35014959340333
+        ],
+        "uv": true
+      },
+      "UCX_bow": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          0.3799999952316284,
+          0.05999999865889549,
+          1.350000023841858
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  },
+  "fbx": {
+    "meshes": {
+      "UCX_bow": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          0.3799999952316284,
+          0.0600002184510231,
+          1.3500000287294784
+        ],
+        "uv": true
+      },
+      "bow_LOD0": {
+        "closed": true,
+        "triangles": 136,
+        "dimensions": [
+          0.3799999952316284,
+          0.05999999865889549,
+          1.350000025710654
+        ],
+        "uv": true
+      },
+      "bow_LOD1": {
+        "closed": true,
+        "triangles": 68,
+        "dimensions": [
+          0.3799999952316284,
+          0.05999999865889549,
+          1.35014959340333
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  }
+}

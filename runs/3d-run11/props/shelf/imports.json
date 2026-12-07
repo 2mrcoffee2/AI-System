@@ -1,0 +1,84 @@
+{
+  "glb": {
+    "meshes": {
+      "shelf_LOD0": {
+        "closed": true,
+        "triangles": 72,
+        "dimensions": [
+          1.0,
+          0.3499999940395355,
+          1.399999976158142
+        ],
+        "uv": true
+      },
+      "shelf_LOD1": {
+        "closed": true,
+        "triangles": 36,
+        "dimensions": [
+          1.0,
+          0.3499999940395355,
+          1.399999976158142
+        ],
+        "uv": true
+      },
+      "UCX_shelf": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          1.0,
+          0.3499999940395355,
+          1.399999976158142
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  },
+  "fbx": {
+    "meshes": {
+      "UCX_shelf": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          1.0,
+          0.3500002324581146,
+          1.400000004669261
+        ],
+        "uv": true
+      },
+      "shelf_LOD0": {
+        "closed": true,
+        "triangles": 72,
+        "dimensions": [
+          1.0,
+          0.35000021755695343,
+          1.400000004669261
+        ],
+        "uv": true
+      },
+      "shelf_LOD1": {
+        "closed": true,
+        "triangles": 36,
+        "dimensions": [
+          1.0,
+          0.35000021755695343,
+          1.400000004669261
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  }
+}

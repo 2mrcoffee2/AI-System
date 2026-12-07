@@ -1,0 +1,84 @@
+{
+  "glb": {
+    "meshes": {
+      "house_LOD0": {
+        "closed": true,
+        "triangles": 68,
+        "dimensions": [
+          3.9000000953674316,
+          3.299999952316284,
+          4.0
+        ],
+        "uv": true
+      },
+      "house_LOD1": {
+        "closed": true,
+        "triangles": 32,
+        "dimensions": [
+          3.9000000953674316,
+          3.299999952316284,
+          4.0
+        ],
+        "uv": true
+      },
+      "UCX_house": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          3.9000000953674316,
+          3.299999952316284,
+          4.0
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  },
+  "fbx": {
+    "meshes": {
+      "UCX_house": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          3.9000000953674316,
+          3.3000006675720215,
+          4.00000074565628
+        ],
+        "uv": true
+      },
+      "house_LOD0": {
+        "closed": true,
+        "triangles": 68,
+        "dimensions": [
+          3.9000000953674316,
+          3.3000001907348633,
+          4.000000231856504
+        ],
+        "uv": true
+      },
+      "house_LOD1": {
+        "closed": true,
+        "triangles": 32,
+        "dimensions": [
+          3.9000000953674316,
+          3.3000001907348633,
+          4.000000231856504
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  }
+}

@@ -1,0 +1,84 @@
+{
+  "glb": {
+    "meshes": {
+      "mushroom_LOD0": {
+        "closed": true,
+        "triangles": 584,
+        "dimensions": [
+          0.5799999833106995,
+          0.5400000214576721,
+          0.75
+        ],
+        "uv": true
+      },
+      "mushroom_LOD1": {
+        "closed": true,
+        "triangles": 292,
+        "dimensions": [
+          0.5799999833106995,
+          0.5400000214576721,
+          0.7505048513412476
+        ],
+        "uv": true
+      },
+      "UCX_mushroom": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          0.5799999833106995,
+          0.5400000214576721,
+          0.75
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  },
+  "fbx": {
+    "meshes": {
+      "UCX_mushroom": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          0.5799999833106995,
+          0.5400001406669617,
+          0.75000010359323
+        ],
+        "uv": true
+      },
+      "mushroom_LOD0": {
+        "closed": true,
+        "triangles": 584,
+        "dimensions": [
+          0.5799999833106995,
+          0.5400000214576721,
+          0.750000012568167
+        ],
+        "uv": true
+      },
+      "mushroom_LOD1": {
+        "closed": true,
+        "triangles": 292,
+        "dimensions": [
+          0.5799999833106995,
+          0.5400000214576721,
+          0.7505048639094145
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  }
+}

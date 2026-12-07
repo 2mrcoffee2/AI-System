@@ -1,0 +1,90 @@
+{
+  "instruction": "убери посох",
+  "spec": {
+    "version": 2,
+    "cc0_preset": null,
+    "creature": null,
+    "creature_gear": null,
+    "name": "Orc warrior with a long cloak",
+    "body": {
+      "species": "orc",
+      "expression": "neutral",
+      "fingers": false,
+      "finger_rig": false,
+      "chunky": false,
+      "height_m": 2.05,
+      "build": "heavy",
+      "head_scale": 1.0,
+      "limb_scale": 1.0,
+      "style": "low",
+      "chibi": false,
+      "skin": "#694532",
+      "eyes": "#5189AF"
+    },
+    "pose": "A",
+    "hair": {
+      "id": "hair_short",
+      "color": "#D8BC83",
+      "material": null,
+      "scale": 1.0
+    },
+    "headwear": {
+      "id": "helmet",
+      "color": null,
+      "material": null,
+      "scale": 1.0
+    },
+    "torso": {
+      "id": "tunic",
+      "color": "#AA2244",
+      "material": null,
+      "scale": 1.0
+    },
+    "cloak": {
+      "id": "cloak_short",
+      "color": null,
+      "material": null,
+      "scale": 1.0,
+      "leaves": false,
+      "leaf_count": 44,
+      "leaf_size": 1.0,
+      "leaf_color": "#718848"
+    },
+    "belt": null,
+    "bag": null,
+    "legs": {
+      "id": "trousers",
+      "color": null,
+      "material": null,
+      "scale": 1.0
+    },
+    "footwear": {
+      "id": "shoes",
+      "color": null,
+      "material": null,
+      "scale": 1.0
+    },
+    "hands": null,
+    "accessories": [],
+    "anatomy": [],
+    "seed": 2892626976,
+    "white_background": true
+  },
+  "parts": [
+    "hair_short",
+    "helmet",
+    "tunic",
+    "cloak_short",
+    "trousers",
+    "shoes"
+  ],
+  "triangles": 3416,
+  "dimensions_m": [
+    1.8873480558395386,
+    0.7823953628540039,
+    2.111398696899414
+  ],
+  "atlas_colors_checked": true,
+  "formats": true,
+  "glb_sha256": "324afb60b322825a8a527af50825a513abc8a85db7b3ef469ac2b6bf737852fb"
+}

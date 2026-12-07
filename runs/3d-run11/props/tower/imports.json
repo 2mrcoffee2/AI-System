@@ -1,0 +1,84 @@
+{
+  "glb": {
+    "meshes": {
+      "tower_LOD0": {
+        "closed": true,
+        "triangles": 188,
+        "dimensions": [
+          3.4000000953674316,
+          3.4000000953674316,
+          6.0
+        ],
+        "uv": true
+      },
+      "tower_LOD1": {
+        "closed": true,
+        "triangles": 94,
+        "dimensions": [
+          3.4162757396698,
+          3.547427535057068,
+          6.0
+        ],
+        "uv": true
+      },
+      "UCX_tower": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          3.4000000953674316,
+          3.4000000953674316,
+          6.0
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  },
+  "fbx": {
+    "meshes": {
+      "UCX_tower": {
+        "closed": true,
+        "triangles": 12,
+        "dimensions": [
+          3.4000000953674316,
+          3.400001049041748,
+          6.00000075380234
+        ],
+        "uv": true
+      },
+      "tower_LOD0": {
+        "closed": true,
+        "triangles": 188,
+        "dimensions": [
+          3.4000000953674316,
+          3.4000000953674316,
+          6.00000075380234
+        ],
+        "uv": true
+      },
+      "tower_LOD1": {
+        "closed": true,
+        "triangles": 94,
+        "dimensions": [
+          3.4162757396698,
+          3.547427535057068,
+          6.0000002387047005
+        ],
+        "uv": true
+      }
+    },
+    "checks": {
+      "closed": true,
+      "uv": true,
+      "budget": true,
+      "scale": true
+    },
+    "passed": true
+  }
+}

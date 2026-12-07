@@ -71,3 +71,22 @@ def test_targeted_revision(species, instruction, key, value):
         expected[key][value] = round(original[key][value]+.1, 3) if value == "height_m" else "smile"
     assert edit_sheet(original, instruction) == expected
     assert original["headwear"] is None and original["cloak"]["id"] == "cloak_long"
+
+
+def test_named_skin_hair_and_eye_colors():
+    sheet = parse_sheet({"body": {"skin": "deep", "eyes": "blue"},
+                         "hair": {"id": "hair_short", "color": "blond"},
+                         "torso": {"id": "jacket", "color": "#AA2244"}})
+    assert [sheet.body.skin, sheet.body.eyes, sheet.hair.color, sheet.torso.color] == [
+        "#694532", "#5189AF", "#D8BC83", "#AA2244"]
+
+
+def test_cloak_length_is_independent_of_hair_length():
+    from agentos.character_kit import prepare_kit
+
+    for text, cloak, hair in [
+        ("Orc with long cloak and short hair", "cloak_long", "hair_short"),
+        ("Elf with short cloak and long hair", "cloak_short", "hair_long"),
+    ]:
+        data = prepare_kit(text, [], None, None, lambda *_: None)["spec"]
+        assert (data["cloak"]["id"], data["hair"]["id"]) == (cloak, hair)
