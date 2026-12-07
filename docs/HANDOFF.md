@@ -86,3 +86,16 @@ runs/ в .gitignore).
 - Не трогать Research, Analytics, Image Studio — другая сессия работает в
   отдельном worktree.
 - Push не делался, `.github/workflows/*` не менялись.
+
+# Слияние ветки исследований (merge-research)
+
+`sprint-research-1` (worktree `~/agent-os-research`) влита в ветку
+`merge-research` поверх `sprint-3d-2@336c8cc` (тег `before-research-merge` —
+точка возврата). Ветка исследований ответвилась от `sprint-3d-2` до
+Прогона 12 и не трогала 3D-файлы и `docs/HANDOFF.md`/`docs/3D_PROGRESS.md` —
+конфликтов при слиянии не возникло, все 3D-правки Прогона 12 сохранены как
+есть. Добавлены: `agentos/research_core.py`, `research_pipeline.py`,
+`research_panel.py`, таблицы `research*` в `state.py` (SCHEMA_VERSION
+19→20), `ResearchCfg`/`config.yaml`, маршруты `/research/*` в `panel.py`.
+Подробности слияния, разрешённые конфликты и результаты приёмки — в
+чат-отчёте этой задачи (не дублируется здесь).
