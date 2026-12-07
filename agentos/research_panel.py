@@ -28,6 +28,7 @@ from .web_tools import WebClient
 
 
 class ResearchStart(BaseModel):
+    project_id: str | None = None
     request: str = Field(min_length=1, max_length=20_000)
     depth: str = "standard"
     params: ResearchParams = Field(default_factory=ResearchParams)
@@ -212,9 +213,9 @@ def research_routes(worker, authorize):
                 "roles": sorted(worker.router.cfg.roles)}
 
     @routes.post("/tasks", status_code=201)
-    def enqueue(value: ResearchStart, project_id: str | None = None):
+    def enqueue(value: ResearchStart):
         try:
-            return {"id": research.enqueue(project_id, value.request, value.depth, value.params)}
+            return {"id": research.enqueue(value.project_id, value.request, value.depth, value.params)}
         except ResearchBlocked as error:
             raise HTTPException(403, str(error)) from error
 
