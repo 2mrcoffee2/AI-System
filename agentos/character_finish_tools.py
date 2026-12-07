@@ -1,19 +1,19 @@
-"""Хост-обёртка доводки сетки персонажа (H.4): запускает agentos/character_finish.py
+"""Хост-обёртка доводки сетки персонажа (H.4): запускает scripts_data/character_finish.py
 в agentos-sandbox:3d-assets через существующий DockerExecutor. Хост не импортирует bpy."""
 
 from __future__ import annotations
 
 import json
 import shlex
-from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from .resources import read_script
 from .tools.base import ToolError
 from .tools.sandbox import DockerExecutor
 from .tools.workspace import Workspace
 
-FINISH_SCRIPT = Path(__file__).with_name("character_finish.py").read_text(encoding="utf-8")
+FINISH_SCRIPT = read_script("character_finish.py")
 ASSET_IMAGE = "agentos-sandbox:3d-assets"
 FINISH_FILES = ("finished.glb", "finished.blend", "finish-report.json")
 
@@ -45,7 +45,7 @@ class CharacterFinishTools:
             if not self.ws.resolve("reference.png").is_file():
                 raise ToolError("Для проекции нужен reference.png.")
             with self.ws.open_file("blender_project_color.py", "w") as stream:
-                stream.write(Path(__file__).with_name("blender_project_color.py").read_text(encoding="utf-8"))
+                stream.write(read_script("blender_project_color.py"))
         with self.ws.open_file("finish-spec.json", "w") as stream:
             stream.write(spec.model_dump_json())
         command = shlex.join(["blender", "--background", "--factory-startup", "--threads", "2",

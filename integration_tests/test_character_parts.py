@@ -1,22 +1,20 @@
 """Генерация всех записей каталога и проверка весов в Blender."""
 
 import json
-from pathlib import Path
 
 import pytest
 
 from agentos.character_sheet import PART_IDS, CharacterSheet, Cloak, Part
+from agentos.resources import SCRIPTS_DIR as SCRIPTS
 from agentos.scene_tools import ASSET_IMAGE
 from agentos.tools.sandbox import DockerExecutor
 from agentos.tools.workspace import Workspace
 
 pytestmark = pytest.mark.docker
-SCRIPTS = Path(__file__).parents[1] / "agentos"
 
 CHECK = """
 import bpy
 import json
-from pathlib import Path
 from character_body import build_body
 from character_parts import CATALOG, Parts, build_part
 data = json.loads(Path("/work/test.json").read_text())

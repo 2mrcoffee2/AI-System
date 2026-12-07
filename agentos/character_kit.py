@@ -6,7 +6,6 @@ import hashlib
 import json
 import re
 from io import BytesIO
-from pathlib import Path
 
 import httpx
 
@@ -14,6 +13,7 @@ from .cc0_body import body_origin, stage_cc0
 from .character_sheet import PART_IDS, SPECIES_PRESETS, CharacterSheet, parse_sheet
 from .fidelity import fidelity
 from .part_forge import approved_parts
+from .resources import read_script
 from .router import AgentOSError, StructuredOutputError
 from .scene_asset import (
     ASSET_FILES,
@@ -253,10 +253,9 @@ def kit_evidence(report):
 
 def render_kit(work, sandbox, stage, data, reference_image=None, *, cc0_body_dir=None):
     ws = Workspace(work)
-    source = Path(__file__).parent
     for script in KIT_SCRIPTS:
         with ws.open_file(script, "w") as stream:
-            stream.write((source / script).read_text(encoding="utf-8"))
+            stream.write(read_script(script))
     if preset := data["spec"].get("cc0_preset"):
         if data["spec"]["pose"] != "A" or data["spec"].get("creature"):
             raise ToolError("Источник MakeHuman поддерживает только исходную A-позу гуманоида.")
@@ -269,7 +268,7 @@ def render_kit(work, sandbox, stage, data, reference_image=None, *, cc0_body_dir
         json.dump(data, stream, ensure_ascii=False)
     stage("render", 1)
     scene = SceneTools(ws, DockerExecutor(ws, ASSET_IMAGE, sandbox.memory, sandbox.cpus, False))
-    scene.render_asset((source / "blender_kit.py").read_text(encoding="utf-8"))
+    scene.render_asset(read_script("blender_kit.py"))
     stage("geometry", 1)
     with ws.open_file("scene-report.json", "r") as stream:
         report = report_with_quality(json.load(stream))

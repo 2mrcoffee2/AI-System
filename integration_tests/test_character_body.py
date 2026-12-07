@@ -1,17 +1,16 @@
 """Измерения сетки и скелета в Blender."""
 
 import json
-from pathlib import Path
 
 import pytest
 
 from agentos.character_sheet import Body
+from agentos.resources import SCRIPTS_DIR as SCRIPTS
 from agentos.scene_tools import ASSET_IMAGE
 from agentos.tools.sandbox import DockerExecutor
 from agentos.tools.workspace import Workspace
 
 pytestmark = pytest.mark.docker
-SCRIPTS = Path(__file__).parents[1] / "agentos"
 
 
 @pytest.mark.parametrize(("pose", "body"), [
@@ -56,7 +55,6 @@ def test_proportions_distinguish_dwarf_child_elf_and_heavy(tmp_path):
     (tmp_path / "compare.py").write_text("""import json, sys
 sys.path.insert(0, '/work')
 from character_body import skeleton_layout
-from pathlib import Path
 values = {}
 for name, body in json.loads(Path('/work/presets.json').read_text()).items():
     graph, _, _ = skeleton_layout(body, 'A')

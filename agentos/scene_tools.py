@@ -4,17 +4,17 @@ from __future__ import annotations
 
 import json
 import shlex
-from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from .resources import read_script
 from .tools.base import Tool, ToolError, ToolRegistry
 from .tools.sandbox import DockerExecutor
 from .tools.workspace import Workspace
 
-# Текст скрипта анализа (agentos/mesh_report.py) для `python -c` в контейнере 3D.
-MESH_REPORT = Path(__file__).with_name("mesh_report.py").read_text(encoding="utf-8")
-BLENDER_PREVIEW = Path(__file__).with_name("blender_preview.py").read_text(encoding="utf-8")
+# Текст скрипта анализа (agentos/scripts_data/mesh_report.py) для `python -c` в контейнере 3D.
+MESH_REPORT = read_script("mesh_report.py")
+BLENDER_PREVIEW = read_script("blender_preview.py")
 ASSET_IMAGE = "agentos-sandbox:3d-assets"
 
 

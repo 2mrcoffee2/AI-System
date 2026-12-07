@@ -32,6 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .comfy_video import VideoOptions, WanVideoProvider
 from .gpu import GpuCoordinator
+from .resources import PACKAGE_DIR
 from .video_assembler import VideoAssemblyError, VideoExport, assemble_video
 from .video_worker import wav_seconds
 
@@ -287,7 +288,7 @@ class SpeechWorker:
         поэтому для `worker_kind: windows` скрипт кладётся рядом с результатами
         пакета — они и так лежат на диске Windows.
         """
-        source = Path(__file__).with_name("video_worker.py")
+        source = PACKAGE_DIR / "video_worker.py"
         if self.tools.worker_kind != "windows":
             return str(source)
         if self.staging is None:

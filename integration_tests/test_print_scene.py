@@ -65,13 +65,13 @@ def test_thin_area_and_local_repair(tmp_path):
 
 
 def test_base_guard_rejects_shift_but_accepts_original(tmp_path):
+    from agentos.resources import SCRIPTS_DIR
     from agentos.scene_tools import ASSET_IMAGE
     from agentos.tools.sandbox import DockerExecutor
     from agentos.tools.workspace import Workspace
 
-    source = DATA.parents[2] / "agentos"
     for name in ("repair_thin_mesh.py", "hollow_figurine.py"):
-        copyfile(source / name, tmp_path / name)
+        copyfile(SCRIPTS_DIR / name, tmp_path / name)
     copyfile(DATA / "thin-print-plate.stl", tmp_path / "input.stl")
     result = DockerExecutor(Workspace(tmp_path), ASSET_IMAGE).run(
         """python - <<'PY'

@@ -6,13 +6,13 @@ import base64
 import json
 import re
 from io import BytesIO
-from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from .fidelity import fidelity as measure_fidelity
 from .prop_sheet import prop_kind
+from .resources import read_script
 from .router import AgentOSError, StructuredOutputError
 from .scene_coverage import coverage, legacy_evidence, requested_features
 from .scene_tools import ASSET_IMAGE, SceneTools
@@ -25,7 +25,7 @@ Color = Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$")]
 ModelKind = Literal["humanoid", "robot", "quadruped", "lantern", "crate", "barrel", "tree", "unsupported"]
 CHARACTERS = {"humanoid", "robot", "quadruped"}
 ASSET_FILES = ("model.glb", "model.blend", "preview.png", "front.png", "side.png", "scene-report.json")
-ASSET_SCRIPT = Path(__file__).with_name("blender_asset.py").read_text(encoding="utf-8")
+ASSET_SCRIPT = read_script("blender_asset.py")
 
 # F3.1/F3.2: критерии качества персонажа. Валидность (замкнутость, импорт GLB, число
 # треугольников) измеряет пригодность файла, а не качество модели, поэтому качество —

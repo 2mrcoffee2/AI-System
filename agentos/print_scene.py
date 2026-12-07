@@ -1,15 +1,13 @@
 """Хостовая обёртка анализатора STL и подготовки файлов печати."""
 
 import json
-from pathlib import Path
 from shutil import copyfileobj
 from tempfile import TemporaryDirectory
 
+from .resources import read_script
 from .tools.base import ToolError
 from .tools.sandbox import DockerExecutor
 from .tools.workspace import Workspace
-
-SOURCE = Path(__file__).parent
 
 
 def inspect_print(work, mesh, sandbox, settings, *, export="model.3mf", report_name="print-report.json", repair=False):
@@ -27,7 +25,7 @@ def inspect_print(work, mesh, sandbox, settings, *, export="model.3mf", report_n
             copyfileobj(origin, staged)
         for name in ("mesh_report.py", "print_mesh.py"):
             with scratch.open_file(name, "w") as stream:
-                stream.write((SOURCE / name).read_text(encoding="utf-8"))
+                stream.write(read_script(name))
         with scratch.open_file("settings.json", "w") as stream:
             json.dump(settings.analysis_settings(), stream)
         executor = DockerExecutor(scratch, "agentos-sandbox:3d", sandbox.memory, sandbox.cpus, False)
@@ -63,7 +61,7 @@ def try_thicken(scratch, analyzer, sandbox, original, export):
         return original
     for name in ("hollow_figurine.py", "repair_thin_mesh.py"):
         with scratch.open_file(name, "w") as stream:
-            stream.write((SOURCE / name).read_text(encoding="utf-8"))
+            stream.write(read_script(name))
     with scratch.open_file("repair-settings.json", "w") as stream:
         json.dump(wall | {"extents": original["extents"],
                           "protect_base": original["print"]["input_orientation"]["flat_base"]}, stream)

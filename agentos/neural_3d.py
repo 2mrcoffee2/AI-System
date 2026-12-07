@@ -20,6 +20,7 @@ from .licenses import load_registry, violation
 from .neural_config import ProviderId
 from .neural_rank import neural_score
 from .neural_runtime import NeuralDocker, RunControl
+from .resources import read_script
 from .scene_asset import report_with_quality
 from .scene_tools import ASSET_IMAGE
 from .step1x_gate import (
@@ -127,9 +128,8 @@ class Step1X3DProvider(ContainerImage3DProvider):
         if runtime.allow_network or runtime.model_dir is None or not runtime.gpu:
             raise ToolError("Для Step1X требуется локальный GPU-контейнер без сети и с весами.")
         verify_weights(runtime.model_dir, runtime.control)
-        script = Path(__file__).with_name("step1x_worker.py")
-        with runtime.ws.open_file(script.name, "w") as stream:
-            stream.write(script.read_text(encoding="utf-8"))
+        with runtime.ws.open_file("step1x_worker.py", "w") as stream:
+            stream.write(read_script("step1x_worker.py"))
         return super().run(request, runtime=runtime)
 
     def read_result(self, payload):
@@ -285,10 +285,9 @@ def run_pipeline(registry, request, ws, config, gpu, model_dir, control, progres
             input=output.mesh, target_triangles=request.target_triangles, height_m=request.height_m, rig=request.rig,
             project_color=True))
         progress("fidelity", 90)
-        package = Path(__file__).parent
         for name in ("blender_asset.py", "blender_neural_preview.py"):
             with work.open_file(name, "w") as stream:
-                stream.write((package / name).read_text(encoding="utf-8"))
+                stream.write(read_script(name))
         preview = cpu.run("blender --background --threads 2 --factory-startup --python-exit-code 1 "
                           "--python /work/blender_neural_preview.py", 90)
         front = work.resolve("front.png")

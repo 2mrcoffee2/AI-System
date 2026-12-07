@@ -1,19 +1,17 @@
 """Исполняемый маршрут оценки печатных шаблонов."""
 
 import json
-from pathlib import Path
 from shutil import copyfileobj
 
 from .config import PrintCfg
 from .print_scene import inspect_print
+from .resources import read_script
 from .scene_asset import report_with_quality
 from .scene_templates import VERSIONS, render_organizer, template_record
 from .scene_tools import ASSET_IMAGE
 from .tools.base import ToolError
 from .tools.sandbox import DockerExecutor
 from .tools.workspace import Workspace
-
-SOURCE = Path(__file__).parent
 
 
 def render_print_request(request, work, sandbox, stage, printer=None):
@@ -32,7 +30,7 @@ def render_print_request(request, work, sandbox, stage, printer=None):
     measured = inspect_print(ws, "print-preview.stl", sandbox, printer or PrintCfg())
     for name in ("blender_asset.py", "blender_print_preview.py"):
         with ws.open_file(name, "w") as stream:
-            stream.write((SOURCE / name).read_text(encoding="utf-8"))
+            stream.write(read_script(name))
     executor = DockerExecutor(ws, ASSET_IMAGE, sandbox.memory, sandbox.cpus, False)
     result = executor.run("blender --background --factory-startup --threads 2 --python-exit-code 1 "
                           "--python /work/blender_print_preview.py", 90)

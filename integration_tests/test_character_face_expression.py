@@ -1,23 +1,21 @@
 """R11.8: убедиться, что expression меняет геометрию рта независимо от того, видно ли это на рендере."""
 
 import json
-from pathlib import Path
 
 import pytest
 
 from agentos.character_kit import KIT_SCRIPTS
 from agentos.character_sheet import CharacterSheet
+from agentos.resources import SCRIPTS_DIR as SCRIPTS
 from agentos.scene_tools import ASSET_IMAGE
 from agentos.tools.sandbox import DockerExecutor
 from agentos.tools.workspace import Workspace
 
 pytestmark = pytest.mark.docker
-SCRIPTS = Path(__file__).parents[1] / "agentos"
 
 CHECK = """
 import bpy
 import json
-from pathlib import Path
 from character_body import build_body
 from character_parts import Parts
 from blender_kit import facial_features

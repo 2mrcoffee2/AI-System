@@ -2,11 +2,11 @@
 
 import json
 import re
-from pathlib import Path
 
 import httpx
 
 from .prop_sheet import PropParameters, PropSheet, prop_kind, rule_parameters
+from .resources import read_script
 from .router import AgentOSError
 from .scene_asset import (
     ASSET_FILES,
@@ -101,17 +101,16 @@ def prepare_prop(
 
 def render_prop(work, sandbox, stage, data):
     ws = Workspace(work)
-    source = Path(__file__).parent
     for name in ("blender_asset.py", "prop_geometry.py", "blender_kit_style.py", "blender_prop_import.py"):
         with ws.open_file(name, "w") as stream:
-            stream.write((source / name).read_text(encoding="utf-8"))
+            stream.write(read_script(name))
     with ws.open_file("spec.json", "w") as stream:
         json.dump(data, stream, ensure_ascii=False)
     stage("render", 1)
     scene = SceneTools(
         ws, DockerExecutor(ws, ASSET_IMAGE, sandbox.memory, sandbox.cpus, False)
     )
-    scene.render_asset((source / "blender_prop.py").read_text(encoding="utf-8"))
+    scene.render_asset(read_script("blender_prop.py"))
     stage("geometry", 1)
     with ws.open_file("scene-report.json") as stream:
         report = report_with_quality(json.load(stream))

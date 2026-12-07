@@ -1,19 +1,18 @@
 """Подготовка печатной фигурки из локального GLB конструктора."""
 
 import json
-from pathlib import Path
 from shutil import copyfileobj
 from tempfile import TemporaryDirectory
 
 from pydantic import BaseModel, Field, model_validator
 
 from .print_scene import inspect_print
+from .resources import read_script
 from .scene_tools import ASSET_IMAGE
 from .tools.base import ToolError
 from .tools.sandbox import DockerExecutor
 from .tools.workspace import Workspace
 
-SOURCE = Path(__file__).parent
 FIGURINE_FILES = ("figurine.stl", "figurine.3mf", "figurine-report.json")
 
 
@@ -57,7 +56,7 @@ def prepare_figurine(work, glb, sandbox, printer, settings):
             copyfileobj(stream, staged)
         for name in ("blender_figurine.py", "hollow_figurine.py"):
             with scratch.open_file(name, "w") as stream:
-                stream.write((SOURCE / name).read_text(encoding="utf-8"))
+                stream.write(read_script(name))
         with scratch.open_file("figurine-settings.json", "w") as stream:
             json.dump(settings.model_dump(), stream)
         executor = DockerExecutor(
@@ -82,7 +81,7 @@ def prepare_figurine(work, glb, sandbox, printer, settings):
                 hollow = json.load(stream)
         for name in ("blender_print_budget.py", "figurine_orientation.py", "mesh_report.py", "print_mesh.py"):
             with scratch.open_file(name, "w") as stream:
-                stream.write((SOURCE / name).read_text(encoding="utf-8"))
+                stream.write(read_script(name))
         source_report = inspect_print(scratch, mesh, sandbox, printer, export=None, repair=True)
         repair = source_report["print"]["repair"]
         prepared = source_report.get("repaired_mesh", mesh)

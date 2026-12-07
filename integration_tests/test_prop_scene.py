@@ -1,19 +1,18 @@
 """Проверки библиотеки и экспорта Blender в контейнере без сети."""
 
 import json
-from pathlib import Path
 
 import pytest
 
 from agentos.config import SandboxCfg
 from agentos.prop_scene import PROP_FILES, prepare_prop, render_prop
 from agentos.prop_sheet import PROP_WORDS, PropSheet
+from agentos.resources import SCRIPTS_DIR as SOURCE
 from agentos.scene_tools import ASSET_IMAGE
 from agentos.tools.sandbox import DockerExecutor
 from agentos.tools.workspace import Workspace
 
 pytestmark = pytest.mark.docker
-SOURCE = Path(__file__).parents[1] / "agentos"
 
 CHECK = """
 import bpy, json

@@ -203,7 +203,9 @@ def test_render_request_asks_for_the_back_view_and_collects_four_files(tmp_path,
 
 
 def test_blender_script_renders_back_view_only_on_request():
-    source = (ROOT / "agentos" / "blender_asset.py").read_text(encoding="utf-8")
+    from agentos.resources import read_script
+
+    source = read_script("blender_asset.py")
     assert 'if "back" in (data.get("views") or ()):' in source
     assert 'render(scene, "back.png")' in source
     assert "back.png" not in str(__import__("agentos.scene_asset", fromlist=["ASSET_FILES"]).ASSET_FILES)
