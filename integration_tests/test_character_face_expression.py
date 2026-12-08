@@ -16,6 +16,7 @@ pytestmark = pytest.mark.docker
 CHECK = """
 import bpy
 import json
+from pathlib import Path
 from character_body import build_body
 from character_parts import Parts
 from blender_kit import facial_features

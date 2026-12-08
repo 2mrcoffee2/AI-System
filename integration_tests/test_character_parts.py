@@ -15,6 +15,7 @@ pytestmark = pytest.mark.docker
 CHECK = """
 import bpy
 import json
+from pathlib import Path
 from character_body import build_body
 from character_parts import CATALOG, Parts, build_part
 data = json.loads(Path("/work/test.json").read_text())

@@ -55,6 +55,7 @@ def test_proportions_distinguish_dwarf_child_elf_and_heavy(tmp_path):
     (tmp_path / "compare.py").write_text("""import json, sys
 sys.path.insert(0, '/work')
 from character_body import skeleton_layout
+from pathlib import Path
 values = {}
 for name, body in json.loads(Path('/work/presets.json').read_text()).items():
     graph, _, _ = skeleton_layout(body, 'A')
