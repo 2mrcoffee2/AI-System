@@ -153,7 +153,7 @@ def stage_durations(store, *, source: str) -> list[Measurement]:
     файла» попадает ожидание решения. Медиана устойчива к старым задачам, где
     подтверждение ждали внутри действия.
     """
-    from .task_stats import STAGE_TITLES, stage_spans
+    from ..core.task_stats import STAGE_TITLES, stage_spans
 
     with store.connection() as db:
         spans = stage_spans(db)
@@ -228,7 +228,7 @@ def docker_series(image: str, *, warm: bool, run_command: Callable | None = None
 # ---------- SQLite, SSE, панель ----------
 
 def sqlite_ops(*, source: str, count: int = 1000) -> list[Measurement]:
-    from .state import Store
+    from ..core.state import Store
 
     with tempfile.TemporaryDirectory(prefix="agentos-perf-") as directory:
         store = Store(Path(directory) / "state.sqlite")
@@ -270,7 +270,7 @@ PANEL_QUERIES = {
 def sqlite_queries(*, source: str, tasks: int = 3000, actions_per_task: int = 30, repeats: int = 200,
                    path: Path | None = None) -> list[Measurement]:
     """Время запросов панели на синтетической базе: tasks задач в 10 проектах, actions_per_task действий."""
-    from .state import Store
+    from ..core.state import Store
 
     with tempfile.TemporaryDirectory(prefix="agentos-perf-") as directory:
         store = Store(path or Path(directory) / "state.sqlite")
@@ -296,8 +296,8 @@ def panel_load(*, source: str, requests: int = 20) -> list[Measurement]:
     """Размер страницы и статики (как есть и gzip) и время ответа API без сети."""
     from fastapi.testclient import TestClient
 
+    from ..core.config import Config
     from ..panel.panel import STATIC_DIR, create_app
-    from .config import Config
 
     files = [STATIC_DIR.parent / "panel.html", *sorted(STATIC_DIR.glob("*.css")), *sorted(STATIC_DIR.glob("*.js"))]
     vendor = sorted((STATIC_DIR / "vendor").glob("*.js"))
@@ -337,8 +337,8 @@ def sse_latency(*, source: str, samples: int = 5) -> list[Measurement]:
     """Задержка от записи события до его чтения через SSE /tasks/{id}/events."""
     import asyncio
 
+    from ..core.config import Config
     from ..panel.panel import create_app
-    from .config import Config
 
     cfg = Config.model_validate({"roles": {"coder": {"model": "x"}}})
     with tempfile.TemporaryDirectory(prefix="agentos-perf-") as directory:
@@ -405,10 +405,10 @@ def context_benchmark(workdir: Path, *, read_cache: bool, smart_truncate: bool, 
     поведение до T19.3.
     """
     from ..agent.engine import TaskService
+    from ..core.config import Config
+    from ..core.router import ChatResult, estimate_tokens
     from ..tools import DockerExecutor
     from ..tools.sandbox import ExecResult
-    from .config import Config
-    from .router import ChatResult, estimate_tokens
 
     noise = "\n".join(f"tests/test_app.py::test_case_{index} PASSED" for index in range(600))
     failing = noise[: len(noise) // 2] + "\nE       AssertionError: assert total(3) == 6\nFAILED tests/test_app.py::test_total\n" \

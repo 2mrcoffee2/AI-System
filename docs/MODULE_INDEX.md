@@ -37,6 +37,7 @@ Docker-песочницы (см. `agentos/resources.py`).
 | `agentos/agent/web_tools.py` | Ограниченные веб-поиск и загрузка на хосте с проверкой каждого адреса. | WebBlocked, WebPage, SearchHit, WebSearchArgs, WebFetchArgs, WebClient, register_web_tools |
 | `agentos/cli/__init__.py` | Командная строка: agentos ping \| roles \| chat \| bench \| cloud \| tools \| tool \| sandbox. | BENCH_PROMPT, cmd_ping, cmd_roles, cmd_chat, cmd_bench, cmd_cloud, cmd_tools, cmd_tool, cmd_backup, cmd_doctor |
 | `agentos/cli/__main__.py` | Точка входа для `python -m agentos.cli`. | — |
+| `agentos/cli/perf.py` | Базовые измерения производительности Agent-OS (T19.1): `agentos profile`. | HUMAN, Measurement, ollama_role, ollama_roles, nvidia_smi, stage_durations, docker_overhead, SERIES_COMMANDS, docker_series, sqlite_ops |
 | `agentos/core/__init__.py` | Общая инфраструктура: конфиг, роутер моделей, состояние, пути, стеки. | — |
 | `agentos/core/backup.py` | T15.1: `agentos backup` и `restore` — база, рецепты, сгенерированные инструменты, конфиг без секретов. | FORBIDDEN_NAMES, backup_sources, create_backup, RestoreError, restore_backup |
 | `agentos/core/bitmaps.py` | Ограниченное декодирование PNG/JPEG для локальных загрузок панели. | MAX_UPLOAD, MAX_PIXELS, BITMAP_TYPES, decode_bitmap |
@@ -52,7 +53,6 @@ Docker-песочницы (см. `agentos/resources.py`).
 | `agentos/core/memory.py` | Чанкинг кода и Markdown, поиск по эмбеддингам через sqlite-vec. | chunk_python, chunk_markdown, VectorIndex, ProjectMemory |
 | `agentos/core/model_manager.py` | Последовательная смена моделей, прежде всего coder и heavy. | ModelManager |
 | `agentos/core/paths.py` | Преобразование Windows-путей и защита от системных и чужих папок. | ProjectPathError, ProjectPathMissing, project_directory_available, _DRIVE, _RESERVED, reject_redirects, to_wsl_path, to_windows_path |
-| `agentos/core/perf.py` | Базовые измерения производительности Agent-OS (T19.1): `agentos profile`. | HUMAN, Measurement, ollama_role, ollama_roles, nvidia_smi, stage_durations, docker_overhead, SERIES_COMMANDS, docker_series, sqlite_ops |
 | `agentos/core/png_meta.py` | T19.10: параметры генерации внутри PNG (чанки iTXt) без перекодирования пикселей. | SIGNATURE, MAX_TEXT, itxt_chunk, with_text, a1111_text |
 | `agentos/core/privacy.py` | Проверка текста перед отправкой в облако. | Finding, scan |
 | `agentos/core/router.py` | Роутер моделей: единая точка доступа к локальным моделям через Ollama. | AgentOSError, OllamaUnavailable, OllamaTimeout, ModelNotInstalled, ContextOverflow, StructuredOutputError, estimate_tokens, ToolCall, ChatResult, parse_tool_calls |
@@ -78,7 +78,7 @@ Docker-песочницы (см. `agentos/resources.py`).
 | `agentos/panel/panel.py` | Локальный API и последовательный воркер задач Agent-OS. | STATIC_DIR, STATIC_TYPES, STATIC_NAME, PAGE_POLICY, APPROVAL_MAX_AGE_S, GZIP_MIN_BYTES, static_response, STALE_MESSAGES, ApprovalStale, age_seconds |
 | `agentos/panel/panel_history.py` | Авторизованные маршруты диалогов, памяти и архива задач. | ChatInput, ChatEdit, MessageInput, NoteInput, MemoryToggle, api_errors, history_routes |
 | `agentos/panel/panel_media.py` | Локальная очередь 3D и изображений, экспорт и галерея. | SCENE_IMAGE, EXPORT_LIMIT, ARTIFACT_TYPES, HISTORY_FIELDS, EXPORT_FIELDS, MediaSaveError, MediaInput, SceneInput, ForgeRequest, ForgeApproval |
-| `agentos/panel/panel_system.py` | Сводный статус сервисов и лента шагов задачи для панели 2.0. | BUILD_COMMAND, COMFY_HINT, TOOL_TITLES, STAGE_TITLES, service, docker_command, image_present, status_probes, summarize_step, system_routes |
+| `agentos/panel/panel_system.py` | Сводный статус сервисов и лента шагов задачи для панели 2.0. | BUILD_COMMAND, COMFY_HINT, TOOL_TITLES, STAGE_TITLES, service, status_probes, summarize_step, system_routes |
 | `agentos/panel/panel_video.py` | Видеозадачи панели, работающие через общие Store и очередь. | PROFILE, DRAFT_PROFILE, QUALITY_PROFILE, PROFILES, WAN, MAX_FRAMES, SPEECH, PUBLISHING_RU, CYRILLIC, ASR_MODEL |
 | `agentos/panel/project_admin.py` | Управление реестром и внутренними данными проекта из панели. | ACTIVE, PANEL_PROJECT_LOCK, ProjectConflict, ProjectAdmin |
 | `agentos/panel/research_panel.py` | Панельный сервис вкладки «Исследования»: разрешения, запуск, статус и экспорт. | ResearchStart, PanelResearch, research_routes |
@@ -136,5 +136,5 @@ Docker-песочницы (см. `agentos/resources.py`).
 | `agentos/tools/base.py` | Контракт инструментов и реестр. | ToolError, ToolResult, Tool, ERROR_LINE, truncate, ToolRegistry |
 | `agentos/tools/fs.py` | Файловые инструменты: чтение, запись, точечная правка, список, поиск, карта репозитория. | MAX_READ_BYTES, MAX_SEARCH_FILE_BYTES, ReadFileArgs, WriteFileArgs, EditFileArgs, ListDirArgs, SearchArgs, RepoMapArgs, register_fs_tools |
 | `agentos/tools/gitsnap.py` | Git-снапшоты рабочей папки, хранимые вне монтируемого в Docker дерева. | _REF_RE, _PROTECTED, Snapshots, GitLogArgs, GitDiffArgs, register_git_tools |
-| `agentos/tools/sandbox.py` | Выполнение команд: Docker-песочница (по умолчанию) или локально (без изоляции). | ExecResult, Executor, LocalExecutor, WARM_PREFIX, WARM_KEEPER, WARM_WRAPPER, DockerExecutor, image_for_stack, cleanup_stale_containers, RunCommandArgs |
+| `agentos/tools/sandbox.py` | Выполнение команд: Docker-песочница (по умолчанию) или локально (без изоляции). | ExecResult, docker_command, image_present, Executor, LocalExecutor, WARM_PREFIX, WARM_KEEPER, WARM_WRAPPER, DockerExecutor, image_for_stack |
 | `agentos/tools/workspace.py` | Рабочая папка задачи: файловые инструменты не выходят за её границы. | IGNORED_DIRS, PUBLIC_ENV_TEMPLATES, is_ignored_dir, Workspace |

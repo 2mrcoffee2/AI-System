@@ -115,7 +115,7 @@ def test_empty_summary_and_text():
 
 
 def test_profile_stage_durations_use_same_spans(store):
-    from agentos.core import perf
+    from agentos.cli import perf
 
     store, _, _ = store
     names = {row.name: row.value for row in perf.stage_durations(store, source="x")}

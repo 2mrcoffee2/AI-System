@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import json
-import subprocess
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..core import stacks
 from ..core.status_monitor import StatusMonitor, unknown
+from ..tools.sandbox import docker_command
 from .panel_media import SCENE_IMAGE, installed_roles, local_ollama
 
 BUILD_COMMAND = "cd ~/agent-os && source .venv/bin/activate && agentos sandbox build --all"
@@ -30,22 +30,6 @@ STAGE_TITLES = {
 
 def service(state, reason, detail, fix=None, command=None):
     return {"state": state, "reason": reason, "detail": detail, "fix": fix, "command": command}
-
-
-def docker_command(args, timeout):
-    result = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, check=False)
-    if result.returncode:
-        raise OSError("Docker недоступен")
-    return result.stdout
-
-
-def image_present(name: str) -> bool:
-    """Проверить образ для синхронной команды sandbox check, в том числе по ID или digest."""
-    try:
-        docker_command(["image", "inspect", name], timeout=5)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return True
 
 
 def status_probes(worker):

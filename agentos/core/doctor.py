@@ -104,7 +104,7 @@ def run_checks(cfg, *, transport=None, docker_run: Callable = subprocess.run,
                is_dir: Callable[[Path], bool] | None = None) -> list[Check]:
     """Полный набор проверок T14.3. Каждая зависимость подставная для теста."""
     if image_present is None:
-        from ..panel.panel_system import image_present as default_image_present
+        from ..tools.sandbox import image_present as default_image_present
         image_present = default_image_present
     checks = [
         check_ollama(cfg.ollama.base_url, transport=transport),

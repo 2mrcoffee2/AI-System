@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from agentos.cli.perf import PANEL_QUERIES
 from agentos.core.config import Config
-from agentos.core.perf import PANEL_QUERIES
 from agentos.core.state import INDEXES, SCHEMA_VERSION, Store
 from agentos.panel import panel
 from agentos.panel.panel import create_app

@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from agentos.core.perf import SERIES_COMMANDS
+from agentos.cli.perf import SERIES_COMMANDS
 from agentos.tools import DockerExecutor, Workspace
 
 pytestmark = pytest.mark.docker

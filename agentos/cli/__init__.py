@@ -246,7 +246,7 @@ def cmd_sandbox(router: Router, args) -> int:
 def check_stack_images(ws, sb, *, require_all: bool, image_exists=None) -> int:
     """Проверить образы стеков реестра: команда стека и закрытая сеть, всё без интернета."""
     from ..core.stacks import NETWORK_PROBE, image_checks
-    from ..panel.panel_system import image_present
+    from ..tools.sandbox import image_present
 
     exists = image_exists or image_present
     status = 0
@@ -367,8 +367,8 @@ EVAL_SUITES = {"default": "tasks", "csharp": "csharp", "unity": "unity"}
 
 def cmd_profile(router, args) -> int:
     """Базовые измерения (T19.1): таблица в docs/PERF_BASELINE.md и строки в таблице metrics."""
-    from ..core.perf import run
     from ..core.state import Store
+    from .perf import run
 
     data = Path(os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser()
     store = None if args.dry_run else Store(data / "state.sqlite")

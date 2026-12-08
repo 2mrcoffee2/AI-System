@@ -45,6 +45,23 @@ class ExecResult:
         return "\n".join(parts)
 
 
+def docker_command(args, timeout):
+    """Синхронный вызов docker с чтением вывода; OSError, если демон не ответил."""
+    result = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, check=False)
+    if result.returncode:
+        raise OSError("Docker недоступен")
+    return result.stdout
+
+
+def image_present(name: str) -> bool:
+    """Проверить, что образ собран, в том числе если имя задано по ID или digest."""
+    try:
+        docker_command(["image", "inspect", name], timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return True
+
+
 class Executor:
     def run(self, cmd: str, timeout_s: int) -> ExecResult:  # pragma: no cover - интерфейс
         raise NotImplementedError
