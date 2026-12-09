@@ -91,7 +91,7 @@ from .media_common import (
     installed_roles,
     local_ollama,
     media_input,
-    route_helpers,
+    project_lookup,
     scene_image_available,
 )
 
@@ -497,7 +497,7 @@ def scene_routes(worker, authorize):
     """Маршруты /scene/*: возможности, варианты, шаблоны, нейро-3D, part-forge."""
     routes = APIRouter(dependencies=[Depends(authorize)])
     media = worker.media
-    project, _ = route_helpers(worker)
+    project = project_lookup(worker)
     forge_root = worker.data_dir / "part-forge"
 
     @routes.get("/scene/capabilities")

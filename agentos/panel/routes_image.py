@@ -49,7 +49,7 @@ from .media_common import (
     installed_roles,
     local_ollama,
     media_input,
-    route_helpers,
+    project_lookup,
 )
 
 
@@ -278,7 +278,7 @@ def image_routes(worker, authorize):
     """Маршруты /images/*: генерация, пресеты, провайдеры, история, галерея, корзина."""
     routes = APIRouter(dependencies=[Depends(authorize)])
     media = worker.media
-    project, _ = route_helpers(worker)
+    project = project_lookup(worker)
 
     @routes.get("/images/safety")
     def art_review_status():

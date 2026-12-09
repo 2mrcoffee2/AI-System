@@ -476,8 +476,8 @@ class MediaCommon:
             raise KeyError(name)
         return task
 
-def route_helpers(worker):
-    """project и enqueue: нужны всем трём группам маршрутов."""
+def project_lookup(worker):
+    """Проект по идентификатору с ответами 404 и 403: нужен всем группам маршрутов."""
     media = worker.media
 
     def project(identifier):
@@ -488,20 +488,14 @@ def route_helpers(worker):
         except PermissionError as error:
             raise HTTPException(403, str(error)) from error
 
-    def enqueue(kind, value, reference, *, windows_path=None):
-        options = value.model_dump(exclude={"prompt", "project_id", "reference", "mime"})
-        if windows_path:
-            options["windows_path"] = windows_path
-        return {"id": worker.enqueue(value.prompt, "", value.project_id, kind, options, reference)}
-
-    return project, enqueue
+    return project
 
 
 def common_routes(worker, authorize):
     """Выдача файлов задачи, параметры кадра, экспорт PNG и публикация в проект."""
     routes = APIRouter(dependencies=[Depends(authorize)])
     media = worker.media
-    project, _ = route_helpers(worker)
+    project = project_lookup(worker)
 
     @routes.get("/media/{task_id}/parameters.json")
     def frame_parameters(task_id: str):
