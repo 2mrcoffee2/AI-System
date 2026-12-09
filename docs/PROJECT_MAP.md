@@ -37,8 +37,11 @@ ComfyUI, собирает 3D-модели и печатные STL через Ble
   - **`studios/research/`** — конвейер исследований (декомпозиция/поиск/отчёт).
   - **`studios/scene/`** — 3D-персонажи, предметы, печать, нейро-3D.
     **Заморожено** — см. раздел «Границы».
-- **`agentos/panel/`** — локальная веб-панель: `panel.py` (приложение и
-  воркер задач) и маршруты по областям (`panel_video.py`,
+- **`agentos/panel/`** — локальная веб-панель. Ядро разбито (P5): `app.py`
+  (`create_app`, статика, страница, подключение роутеров), `worker.py`
+  (`PanelWorker`: очередь, диспетчер по kind, отмена, восстановление),
+  `schemas.py` (схемы запросов), `routes_tasks.py` (маршруты задач, проектов,
+  подтверждений, событий). Маршруты по областям — `panel_video.py`,
   `research_panel.py`, `panel_history.py`, `panel_system.py`, `activity.py`,
   `project_admin.py`). Медиа разбиты (P5): `media_common.py` — общее для двух
   студий (схемы, базовый класс `MediaCommon`, маршруты `/media/*`),
@@ -80,7 +83,7 @@ ComfyUI, собирает 3D-модели и печатные STL через Ble
 ## Точки запуска
 
 - `agentos panel` (`agentos/cli/__init__.py:cmd_panel` →
-  `agentos/panel/panel.py:create_app`) — локальный веб-сервер на
+  `agentos/panel/app.py:create_app`) — локальный веб-сервер на
   `127.0.0.1`, единственный пользовательский интерфейс. Требует
   `AGENTOS_PANEL_TOKEN`.
 - `agentos run` — выполнить одну программную задачу в Docker напрямую из
@@ -115,12 +118,12 @@ ComfyUI, собирает 3D-модели и печатные STL через Ble
 
 ## Где что искать
 
-- **API панели**: `agentos/panel/panel.py` — создаёт `FastAPI`-приложение и
+- **API панели**: `agentos/panel/app.py` — создаёт `FastAPI`-приложение и
   подключает роутеры: `activity.py`, `panel_media.py` (один роутер из
   `routes_image.py`, `routes_scene.py` и `media_common.py`), `panel_video.py`,
   `research_panel.py`, `panel_history.py`,
   `panel_system.py`. Авторизация — Bearer-токен (`AGENTOS_PANEL_TOKEN`),
-  проверяется в `panel.py:authorize`.
+  проверяется в `app.py:authorize`.
 - **БД**: `agentos/core/state.py` — единственный модуль, создающий и
   мигрирующий схему SQLite (`SCHEMA_VERSION`, таблицы `tasks`/`events`/
   `projects`/`scene_*`/`research_*`/`video_*` и т.д.). Остальной код получает

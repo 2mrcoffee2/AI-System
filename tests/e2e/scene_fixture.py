@@ -9,7 +9,7 @@ import uvicorn
 from agentos.core.config import Config
 from agentos.core.paths import to_windows_path
 from agentos.core.router import Router
-from agentos.panel.panel import create_app
+from agentos.panel.app import create_app
 
 
 def main():

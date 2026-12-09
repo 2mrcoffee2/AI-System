@@ -12,7 +12,7 @@ from PIL import Image
 
 from agentos.core.config import Config
 from agentos.core.gpu import GpuBusy, GpuCoordinator
-from agentos.panel.panel import create_app
+from agentos.panel.app import create_app
 
 HEADERS = {"Authorization": "Bearer t", "Host": "localhost"}
 

@@ -177,7 +177,7 @@ class TelegramBot:
         task_id, callback = None, None
         template, items = None, []
         if command == "/new":
-            from ..panel.panel import NewTask
+            from ..panel.schemas import NewTask
 
             task_id = self.worker.add(NewTask(request=description.strip(), project_id=project_id,
                                                chat_id=dialog, autonomy="ask-always"))
@@ -207,7 +207,8 @@ class TelegramBot:
         return {"task_id": task_id, "reply_draft": None if automatic else draft}
 
     def decide(self, command, argument, tasks):
-        from ..panel.panel import ApprovalDecision, ApprovalStale
+        from ..panel.schemas import ApprovalDecision
+        from ..panel.worker import ApprovalStale
 
         approval_id, _, confirmation = argument.strip().partition(" ")
         for task in tasks:

@@ -3,7 +3,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from agentos.panel.panel import create_app
+from agentos.panel.app import create_app
 from tests.test_panel_api import FakeRouter
 
 HEADERS = {"Authorization": "Bearer t", "Host": "localhost"}

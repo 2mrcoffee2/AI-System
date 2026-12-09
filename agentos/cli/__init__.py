@@ -493,7 +493,7 @@ def cmd_panel(router, args) -> int:
     """Запустить локальную панель без внешнего сетевого интерфейса."""
     import uvicorn
 
-    from ..panel.panel import create_app
+    from ..panel.app import create_app
 
     data_dir = Path(os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser()
     if router.cfg.sandbox.mode == "docker":
@@ -510,7 +510,7 @@ def cmd_panel(router, args) -> int:
 def cmd_bot(router, args) -> int:
     """Явное чтение Telegram; ответы остаются черновиками подтверждаемого Outbox."""
     from ..integrations.telegram_bot import TelegramBot
-    from ..panel.panel import PanelWorker
+    from ..panel.worker import PanelWorker
 
     root = Path(os.environ.get("AGENTOS_DATA", "~/.local/share/agentos")).expanduser().resolve()
     bot = TelegramBot(PanelWorker(router, root))

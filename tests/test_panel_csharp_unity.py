@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from agentos import cli
 from agentos.core.config import Config
 from agentos.core.paths import ProjectPathError
-from agentos.panel.panel import create_app
+from agentos.panel.app import create_app
 from tests.test_panel_static import fake_services, settled_status
 
 HEADERS = {"Authorization": "Bearer test-token", "Host": "localhost"}
@@ -72,7 +72,7 @@ def test_project_api_creates_new_templates(app, tmp_path, monkeypatch, template,
             return parent
         raise ProjectPathError("Недопустимый путь")
 
-    for module in ("agentos.panel.panel", "agentos.projects.project"):
+    for module in ("agentos.panel.routes_tasks", "agentos.projects.project"):
         monkeypatch.setattr(f"{module}.to_wsl_path", fake_path)
         monkeypatch.setattr(f"{module}.to_windows_path",
                             lambda path: r"D:\games\unity2" if path == folder else r"D:\games")

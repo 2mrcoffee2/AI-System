@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from agentos.core.config import Config
-from agentos.panel.panel import create_app
+from agentos.panel.app import create_app
 from agentos.studios.image.comfy_ws import GUID, ProgressListener
 from agentos.studios.image.comfyui import ComfyOptions, ComfyUIProvider
 

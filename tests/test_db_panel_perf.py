@@ -13,8 +13,9 @@ from fastapi.testclient import TestClient
 from agentos.cli.perf import PANEL_QUERIES
 from agentos.core.config import Config
 from agentos.core.state import INDEXES, SCHEMA_VERSION, Store
-from agentos.panel import panel
-from agentos.panel.panel import create_app
+from agentos.panel import app as panel
+from agentos.panel import routes_tasks
+from agentos.panel.app import create_app
 
 STATIC = Path(panel.__file__).with_name("static")
 HOST = {"Host": "localhost"}
@@ -158,7 +159,7 @@ def test_sse_still_sees_writes_of_other_processes(client, monkeypatch):
         return chunk, time.perf_counter() - started
 
     chunk, delay = asyncio.run(scenario())
-    assert '"component": "other"' in chunk and delay <= panel.SSE_FALLBACK_S + 0.3
+    assert '"component": "other"' in chunk and delay <= routes_tasks.SSE_FALLBACK_S + 0.3
 
 
 def test_three_js_loaded_only_on_demand():

@@ -11,7 +11,7 @@ from PIL import Image
 
 from agentos.core.config import Config
 from agentos.core.state import Store
-from agentos.panel.panel import create_app
+from agentos.panel.app import create_app
 from agentos.studios.scene.scene_pipeline import SceneResult
 from agentos.studios.scene.scene_templates import OrganizerParameters, organizer_source
 from agentos.studios.scene.scene_tools import openscad_command

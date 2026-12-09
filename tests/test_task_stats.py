@@ -10,7 +10,7 @@ from agentos import cli
 from agentos.core import task_stats
 from agentos.core.config import Config
 from agentos.core.state import Store
-from agentos.panel.panel import create_app
+from agentos.panel.app import create_app
 
 
 def at(seconds):

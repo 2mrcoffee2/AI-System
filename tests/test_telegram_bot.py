@@ -12,7 +12,7 @@ from agentos.integrations.communications import CommStore
 from agentos.integrations.connectors import _PERMIT, TelegramTransport
 from agentos.integrations.outbox import Outbox
 from agentos.integrations.telegram_bot import TelegramBot
-from agentos.panel.panel import PanelWorker
+from agentos.panel.worker import PanelWorker
 
 
 def worker(tmp_path):

@@ -14,7 +14,8 @@ from agentos.integrations.communications import CommStore
 from agentos.integrations.connectors import TelegramTransport
 from agentos.integrations.outbox import Outbox
 from agentos.integrations.telegram_bot import TelegramBot
-from agentos.panel.panel import PanelWorker, create_app
+from agentos.panel.app import create_app
+from agentos.panel.worker import PanelWorker
 from tests.telegram_mock import MockBotAPI
 
 TOKEN = "123456:SECRET-TOKEN-xyz"

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from agentos.core.config import Config
 from agentos.core.task_view import PUBLIC_STATES, frame_time, public_status
-from agentos.panel.panel import PanelWorker
+from agentos.panel.worker import PanelWorker
 
 
 def test_public_state_remains_blocked_until_gpu_acquired():

@@ -297,7 +297,7 @@ def panel_load(*, source: str, requests: int = 20) -> list[Measurement]:
     from fastapi.testclient import TestClient
 
     from ..core.config import Config
-    from ..panel.panel import STATIC_DIR, create_app
+    from ..panel.app import STATIC_DIR, create_app
 
     files = [STATIC_DIR.parent / "panel.html", *sorted(STATIC_DIR.glob("*.css")), *sorted(STATIC_DIR.glob("*.js"))]
     vendor = sorted((STATIC_DIR / "vendor").glob("*.js"))
@@ -338,7 +338,7 @@ def sse_latency(*, source: str, samples: int = 5) -> list[Measurement]:
     import asyncio
 
     from ..core.config import Config
-    from ..panel.panel import create_app
+    from ..panel.app import create_app
 
     cfg = Config.model_validate({"roles": {"coder": {"model": "x"}}})
     with tempfile.TemporaryDirectory(prefix="agentos-perf-") as directory:

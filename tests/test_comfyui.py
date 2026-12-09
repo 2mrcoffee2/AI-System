@@ -14,7 +14,7 @@ from PIL import Image
 
 from agentos.core.config import ComfyUICfg, Config
 from agentos.core.router import ChatResult
-from agentos.panel.panel import create_app
+from agentos.panel.app import create_app
 from agentos.studios.image.comfyui import (
     ComfyUIProvider,
     ImageCancelled,

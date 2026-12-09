@@ -14,7 +14,9 @@ from agentos.core.conversations import History
 from agentos.core.memory import ProjectMemory
 from agentos.core.router import ChatResult
 from agentos.core.state import SCHEMA_VERSION, Store
-from agentos.panel.panel import ApprovalDecision, NewTask, PanelWorker, create_app
+from agentos.panel.app import create_app
+from agentos.panel.schemas import ApprovalDecision, NewTask
+from agentos.panel.worker import PanelWorker
 from agentos.tools import DockerExecutor, Workspace
 from agentos.tools.sandbox import ExecResult
 

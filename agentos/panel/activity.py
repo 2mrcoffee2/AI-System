@@ -45,7 +45,7 @@ def waiting(worker, task, stage=None, queue=None):
 
 
 def snapshot(worker):
-    from .panel import age_seconds
+    from .worker import age_seconds
 
     with worker.store.connection() as db:
         columns = """SELECT t.id,t.project_id,t.kind,t.status,t.created,p.name AS project_name,

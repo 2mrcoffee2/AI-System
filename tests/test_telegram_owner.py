@@ -10,7 +10,7 @@ from agentos.core.config import Config, TelegramCfg
 from agentos.integrations.connectors import TelegramTransport
 from agentos.integrations.outbox import Outbox
 from agentos.integrations.telegram_bot import TelegramBot, resolve_recipient
-from agentos.panel.panel import PanelWorker
+from agentos.panel.worker import PanelWorker
 from tests.telegram_mock import MockBotAPI
 
 

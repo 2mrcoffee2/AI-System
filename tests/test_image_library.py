@@ -11,7 +11,7 @@ from PIL import Image
 
 from agentos.core.config import ComfyUICfg, Config
 from agentos.core.png_meta import a1111_text, with_text
-from agentos.panel.panel import create_app
+from agentos.panel.app import create_app
 from agentos.studios.image.comfyui import (
     ComfyOptions,
     ComfyUIProvider,

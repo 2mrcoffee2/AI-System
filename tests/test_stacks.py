@@ -10,7 +10,7 @@ from agentos.agent.critic import review_commands
 from agentos.agent.delivery import ensure_delivery_files
 from agentos.core import stacks
 from agentos.core.config import Config
-from agentos.panel.panel import create_app
+from agentos.panel.app import create_app
 from agentos.tools import Workspace
 from agentos.tools.sandbox import image_for_stack
 

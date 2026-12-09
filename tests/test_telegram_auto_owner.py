@@ -7,7 +7,7 @@ import pytest
 from agentos.core.config import Config
 from agentos.integrations.telegram_bot import TelegramBot
 from agentos.integrations.telegram_owner import owner_template
-from agentos.panel.panel import PanelWorker
+from agentos.panel.worker import PanelWorker
 from tests.telegram_mock import MockBotAPI
 from tests.test_telegram_owner import message
 

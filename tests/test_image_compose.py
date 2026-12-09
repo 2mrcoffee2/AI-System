@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from agentos.core.config import Config
 from agentos.core.router import ChatResult, OllamaUnavailable
-from agentos.panel.panel import create_app
+from agentos.panel.app import create_app
 
 HEADERS = {"Host": "localhost", "Authorization": "Bearer t"}
 

@@ -128,7 +128,7 @@ def test_publication_ignores_user_file_collision(image_panel, tmp_path, monkeypa
 
 
 def test_static_keeps_process_build_until_restart(image_panel, tmp_path, monkeypatch):
-    import agentos.panel.panel as panel_module
+    import agentos.panel.app as panel_module
 
     static = tmp_path / "static"
     static.mkdir()
