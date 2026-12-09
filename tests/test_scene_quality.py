@@ -36,7 +36,7 @@ def test_quality_becomes_assessed_only_with_every_criterion():
 
 def test_panel_result_of_an_asset_run_carries_quality(monkeypatch):
     """Поле результата задаётся там же, где сообщается об успешной сборке."""
-    source = (Path(__file__).parents[1] / "agentos" / "panel" / "panel_media.py").read_text(encoding="utf-8")
+    source = (Path(__file__).parents[1] / "agentos" / "panel" / "routes_scene.py").read_text(encoding="utf-8")
     assert '"visual_review": False, "quality": quality_state()' in source
     assert "report_with_quality(json.loads(content))" in source
 

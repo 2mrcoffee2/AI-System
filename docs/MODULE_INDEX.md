@@ -74,14 +74,17 @@ Docker-песочницы (см. `agentos/resources.py`).
 | `agentos/integrations/telegram_owner.py` | Разрешённые автоответы владельцу и аудит без текста и адресов. | STATUS, owner_template, deliver_owner |
 | `agentos/panel/__init__.py` | Локальная веб-панель: API, статика, маршруты по областям. | — |
 | `agentos/panel/activity.py` | Состояние очереди и ожидающие решения во всех проектах панели. | waiting, snapshot, routes |
+| `agentos/panel/media_common.py` | Общее для Image Studio и 3D Studio: схемы, хранилище медиа, маршруты /media/*. | SCENE_IMAGE, EXPORT_LIMIT, ARTIFACT_TYPES, HISTORY_FIELDS, EXPORT_FIELDS, MediaSaveError, MediaInput, SceneInput, ForgeRequest, ForgeApproval |
 | `agentos/panel/model_planner.py` | Прогрев следующей модели Ollama только при достаточной видеопамяти (T19.2). | free_vram_mib, ModelPlanner |
 | `agentos/panel/panel.py` | Локальный API и последовательный воркер задач Agent-OS. | STATIC_DIR, STATIC_TYPES, STATIC_NAME, PAGE_POLICY, APPROVAL_MAX_AGE_S, GZIP_MIN_BYTES, static_response, STALE_MESSAGES, ApprovalStale, age_seconds |
 | `agentos/panel/panel_history.py` | Авторизованные маршруты диалогов, памяти и архива задач. | ChatInput, ChatEdit, MessageInput, NoteInput, MemoryToggle, api_errors, history_routes |
-| `agentos/panel/panel_media.py` | Локальная очередь 3D и изображений, экспорт и галерея. | SCENE_IMAGE, EXPORT_LIMIT, ARTIFACT_TYPES, HISTORY_FIELDS, EXPORT_FIELDS, MediaSaveError, MediaInput, SceneInput, ForgeRequest, ForgeApproval |
+| `agentos/panel/panel_media.py` | Сборка медиа-части панели: PanelMedia из миксинов и один роутер на две студии. | PanelMedia, media_routes |
 | `agentos/panel/panel_system.py` | Сводный статус сервисов и лента шагов задачи для панели 2.0. | BUILD_COMMAND, COMFY_HINT, TOOL_TITLES, STAGE_TITLES, service, status_probes, summarize_step, system_routes |
 | `agentos/panel/panel_video.py` | Видеозадачи панели, работающие через общие Store и очередь. | PROFILE, DRAFT_PROFILE, QUALITY_PROFILE, PROFILES, WAN, MAX_FRAMES, SPEECH, PUBLISHING_RU, CYRILLIC, ASR_MODEL |
 | `agentos/panel/project_admin.py` | Управление реестром и внутренними данными проекта из панели. | ACTIVE, PANEL_PROJECT_LOCK, ProjectConflict, ProjectAdmin |
 | `agentos/panel/research_panel.py` | Панельный сервис вкладки «Исследования»: разрешения, запуск, статус и экспорт. | ResearchStart, PanelResearch, research_routes |
+| `agentos/panel/routes_image.py` | Image Studio: движок генерации изображений и маршруты /images/*. | ImageMedia, image_routes |
+| `agentos/panel/routes_scene.py` | 3D Studio: сборка сцен и маршруты /scene/*. | SceneMedia, scene_routes |
 | `agentos/projects/__init__.py` | Реестр проектов владельца и синхронизация с папкой Windows. | — |
 | `agentos/projects/project.py` | Проекты и режим конфиденциальности. | PROJECT_FILE, Project, load_project, ProjectRegistry |
 | `agentos/projects/project_sync.py` | Подтверждаемая синхронизация копии проекта с папкой Windows. | EXCLUDED, PUBLIC_ENV_TEMPLATES, _LOCK, UNITY_TOP, UNITY_EXCLUDED, unity_allowed, sync_profile, ProjectSync |

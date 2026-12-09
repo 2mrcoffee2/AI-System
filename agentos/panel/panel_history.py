@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from ..core.conversations import History
 from ..core.memory import ProjectMemory
-from .panel_media import local_ollama
+from .media_common import local_ollama
 
 
 class ChatInput(BaseModel):

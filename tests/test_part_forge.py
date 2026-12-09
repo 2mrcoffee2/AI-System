@@ -51,7 +51,7 @@ def test_forge_approval_api_is_project_scoped(tmp_path, monkeypatch, request):
 
     app, client = request.getfixturevalue("forge_panel")()
     project(app, tmp_path)
-    monkeypatch.setattr("agentos.panel.panel_media.approve", lambda record, confirmed: approve(record, confirmed, tmp_path))
+    monkeypatch.setattr("agentos.panel.routes_scene.approve", lambda record, confirmed: approve(record, confirmed, tmp_path))
     candidate_id = "forge-" + "2"*32
     data = app.state.worker.data_dir / "part-forge" / candidate_id
     data.mkdir(parents=True)

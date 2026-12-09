@@ -10,7 +10,7 @@ import httpx
 
 from ..core.conversations import History
 from ..core.privacy import scan
-from ..panel.panel_media import local_ollama
+from ..panel.media_common import local_ollama
 from ..studios.image.comfyui import ComfyUIProvider, validate_art_content
 from .communications import CommStore
 from .outbox import Outbox

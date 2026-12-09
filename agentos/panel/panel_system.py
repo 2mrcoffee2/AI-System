@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from ..core import stacks
 from ..core.status_monitor import StatusMonitor, unknown
 from ..tools.sandbox import docker_command
-from .panel_media import SCENE_IMAGE, installed_roles, local_ollama
+from .media_common import SCENE_IMAGE, installed_roles, local_ollama
 
 BUILD_COMMAND = "cd ~/agent-os && source .venv/bin/activate && agentos sandbox build --all"
 COMFY_HINT = ("Запустите ComfyUI на 127.0.0.1:8188 (portable: run_nvidia_gpu.bat --lowvram) "

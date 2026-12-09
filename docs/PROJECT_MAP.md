@@ -38,9 +38,13 @@ ComfyUI, собирает 3D-модели и печатные STL через Ble
   - **`studios/scene/`** — 3D-персонажи, предметы, печать, нейро-3D.
     **Заморожено** — см. раздел «Границы».
 - **`agentos/panel/`** — локальная веб-панель: `panel.py` (приложение и
-  воркер задач) и маршруты по областям (`panel_media.py`, `panel_video.py`,
+  воркер задач) и маршруты по областям (`panel_video.py`,
   `research_panel.py`, `panel_history.py`, `panel_system.py`, `activity.py`,
-  `project_admin.py`). `agentos/panel/static/` — JS/CSS без сборки
+  `project_admin.py`). Медиа разбиты (P5): `media_common.py` — общее для двух
+  студий (схемы, базовый класс `MediaCommon`, маршруты `/media/*`),
+  `routes_image.py` — Image Studio (`/images/*`), `routes_scene.py` — 3D Studio
+  (`/scene/*`), `panel_media.py` — только композиция: `PanelMedia` из миксинов
+  и общий роутер. `agentos/panel/static/` — JS/CSS без сборки
   (ванильный JS, модули через `<script type="module">`), плюс `panel.html`.
 - **`agentos/projects/`** — реестр проектов владельца и синхронизация с
   папкой Windows.
@@ -112,8 +116,9 @@ ComfyUI, собирает 3D-модели и печатные STL через Ble
 ## Где что искать
 
 - **API панели**: `agentos/panel/panel.py` — создаёт `FastAPI`-приложение и
-  подключает роутеры: `activity.py`, `panel_media.py` (сцены/медиа/3D),
-  `panel_video.py`, `research_panel.py`, `panel_history.py`,
+  подключает роутеры: `activity.py`, `panel_media.py` (один роутер из
+  `routes_image.py`, `routes_scene.py` и `media_common.py`), `panel_video.py`,
+  `research_panel.py`, `panel_history.py`,
   `panel_system.py`. Авторизация — Bearer-токен (`AGENTOS_PANEL_TOKEN`),
   проверяется в `panel.py:authorize`.
 - **БД**: `agentos/core/state.py` — единственный модуль, создающий и

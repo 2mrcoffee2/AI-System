@@ -71,7 +71,7 @@ from ..studios.video.video_worker import (
 )
 from ..tools.base import ToolError
 from ..tools.workspace import Workspace
-from .panel_media import local_ollama
+from .media_common import local_ollama
 
 PROFILE = {"id": "wan-vertical-short", "width": 448, "height": 800, "frames": 33,
            "max_frames": 65, "fps": 24, "steps": 20, "export_width": 1080, "export_height": 1920}

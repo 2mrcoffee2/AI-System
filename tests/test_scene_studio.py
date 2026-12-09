@@ -12,9 +12,9 @@ def configure(request, tmp_path, monkeypatch):
     root = project(app, tmp_path)
     worker = app.state.worker
     monkeypatch.setattr(worker.media.managed, "root", lambda _: root)
-    monkeypatch.setattr("agentos.panel.panel_media.installed_roles", lambda _: {"fast": True, "coder": True})
-    monkeypatch.setattr("agentos.panel.panel_media.scene_image_available", lambda: True)
-    monkeypatch.setattr("agentos.panel.panel_media.docker_image_available", lambda _: True)
+    monkeypatch.setattr("agentos.panel.routes_scene.installed_roles", lambda _: {"fast": True, "coder": True})
+    monkeypatch.setattr("agentos.panel.routes_scene.scene_image_available", lambda: True)
+    monkeypatch.setattr("agentos.panel.routes_scene.docker_image_available", lambda _: True)
     with worker.store.connection() as db:
         db.execute("INSERT INTO projects VALUES(?,?,?,?,?,?,?,0)",
                    ("other", "Другой", r"D:\other", str(root), "mirror", "confidential", "now"))
@@ -119,7 +119,7 @@ def test_neural_rank_keeps_every_version_and_respects_provider_gate(request, tmp
     fields = {"prompt": "local test", "project_id": "project", "mime": "image/png",
               "reference": base64.b64encode(buffer.getvalue()).decode()}
     assert post(client, "/scene/neural/tasks", **fields).status_code == 503
-    monkeypatch.setattr("agentos.panel.panel_media.NEURAL_PROVIDERS.provider_state", lambda *_: ([], None, ""))
+    monkeypatch.setattr("agentos.panel.routes_scene.NEURAL_PROVIDERS.provider_state", lambda *_: ([], None, ""))
     response = post(client, "/scene/neural/tasks", **fields)
     assert response.status_code == 201
     ids = response.json()["ids"]
@@ -170,7 +170,7 @@ def test_neural_scene_prepares_assets_for_standard_viewer(request, tmp_path, mon
         return {"finish": {"after": {"watertight": True, "shells": 1}},
                 "fidelity": {"silhouette_iou": .75}, "coverage": []}
 
-    monkeypatch.setattr("agentos.panel.panel_media.NEURAL_PROVIDERS.run", generate)
+    monkeypatch.setattr("agentos.panel.routes_scene.NEURAL_PROVIDERS.run", generate)
     monkeypatch.setattr(worker.media, "neural_review", lambda *_: {"status": "unavailable"})
     with (tmp_path / "input.png").open("wb") as stream:
         Image.new("RGB", (4, 4), "white").save(stream, format="PNG")

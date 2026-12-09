@@ -56,15 +56,10 @@ from ..studios.scene.model_versions import reserve as reserve_scene_version
 from ..tools import Snapshots, Workspace
 from ..tools.base import ToolError
 from ..tools.sandbox import image_for_stack
+from .media_common import MediaSaveError, installed_roles, local_ollama
 from .model_planner import ModelPlanner
 from .panel_history import history_routes
-from .panel_media import (
-    MediaSaveError,
-    PanelMedia,
-    installed_roles,
-    local_ollama,
-    media_routes,
-)
+from .panel_media import PanelMedia, media_routes
 from .panel_system import system_routes
 from .panel_video import PanelVideo, video_routes
 from .project_admin import PANEL_PROJECT_LOCK, ProjectAdmin, ProjectConflict
