@@ -26,7 +26,6 @@ from .neural_runtime import NeuralDocker, RunControl
 from .scene_asset import report_with_quality
 from .scene_tools import ASSET_IMAGE
 from .step1x_gate import (
-    GATE_PATH,
     GEOMETRY_DIR,
     WEIGHTS_COMPONENT,
     WEIGHTS_REVISION,
@@ -140,7 +139,7 @@ class Step1X3DProvider(ContainerImage3DProvider):
 
 
 class NeuralRegistry:
-    def __init__(self, providers=(), *, license_path=None, step1x_gate_path=GATE_PATH):
+    def __init__(self, providers=(), *, license_path=None, step1x_gate_path=None):
         self.adapters = {provider.provider_id: provider for provider in providers}
         self.license_path = license_path
         self.step1x_gate_path = step1x_gate_path

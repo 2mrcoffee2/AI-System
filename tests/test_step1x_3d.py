@@ -179,3 +179,34 @@ def test_step1x_live_from_owner_reference(tmp_path):
     report = neural_3d.NEURAL_PROVIDERS.run(request, tmp_path, cfg, gpu)
     assert report["quality"]["status"] == "not_assessed"
     assert (tmp_path / request.request_id / "finished.glb").is_file()
+
+
+def test_gate_document_is_found_both_in_checkout_and_in_installed_package(monkeypatch, tmp_path):
+    """Вне репозитория `docs/` не упаковано: путь должен уходить на data-файл.
+
+    Защита от регрессии P4/Д3: раньше путь считался один раз при импорте как
+    `repo_file("docs", ...)`, то есть в установленном пакете указывал в
+    несуществующий `<sys.prefix>/docs/`, и ворота всегда закрывались.
+    """
+    checkout = step1x_gate.gate_path()
+    assert checkout.is_file() and checkout.name == step1x_gate.GATE_NAME
+    assert step1x_gate.load_audit() is not None, "в чекауте аудит должен читаться"
+
+    monkeypatch.setattr(step1x_gate, "repo_file", lambda *parts: tmp_path.joinpath(*parts))
+    installed = step1x_gate.gate_path()
+    assert installed.parent.as_posix().endswith("share/agentos")
+    assert installed.name == step1x_gate.GATE_NAME
+
+
+def test_gate_stays_closed_when_document_is_unreadable(tmp_path):
+    """Деградация только в закрытую сторону: нет файла или мусор внутри — аудита нет."""
+    assert step1x_gate.load_audit(tmp_path / "нет-такого.md") is None
+    broken = tmp_path / "broken.md"
+    broken.write_text("```yaml\nstep1x_geometry: [не словарь]\n```\n", encoding="utf-8")
+    assert step1x_gate.load_audit(broken) is None
+
+
+def test_gate_document_is_declared_as_data_file():
+    """Пакуется как data-файл: иначе в установленном пакете его снова не будет."""
+    pyproject = (Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    assert '"share/agentos" = ["docs/NEURAL_LICENSE_GATE.md"]' in pyproject

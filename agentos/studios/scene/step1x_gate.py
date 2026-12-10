@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 import subprocess
+import sysconfig
 from pathlib import Path
 from typing import Literal
 
@@ -20,7 +21,7 @@ WEIGHTS_REVISION = "bf7084495b3a72222f36549b7942948aa4d9daa7"
 WEIGHTS_COMPONENT = "Step1X-3D Geometry 1300m weights"
 CODE_COMPONENT = "Step1X-3D code"
 GEOMETRY_DIR = "Step1X-3D-Geometry-1300m"
-GATE_PATH = repo_file("docs", "NEURAL_LICENSE_GATE.md")
+GATE_NAME = "NEURAL_LICENSE_GATE.md"
 WEIGHT_FILES = {
     "model_index.json": (670, "d5ab48389b3079791b79b28989c6681d5a4ed085"),
     "scheduler/scheduler_config.json": (414, "c050b0603691e1e6151ea3c445317b2f05fa0ef4"),
@@ -77,7 +78,21 @@ class GeometryAudit(BaseModel):
         return None
 
 
-def load_audit(path=GATE_PATH):
+def gate_path() -> Path:
+    """Документ аудита геометрии: в чекауте — `docs/`, в установленном пакете — data-файл.
+
+    Тот же случай, что и у `licenses.registry_path()`: вне репозитория
+    `repo_file()` даёт `<sys.prefix>/docs/...`, куда `docs/` не упаковывается.
+    Путь считается при каждом обращении, а не один раз при импорте: иначе
+    константа навсегда запоминает состояние, в котором модуль загрузили.
+    """
+    checkout = repo_file("docs", GATE_NAME)
+    return checkout if checkout.is_file() else Path(sysconfig.get_path("data")) / "share/agentos" / GATE_NAME
+
+
+def load_audit(path=None):
+    """Аудит из документа ворот. Файла нет или он испорчен — None, ворота закрыты."""
+    path = Path(path) if path is not None else gate_path()
     try:
         pattern = r"^```yaml\n(.*?)^```[ \t]*$"
         blocks = re.findall(pattern, path.read_text(encoding="utf-8"), re.MULTILINE | re.DOTALL)

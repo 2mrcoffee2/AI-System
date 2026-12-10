@@ -32,6 +32,8 @@ agentos = ["scripts_data/*.py"]
 
 [tool.setuptools.data-files]
 "share/agentos/licenses" = ["licenses/registry.yaml"]
+# Документ лицензионных ворот Step1X читает код (step1x_gate.gate_path), а не только человек.
+"share/agentos" = ["docs/NEURAL_LICENSE_GATE.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
