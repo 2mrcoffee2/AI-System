@@ -1,4 +1,4 @@
-"""F4.2: скрипт сверки команд документации с `agentos --help` (docs/ROADMAP.md T14.1)."""
+"""F4.2: скрипт сверки команд документации с `agentos --help` (ROADMAP.md T14.1)."""
 
 import importlib.util
 from pathlib import Path

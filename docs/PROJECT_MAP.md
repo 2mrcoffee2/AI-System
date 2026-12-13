@@ -179,7 +179,7 @@ pytest -q -m "not live and not docker"   # unit, без Docker и реальны
 pytest -q -m security                     # инварианты безопасности — не ослаблять
 pytest -q integration_tests -m docker     # нужен собранный agentos-sandbox:*
 ruff check .
-python scripts/check_state.py             # сверка docs/STATE.md с ROADMAP.md
+python scripts/check_state.py             # сверка docs/STATE.md с ROADMAP.md и 3D_FROZEN.md
 python scripts/build_module_index.py      # перегенерировать docs/MODULE_INDEX.md
 agentos sandbox build --all               # собрать все образы песочниц
 AGENTOS_PANEL_TOKEN=... agentos panel     # поднять панель на 127.0.0.1
@@ -190,7 +190,8 @@ AGENTOS_PANEL_TOKEN=... agentos panel     # поднять панель на 127
 - Архитектурные решения и обоснования зависимостей: [DECISIONS.md](DECISIONS.md)
 - Что реально готово, с тестами и статусом «проверено вживую»: [STATE.md](STATE.md)
 - Непроверенное и известные дефекты: [KNOWN_ISSUES.md](KNOWN_ISSUES.md), [SYSTEM_AUDIT.md](SYSTEM_AUDIT.md), [QUALITY_AUDIT.md](QUALITY_AUDIT.md), [AUDIT_P4.md](AUDIT_P4.md)
-- План по шагам: [ROADMAP.md](../ROADMAP.md)
+- План по шагам: [ROADMAP.md](../ROADMAP.md) (единственный план; 3D вынесено
+  в [3D_FROZEN.md](3D_FROZEN.md) и заморожено)
 - Панель и API: [PANEL.md](PANEL.md)
 - Видео: [VIDEO_ASSEMBLER.md](VIDEO_ASSEMBLER.md), [VIDEO_PIPELINE.md](VIDEO_PIPELINE.md), [VIDEO_WEB.md](VIDEO_WEB.md)
 - 3D: [SCENE_WEB.md](SCENE_WEB.md), последний отчёт [3D_REPORT_RUN12.md](3D_REPORT_RUN12.md)
