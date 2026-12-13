@@ -45,6 +45,10 @@
   [docs/VIDEO_PIPELINE.md](docs/VIDEO_PIPELINE.md), [docs/VIDEO_WEB.md](docs/VIDEO_WEB.md).
 - 3D Studio: [docs/SCENE_WEB.md](docs/SCENE_WEB.md).
 - Панель и API: [docs/PANEL.md](docs/PANEL.md).
+- Интерфейс: [docs/UI_SPEC.md](docs/UI_SPEC.md) и
+  [docs/UI_BACKEND_MAP.md](docs/UI_BACKEND_MAP.md) («элемент → компонент → API →
+  пробел → приёмка» по 11 рабочим пространствам); прототип —
+  [docs/design/AgentOS_Prototype.html](docs/design/AgentOS_Prototype.html).
 
 ## Основные папки
 

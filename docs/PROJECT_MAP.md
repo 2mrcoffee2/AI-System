@@ -190,6 +190,8 @@ AGENTOS_PANEL_TOKEN=... agentos panel     # поднять панель на 127
 - Архитектурные решения и обоснования зависимостей: [DECISIONS.md](DECISIONS.md)
 - Что реально готово, с тестами и статусом «проверено вживую»: [STATE.md](STATE.md)
 - Непроверенное и известные дефекты: [KNOWN_ISSUES.md](KNOWN_ISSUES.md), [SYSTEM_AUDIT.md](SYSTEM_AUDIT.md), [QUALITY_AUDIT.md](QUALITY_AUDIT.md), [AUDIT_P4.md](AUDIT_P4.md)
+- Интерфейс: [UI_SPEC.md](UI_SPEC.md), [UI_BACKEND_MAP.md](UI_BACKEND_MAP.md),
+  прототип [design/AgentOS_Prototype.html](design/AgentOS_Prototype.html)
 - План по шагам: [ROADMAP.md](../ROADMAP.md) (единственный план; 3D вынесено
   в [3D_FROZEN.md](3D_FROZEN.md) и заморожено)
 - Панель и API: [PANEL.md](PANEL.md)
