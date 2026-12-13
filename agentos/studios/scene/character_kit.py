@@ -251,7 +251,8 @@ def kit_evidence(report):
     return evidence
 
 
-def render_kit(work, sandbox, stage, data, reference_image=None, *, cc0_body_dir=None):
+def render_kit(work, sandbox, stage, data, reference_image=None, *, cc0_body_dir=None,
+               parts_library=None):
     ws = Workspace(work)
     for script in KIT_SCRIPTS:
         with ws.open_file(script, "w") as stream:
@@ -260,7 +261,8 @@ def render_kit(work, sandbox, stage, data, reference_image=None, *, cc0_body_dir
         if data["spec"]["pose"] != "A" or data["spec"].get("creature"):
             raise ToolError("Источник MakeHuman поддерживает только исходную A-позу гуманоида.")
         stage_cc0(ws, preset, cc0_body_dir)
-    generated = approved_parts(data["prompt"], data.get("features", ())) if not data["spec"].get("creature") else []
+    generated = (approved_parts(data["prompt"], data.get("features", ()), parts_library)
+                 if not data["spec"].get("creature") else [])
     if generated:
         data = data | {"generated_parts": generated, "requested_features": list(dict.fromkeys(
             data["requested_features"] + [row["prompt"] for row in generated]))}

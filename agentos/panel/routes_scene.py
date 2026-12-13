@@ -27,7 +27,12 @@ from ..studios.scene.model_versions import details as scene_version
 from ..studios.scene.model_versions import proposal as scene_name
 from ..studios.scene.neural_3d import NEURAL_PROVIDERS, NeuralRequest
 from ..studios.scene.neural_rank import neural_score
-from ..studios.scene.part_forge import approve, audit_timestamp, generate_candidate
+from ..studios.scene.part_forge import (
+    LIBRARY_DIR,
+    approve,
+    audit_timestamp,
+    generate_candidate,
+)
 from ..studios.scene.photo_scene import describe_photo
 from ..studios.scene.print_scene import inspect_print
 from ..studios.scene.print_templates import PRINT_DESIGNS
@@ -268,7 +273,8 @@ class SceneMedia:
                 data["spec"]["body"]["head_scale"] = .96 + (seed % 13) / 100
         self.event(task["id"], "scene_spec", data)
         work, report = render_kit(artifacts.root.parent / "scene-work", cfg.sandbox, stage, data, reference,
-                                  cc0_body_dir=cfg.cc0_body_dir)
+                                  cc0_body_dir=cfg.cc0_body_dir,
+                                  parts_library=self.worker.data_dir / "part-forge" / LIBRARY_DIR)
         report["kit_review"] = {"status": "not_configured"}
         if local_ollama(router) and cfg.roles.get("vision") and cfg.roles["vision"].model == "qwen3-vl:4b":
             stage("vision", 1)
@@ -645,7 +651,7 @@ def scene_routes(worker, authorize):
     def approve_forge(identifier: str, value: ForgeApproval):
         _, record = forge_record(identifier, value.project_id)
         try:
-            return approve(record, value.confirmed)
+            return approve(record, value.confirmed, forge_root / LIBRARY_DIR)
         except RuntimeError as error:
             raise HTTPException(409, "Публикация кандидата недоступна.") from error
         except (PermissionError, ValueError, OSError, ToolError) as error:

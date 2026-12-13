@@ -7,7 +7,7 @@ import re
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from ...resources import read_script, repo_file
+from ...resources import read_script
 from ...tools.base import ToolError
 from ...tools.sandbox import DockerExecutor
 from ...tools.workspace import Workspace
@@ -16,7 +16,10 @@ from .scene_tools import ASSET_IMAGE
 SLOTS = {"head": ("brow", "Head"), "back": ("chest", "Chest"), "hand": ("palmL", "Hand.L")}
 OPERATIONS = {"box": 6, "oval": 6, "bevel": 1, "mirror": 0, "array": 4,
               "subdivide": 1, "displace": 1}
-LIBRARY = repo_file("assets", "kit", "parts", "generated")
+# Каталог одобренных деталей задаёт вызывающий код: это результат работы
+# владельца, а не данные дистрибутива, и живёт он рядом с кандидатами в
+# AGENTOS_DATA (панель передаёт `<data_dir>/part-forge/library`).
+LIBRARY_DIR = "library"
 SLOT_RADII = {"head": .13, "back": .23, "hand": .12}
 
 
@@ -81,7 +84,8 @@ def generate_candidate(root, project_id, prompt, slot, source, model, date, sand
     return ws, record
 
 
-def approve(record, confirmed, library=LIBRARY):
+def approve(record, confirmed, library):
+    """Записать одобренную деталь в каталог `library` (его задаёт вызывающий код)."""
     if not confirmed:
         raise PermissionError("Требуется подтверждение владельца.")
     if record.get("review", {}).get("score") != 5 or not record.get("geometry", {}).get("valid"):
@@ -95,8 +99,9 @@ def approve(record, confirmed, library=LIBRARY):
     return public
 
 
-def approved_parts(prompt, features, library=LIBRARY):
-    if not library.is_dir():
+def approved_parts(prompt, features, library=None):
+    """Подходящие одобренные детали. Каталог не задан или его нет — деталей нет."""
+    if library is None or not library.is_dir():
         return []
     ws = Workspace(library, create=False)
     requested = {part.strip().casefold() for part in features}

@@ -2,7 +2,12 @@
 
 import pytest
 
-from agentos.studios.scene.part_forge import approve, parse_generator
+from agentos.studios.scene.part_forge import (
+    LIBRARY_DIR,
+    approve,
+    approved_parts,
+    parse_generator,
+)
 from tests.test_panel_media import panel as forge_panel  # noqa: F401 — используется pytest
 
 GOOD = "def generate():\n    return [('box',0,0,0,.10,.08,.07),('bevel',.005)]"
@@ -44,14 +49,13 @@ def test_anatomy_is_a_separate_slot_and_detected_in_russian():
     assert sheet.accessories == []
 
 
-def test_forge_approval_api_is_project_scoped(tmp_path, monkeypatch, request):
+def test_forge_approval_api_is_project_scoped(tmp_path, request):
     import json
 
     from tests.test_panel_media import HEADERS, project
 
     app, client = request.getfixturevalue("forge_panel")()
     project(app, tmp_path)
-    monkeypatch.setattr("agentos.panel.routes_scene.approve", lambda record, confirmed: approve(record, confirmed, tmp_path))
     candidate_id = "forge-" + "2"*32
     data = app.state.worker.data_dir / "part-forge" / candidate_id
     data.mkdir(parents=True)
@@ -62,3 +66,23 @@ def test_forge_approval_api_is_project_scoped(tmp_path, monkeypatch, request):
     assert client.post(route, json={"project_id": "project", "confirmed": "true"}, headers=HEADERS).status_code == 422
     assert client.post(route, json={"project_id": "unknown", "confirmed": True}, headers=HEADERS).status_code == 404
     assert client.post(route, json={"project_id": "project", "confirmed": True}, headers=HEADERS).status_code == 200
+    # Д4: каталог одобренных деталей — рядом с кандидатами в данных владельца,
+    # а не в assets/ репозитория и тем более не в префиксе установки.
+    library = app.state.worker.data_dir / "part-forge" / LIBRARY_DIR
+    assert [path.name for path in library.iterdir()] == [candidate_id + ".json"]
+
+
+def test_without_a_library_there_are_no_generated_parts(tmp_path):
+    """Каталог не задан или отсутствует — сборка идёт без одобренных деталей.
+
+    Защита от регрессии P4/Д4: раньше каталог по умолчанию считался как
+    `repo_file("assets", "kit", "parts", "generated")`, то есть вне репозитория
+    указывал в `<sys.prefix>/assets/...` — туда же писал и допуск из панели.
+    """
+    assert approved_parts("шлем", ["шлем"]) == []
+    assert approved_parts("шлем", ["шлем"], tmp_path / "нет-такого") == []
+    record = {"id": "forge-" + "3"*32, "recipe": parse_generator(GOOD), "prompt": "шлем",
+              "slot": "head", "project_id": "private", "geometry": {"valid": True},
+              "review": {"score": 5}}
+    approve(record, True, tmp_path / "library")
+    assert [row["id"] for row in approved_parts("шлем", ["шлем"], tmp_path / "library")] == [record["id"]]

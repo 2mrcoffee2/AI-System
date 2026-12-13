@@ -117,7 +117,7 @@ Docker-песочницы (см. `agentos/resources.py`).
 | `agentos/studios/scene/neural_config.py` | Настройки будущих локальных адаптеров 3D. | NeuralProviderCfg, Neural3DCfg |
 | `agentos/studios/scene/neural_rank.py` | Сумма наблюдаемых проверок нейро-кандидата, без оценок владельца. | unit, neural_score, unit_distance |
 | `agentos/studios/scene/neural_runtime.py` | Прерываемый исполнитель локального 3D-инференса и доводки. | RunControl, NeuralDocker |
-| `agentos/studios/scene/part_forge.py` | Декларативное подмножество генератора и журнал ручного допуска. | SLOTS, OPERATIONS, LIBRARY, SLOT_RADII, parse_generator, generate_candidate, approve, approved_parts, audit_timestamp |
+| `agentos/studios/scene/part_forge.py` | Декларативное подмножество генератора и журнал ручного допуска. | SLOTS, OPERATIONS, LIBRARY_DIR, SLOT_RADII, parse_generator, generate_candidate, approve, approved_parts, audit_timestamp |
 | `agentos/studios/scene/photo_scene.py` | Описание объекта по фото локальной VLM и передача в 3D-цикл. | PhotoDescription, PhotoLayout, describe_photo, build_scene_from_photo |
 | `agentos/studios/scene/print_scene.py` | Хостовая обёртка анализатора STL и подготовки файлов печати. | inspect_print, try_thicken |
 | `agentos/studios/scene/print_templates.py` | Собственные параметрические шаблоны OpenSCAD, размеры в миллиметрах. | PrintDesign, mm, dimensions, Parameters, design, tube, shell, PRINT_DESIGNS, print_source |
