@@ -33,7 +33,9 @@
 - Что реально готово сейчас, с тестами и статусом «проверено вживую»:
   [docs/STATE.md](docs/STATE.md).
 - Непроверенное и известные дефекты: [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md),
-  [docs/SYSTEM_AUDIT.md](docs/SYSTEM_AUDIT.md), [docs/QUALITY_AUDIT.md](docs/QUALITY_AUDIT.md).
+  [docs/SYSTEM_AUDIT.md](docs/SYSTEM_AUDIT.md), [docs/QUALITY_AUDIT.md](docs/QUALITY_AUDIT.md),
+  [docs/AUDIT_P4.md](docs/AUDIT_P4.md) (аудит переупаковки P1–P3 и поправки
+  к записям о ней).
 - Решения по зависимостям и архитектуре: [docs/DECISIONS.md](docs/DECISIONS.md).
 - Video Studio: [docs/VIDEO_ASSEMBLER.md](docs/VIDEO_ASSEMBLER.md),
   [docs/VIDEO_PIPELINE.md](docs/VIDEO_PIPELINE.md), [docs/VIDEO_WEB.md](docs/VIDEO_WEB.md).

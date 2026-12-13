@@ -20,7 +20,12 @@ ComfyUI, собирает 3D-модели и печатные STL через Ble
 по [MODULE_INDEX.md](MODULE_INDEX.md), не по дереву файлов.
 
 - **`agentos/resources.py`** — единственное место, знающее корень репозитория
-  и расположение `scripts_data/`; остальные пути выводятся из него.
+  и расположение `scripts_data/`; остальные пути выводятся из него. Инвариант:
+  путь внутрь `scripts_data/` строит только этот модуль, а ссылка на соседний
+  `.py` допустима, если это настоящий модуль-сосед и файл действительно лежит
+  рядом (`video_pipeline.py` → `video_worker.py`). Закреплено
+  [tests/test_resources_invariant.py](../tests/test_resources_invariant.py),
+  обоснование — [AUDIT_P4.md](AUDIT_P4.md), Д8.
 - **`agentos/cli/`** — командная строка `agentos ...`; здесь же `perf.py`
   (реализация `agentos profile`): замеры по своей природе обращаются к панели
   и движку агента, поэтому модуль лежит в верхнем слое, а не в `core/`.
@@ -184,7 +189,7 @@ AGENTOS_PANEL_TOKEN=... agentos panel     # поднять панель на 127
 
 - Архитектурные решения и обоснования зависимостей: [DECISIONS.md](DECISIONS.md)
 - Что реально готово, с тестами и статусом «проверено вживую»: [STATE.md](STATE.md)
-- Непроверенное и известные дефекты: [KNOWN_ISSUES.md](KNOWN_ISSUES.md), [SYSTEM_AUDIT.md](SYSTEM_AUDIT.md), [QUALITY_AUDIT.md](QUALITY_AUDIT.md)
+- Непроверенное и известные дефекты: [KNOWN_ISSUES.md](KNOWN_ISSUES.md), [SYSTEM_AUDIT.md](SYSTEM_AUDIT.md), [QUALITY_AUDIT.md](QUALITY_AUDIT.md), [AUDIT_P4.md](AUDIT_P4.md)
 - План по шагам: [ROADMAP.md](../ROADMAP.md)
 - Панель и API: [PANEL.md](PANEL.md)
 - Видео: [VIDEO_ASSEMBLER.md](VIDEO_ASSEMBLER.md), [VIDEO_PIPELINE.md](VIDEO_PIPELINE.md), [VIDEO_WEB.md](VIDEO_WEB.md)
