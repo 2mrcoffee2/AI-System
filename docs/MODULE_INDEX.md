@@ -52,6 +52,7 @@ Docker-песочницы (см. `agentos/resources.py`).
 | `agentos/core/managed_media.py` | Регистрация результатов в выбранной папке проекта и безопасное перемещение. | VIDEO_FILES, ManagedMedia |
 | `agentos/core/memory.py` | Чанкинг кода и Markdown, поиск по эмбеддингам через sqlite-vec. | chunk_python, chunk_markdown, VectorIndex, ProjectMemory |
 | `agentos/core/model_manager.py` | Последовательная смена моделей, прежде всего coder и heavy. | ModelManager |
+| `agentos/core/neural_config.py` | Настройки будущих локальных адаптеров 3D. | NeuralProviderCfg, Neural3DCfg |
 | `agentos/core/paths.py` | Преобразование Windows-путей и защита от системных и чужих папок. | ProjectPathError, ProjectPathMissing, project_directory_available, _DRIVE, _RESERVED, reject_redirects, to_wsl_path, to_windows_path |
 | `agentos/core/png_meta.py` | T19.10: параметры генерации внутри PNG (чанки iTXt) без перекодирования пикселей. | SIGNATURE, MAX_TEXT, itxt_chunk, with_text, a1111_text |
 | `agentos/core/privacy.py` | Проверка текста перед отправкой в облако. | Finding, scan |
@@ -114,7 +115,6 @@ Docker-песочницы (см. `agentos/resources.py`).
 | `agentos/studios/scene/licenses.py` | Локальный реестр и правила лицензионного профиля. | PERMISSIVE, Component, Registry, registry_path, load_registry, violation, check |
 | `agentos/studios/scene/model_versions.py` | Идентификаторы и версии 3D-моделей в пределах проекта. | RESERVED, safe_title, ProposedName, proposal, reserve, details, assign |
 | `agentos/studios/scene/neural_3d.py` | Контракт и закрытый по умолчанию реестр локальных адаптеров Image → 3D. | NEURAL_PENDING, CANDIDATES, CUSTOM_LICENSES, NeuralRequest, ProviderResult, Image3DProvider, ContainerImage3DProvider, Step1X3DProvider, NeuralRegistry, run_pipeline |
-| `agentos/studios/scene/neural_config.py` | Настройки будущих локальных адаптеров 3D. | NeuralProviderCfg, Neural3DCfg |
 | `agentos/studios/scene/neural_rank.py` | Сумма наблюдаемых проверок нейро-кандидата, без оценок владельца. | unit, neural_score, unit_distance |
 | `agentos/studios/scene/neural_runtime.py` | Прерываемый исполнитель локального 3D-инференса и доводки. | RunControl, NeuralDocker |
 | `agentos/studios/scene/part_forge.py` | Декларативное подмножество генератора и журнал ручного допуска. | SLOTS, OPERATIONS, LIBRARY_DIR, SLOT_RADII, parse_generator, generate_candidate, approve, approved_parts, audit_timestamp |

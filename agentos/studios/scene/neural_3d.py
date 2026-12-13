@@ -14,13 +14,13 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from ...core.bitmaps import MAX_UPLOAD, decode_bitmap
 from ...core.gpu import GpuBusy
+from ...core.neural_config import ProviderId
 from ...resources import read_script
 from ...tools.base import ToolError
 from ...tools.workspace import Workspace
 from .character_finish_tools import FINISH_FILES, CharacterFinishTools, FinishSpec
 from .fidelity import fidelity
 from .licenses import load_registry, violation
-from .neural_config import ProviderId
 from .neural_rank import neural_score
 from .neural_runtime import NeuralDocker, RunControl
 from .scene_asset import report_with_quality

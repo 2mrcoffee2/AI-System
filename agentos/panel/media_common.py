@@ -26,6 +26,7 @@ from ..core import stacks as stack_registry
 from ..core.bitmaps import MAX_UPLOAD, decode_bitmap
 from ..core.image_trash import ImageTrash
 from ..core.managed_media import ManagedMedia
+from ..core.neural_config import ProviderId
 from ..core.paths import ProjectPathError
 from ..core.router import AgentOSError
 from ..studios.image.art_review import (
@@ -38,7 +39,6 @@ from ..studios.image.comfyui import (
     validate_mature_mode,
 )
 from ..studios.scene.model_versions import details as scene_version
-from ..studios.scene.neural_config import ProviderId
 from ..studios.scene.scene_diagnostics import (
     scene_failure,
 )

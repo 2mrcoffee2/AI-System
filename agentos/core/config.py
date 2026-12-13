@@ -10,7 +10,7 @@ import yaml
 from pydantic import BaseModel, Field, StrictInt, ValidationError, model_validator
 
 from ..resources import REPO_ROOT
-from ..studios.scene.neural_config import Neural3DCfg
+from .neural_config import Neural3DCfg
 
 
 class OllamaCfg(BaseModel):

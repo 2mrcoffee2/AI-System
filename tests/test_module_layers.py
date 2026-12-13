@@ -5,16 +5,19 @@
 прятались именно в ленивых импортах внутри функций и не находились поиском по
 началу строки.
 
-Разрешённое исключение одно и перечислено в `KNOWN`: `core/config.py` зависит от
-`studios/scene/neural_config.py`. Оно задокументировано в `docs/PROJECT_MAP.md`
-как находка P3, требующая отдельного решения. Новые исключения в этот список не
-добавляются без решения владельца: правило нужно не для красоты, а чтобы базовый
-слой оставался пригодным для импорта без панели, агента и студий.
+Исключений нет: последнее (`core/config.py` → `studios/scene/neural_config.py`)
+закрыто в P6 переносом схемы конфигурации в `core/neural_config.py`. Новые
+исключения не заводятся без решения владельца — правило нужно не для красоты, а
+чтобы базовый слой оставался пригодным для импорта без панели, агента и студий.
+Это же проверяется и на запуске: `core.config` импортируется, не затягивая
+верхние слои.
 """
 
 from __future__ import annotations
 
 import ast
+import subprocess
+import sys
 
 from agentos.resources import PACKAGE_DIR
 
@@ -23,7 +26,6 @@ FORBIDDEN = {
     "agentos.core": ("agentos.studios", "agentos.agent", "agentos.panel"),
     "agentos.studios": ("agentos.panel",),
 }
-KNOWN = {("agentos/core/config.py", "agentos.studios.scene.neural_config")}
 SKIP_DIRS = {"scripts_data", "static", "__pycache__"}
 
 
@@ -66,14 +68,21 @@ def _violations() -> set[tuple[str, str]]:
 
 
 def test_layer_rules_hold():
-    """Нарушений правил зависимостей, кроме известного исключения, нет."""
-    extra = _violations() - KNOWN
-    assert not extra, "новые нарушения правил зависимостей: " + "; ".join(
-        f"{where} → {what}" for where, what in sorted(extra))
+    """Нарушений правил зависимостей нет: исключений в списке больше не осталось."""
+    found = _violations()
+    assert not found, "нарушения правил зависимостей: " + "; ".join(
+        f"{where} → {what}" for where, what in sorted(found))
 
 
-def test_known_exception_still_exists():
-    """Известное исключение не исчезло молча: когда его уберут, список надо почистить."""
-    stale = KNOWN - _violations()
-    assert not stale, "исключение больше не нужно, уберите его из KNOWN: " + "; ".join(
-        f"{where} → {what}" for where, what in sorted(stale))
+def test_core_config_imports_without_upper_layers():
+    """Загрузка конфигурации не затягивает студии, агента и панель.
+
+    Статическая проверка видит только сам файл; этот тест подтверждает правило
+    на запуске, в отдельном процессе, по фактическому составу sys.modules.
+    """
+    code = ("import sys, agentos.core.config;"
+            "print(sorted(n for n in sys.modules"
+            " if n.startswith(('agentos.studios', 'agentos.agent', 'agentos.panel'))))")
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                            check=True, cwd=PACKAGE_DIR.parent)
+    assert result.stdout.strip() == "[]", "core.config затянул верхние слои: " + result.stdout.strip()
