@@ -126,18 +126,18 @@ Windows-проекта. Кнопка «Новая версия» сохраня�
 по умолчанию показывают статус `not_assessed` — «качество не оценено».
 Оценку даёт набор `evals/3d` (`python scripts/eval_3d.py --path kit`): визуальная
 модель ставит подсказку, а зачтённой считается только оценка владельца по
-всем семи критериям. Ключи критериев — в `agentos/scene_asset.py`
+всем семи критериям. Ключи критериев — в `agentos/studios/scene/scene_asset.py`
 (`CRITERIA`), шкала 1–5 — в `evals/3d/criteria.json`.
 
 ## Соответствие референсу (H.5)
 
 Когда генерация шла по фото-референсу, `scene-report.json` несёт ещё одно
-поле — `fidelity: {silhouette_iou, color_delta}` (`agentos/fidelity.py`):
+поле — `fidelity: {silhouette_iou, color_delta}` (`agentos/studios/scene/fidelity.py`):
 IoU силуэтов вида спереди (`front.png`) против референса (белый фон, порог
 по яркости) и среднее цветовое расстояние по пересечению силуэтов.
 `color_delta` — `null`, если силуэты не пересекаются (в т.ч. оба пустые).
 Считается на хосте через Pillow сразу после сборки — без Docker и без
-numpy: Pillow уже используется в `agentos/eval_3d.py` для контрольных
+numpy: Pillow уже используется в `agentos/studios/scene/eval_3d.py` для контрольных
 листов, второй зависимости не нужно.
 
 Как и `vision`, `fidelity` — подсказка для выбора кандидата, а не замена
@@ -149,7 +149,7 @@ numpy: Pillow уже используется в `agentos/eval_3d.py` для к�
 
 ## Доводка сетки персонажа (H.4)
 
-`agentos/character_finish.py` (контейнер `agentos-sandbox:3d-assets`,
+`agentos/scripts_data/character_finish.py` (контейнер `agentos-sandbox:3d-assets`,
 хост не импортирует `bpy`) чистит любую сетку персонажа: убирает мелкие
 отдельные куски, сваривает близкие вершины, разворачивает нормали наружу,
 закрывает дыры где возможно, ставит ноги на нулевой уровень, масштабирует
@@ -157,10 +157,10 @@ numpy: Pillow уже используется в `agentos/eval_3d.py` для к�
 материал. Необязательный этап `rig`: шаблонный скелет из 12 костей по
 пропорциям bbox, автоматические веса, тест деформации (сгиб локтей и
 колен на 45°) → `rig_quality` (`ok`/`suspect`/`failed` с причинами).
-Хост-обёртка — `agentos/character_finish_tools.py` через существующий
+Хост-обёртка — `agentos/studios/scene/character_finish_tools.py` через существующий
 `DockerExecutor`.
 
-Честно: проверено только на процедурных сетках `agentos/blender_asset.py`
+Честно: проверено только на процедурных сетках `agentos/scripts_data/blender_asset.py`
 (чистой и «зашумлённой» — subdivide, шум по вершинам, лишняя мелкая
 оболочка, `scripts/make_character_finish_fixtures.py`), не на настоящем
 выводе image-to-3D. В основной конвейер генерации пока не включён — ждёт

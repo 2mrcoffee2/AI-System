@@ -68,7 +68,7 @@ Docker и Ollama не нужны.
 
 ## D12. Единый реестр стеков
 
-`agentos/stacks.py` — единственный список стеков: образ, Dockerfile, команда
+`agentos/core/stacks.py` — единственный список стеков: образ, Dockerfile, команда
 проверки `auto`, расширения, шаблон, рецепт, ключевые слова, команда
 `sandbox check`. Панель (`GET /stacks`), CLI, шаблоны, выбор образа, движок
 и Critic читают только его; тест ищет второй список в коде. Старые стеки
@@ -94,7 +94,7 @@ Unity человека (`/unity-managed:ro`, только по `unity.allow_moun
 `Program Files\Unity\...` и только для этого монтирования. Все скрипты
 `Assets/` (кроме `Editor/`, `Tests/`) собираются одной сборкой: границы
 `.asmdef` не проверяются. Правила Unity — эвристики по тексту
-(`agentos/unity_rules.py`), без исполнения кода.
+(`agentos/core/unity_rules.py`), без исполнения кода.
 
 ## D15. Mirror для Unity
 

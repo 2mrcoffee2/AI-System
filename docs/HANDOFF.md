@@ -74,8 +74,8 @@ C2.2 (самопересечение ткани в наклоне), C2.3 (мин
 начато, после C3.
 
 ## Изменённые файлы (Сессия 3)
-agentos/character_kit.py, agentos/character_body.py, agentos/blender_kit.py,
-agentos/character_parts.py, integration_tests/test_character_kit.py,
+agentos/studios/scene/character_kit.py, agentos/scripts_data/character_body.py, agentos/scripts_data/blender_kit.py,
+agentos/scripts_data/character_parts.py, integration_tests/test_character_kit.py,
 integration_tests/test_body_choice.py, docs/3D_PROGRESS.md,
 docs/HANDOFF.md. Рендеры — runs/3d-run12/iter1..iter12 (не в git,
 runs/ в .gitignore).
@@ -94,7 +94,7 @@ runs/ в .gitignore).
 точка возврата). Ветка исследований ответвилась от `sprint-3d-2` до
 Прогона 12 и не трогала 3D-файлы и `docs/HANDOFF.md`/`docs/3D_PROGRESS.md` —
 конфликтов при слиянии не возникло, все 3D-правки Прогона 12 сохранены как
-есть. Добавлены: `agentos/research_core.py`, `research_pipeline.py`,
+есть. Добавлены: `agentos/studios/research/research_core.py`, `research_pipeline.py`,
 `research_panel.py`, таблицы `research*` в `state.py` (SCHEMA_VERSION
 19→20), `ResearchCfg`/`config.yaml`, маршруты `/research/*` в `panel.py`.
 Подробности слияния, разрешённые конфликты и результаты приёмки — в

@@ -256,8 +256,8 @@ runs/3d-run12.
 ## C3.1 · кисти (Сессия 3)
 
 Итерации в runs/3d-run12/iter1..iter4 (iter4 — финал). Правки:
-`agentos/character_body.py` (узлы skin-скелета `palm`/`fingers` — короче и
-менее «шарообразны»), `agentos/blender_kit.py:hands()` (переписана: 2 фаланги
+`agentos/scripts_data/character_body.py` (узлы skin-скелета `palm`/`fingers` — короче и
+менее «шарообразны»), `agentos/scripts_data/blender_kit.py:hands()` (переписана: 2 фаланги
 на палец вместо 3, явный угол сгиба сустава, большие зазоры между пальцами,
 большой палец отведён и начинается от середины ладони, а не от уже заострённого
 кончика кисти).
@@ -293,7 +293,7 @@ integration_tests (docker) по затронутым файлам — 13 passed,
   `expression != "stern"` в `facial_features()`, их просто перестали
   перебивать).
 - Убран источник «пятен на щеках»: `facial_features()` в
-  agentos/blender_kit.py больше не добавляет отдельный овал «Скула» —
+  agentos/scripts_data/blender_kit.py больше не добавляет отдельный овал «Скула» —
   он садился поверх лицевой поверхности с заметным швом при освещении.
 - Капюшон (`character_parts.py:hood()`): порог выреза спереди поднят с
   `brow.z+.019h` до `brow.z+.055h`, зазор от поверхности головы увеличен с
@@ -352,7 +352,7 @@ passed, 2 skipped.
 перенесена с груди на шею — видна на front.png), iter12 (финал, тот же
 результат, что iter11, после фикса регрессии по треугольникам).
 
-- `cloak()` в agentos/character_parts.py: в функции `drape()` добавлен член
+- `cloak()` в agentos/scripts_data/character_parts.py: в функции `drape()` добавлен член
   `+.052*(1-v)*abs(u)` — у плеч (малые v) профиль плаща уходит дальше назад
   по краям, силуэт у шеи/плеч меньше похож на плоский лист. Толщина
   `solidify` увеличена с `.009h` до `.016h` — край плаща на side.png заметно
@@ -399,9 +399,9 @@ docker) — 18 passed, 2 skipped.
 Проверено: в R11.1 (прогон 11) уже задокументирована ненадёжность критика
 («точность на отложенных сценах 3/8»), но это не мешало его числовой оценке
 по факту решать выбор лучшего варианта — `rank_kit()` в
-`agentos/kit_review.py` суммировал `vision * (4 или 8)` в `total`, а
+`agentos/studios/scene/kit_review.py` суммировал `vision * (4 или 8)` в `total`, а
 `total` используется для сортировки best-of-N в
-`agentos/panel_media.py:scene_variants` (`rows.sort(key=... -ranking.total)`).
+`agentos/panel/panel_media.py:scene_variants` (`rows.sort(key=... -ranking.total)`).
 Так и не было сделано раньше — выполнено сейчас:
 
 - `rank_kit()`: `total` теперь считается только из измеримых проверок

@@ -91,7 +91,7 @@ PNG и сохранения выполнены на тестовом HTTP-сер
 
 ## Пресеты, история и экспорт (T19.10)
 
-Библиотека пресетов — `default_presets()` в `agentos/config.py`: `pony-v6-xl` подставляется
+Библиотека пресетов — `default_presets()` в `agentos/core/config.py`: `pony-v6-xl` подставляется
 сам для ponyDiffusionV6XL, остальные (`pony-portrait`, `pony-landscape`, `pony-draft`,
 `sdxl-basic`, `sdxl-draft`) выбираются в поле «Пресет». Пресет меняет только размер, шаги,
 sampler, CFG, negative и текст запроса (префикс качества и стиль). Узлов графа он не добавляет,

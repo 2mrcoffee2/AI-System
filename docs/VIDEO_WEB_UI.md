@@ -12,7 +12,7 @@
 | `agentos/static/workspaces.js` | вкладки Video Studio и карточки в панели «Параметры» |
 | `agentos/static/panel-v3.css` | компоновка `.v3-video`: форма слева, предпросмотр и состояние справа |
 | `agentos/static/panel.js` | `watchEvents(..., extra)` — SSE задачи с `project_id` |
-| `agentos/panel.py` | `media-src 'self' blob:` в политике страницы (без неё плеер не покажет MP4) |
+| `agentos/panel/app.py` | `media-src 'self' blob:` в политике страницы (без неё плеер не покажет MP4) |
 | `tests/test_panel_video_ui.py` | соответствие интерфейса контракту и инвариантам |
 | `tests/e2e/video_stub.py` | подставной backend видео, только для разработки |
 | `tests/e2e/video_smoke.cjs` | смоук в настоящем браузере на подставном backend |

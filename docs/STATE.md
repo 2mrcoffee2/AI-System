@@ -103,7 +103,7 @@ mirror-проекте прошёл до отчёта с тестовым исп�
 реестра. Полный pytest в WSL дал 191 passed, Ruff чист. Семь Docker-интеграций
 и проверка песочницы прошли. Живой рендер и генерация 2D ожидают установленных сред.
 
-`agentos/config.py`, `router.py`, `engine.py` задают настройки, Ollama и цикл агента. `agentos/tools/` содержит файловые операции, Docker без сети и git-снапшоты вне рабочей папки. `state.py` хранит задачи, действия, события, чекпоинты, шаги, сводки, рецепты и использование инструментов в SQLite. `orchestrator.py`, `planner.py`, `execution.py`, `critic.py`, `escalation.py`, `delivery.py` реализуют путь от запроса до отчёта и архива.
+`agentos/core/config.py`, `router.py`, `engine.py` задают настройки, Ollama и цикл агента. `agentos/tools/` содержит файловые операции, Docker без сети и git-снапшоты вне рабочей папки. `state.py` хранит задачи, действия, события, чекпоинты, шаги, сводки, рецепты и использование инструментов в SQLite. `orchestrator.py`, `planner.py`, `execution.py`, `critic.py`, `escalation.py`, `delivery.py` реализуют путь от запроса до отчёта и архива.
 
 `memory.py`, `code_index.py`, `recipes.py` отвечают за поиск и память. `forge.py`, `tool_forge.py`, `generated_registry.py`, `tool_lifecycle.py` — за сгенерированные инструменты. `web_tools.py`, `docs_research.py`, `cloud.py` — за внешний поиск, документы и подтверждаемое облако. `panel.py` и `panel.html` — за локальную панель. `dependencies.py` — за пакеты. `scene_tools.py`, `scene_pipeline.py`, `photo_scene.py` — за 3D. `communications.py`, `drafting.py`, `outbox.py`, `connectors.py` — за контакты и сообщения в отдельной БД.
 
@@ -214,7 +214,7 @@ CLI сейчас содержит `run`, `run-report`, `eval`, `queue`, `skills`
 
 ## 3D-STUDIO-CHAR. Персонажи Blender и монтажная плата (ветка sprint-canonical-studio-1, 30 ноября 2026)
 
-Коммит `347ed83`. Новые модули: `agentos/blender_asset.py`, `agentos/scene_asset.py`,
+Коммит `347ed83`. Новые модули: `agentos/scripts_data/blender_asset.py`, `agentos/studios/scene/scene_asset.py`,
 статика `scene-source.js`, `scene-templates.js`, `scene.js`, библиотека
 `vendor/buffer-geometry-utils.js`. Цель — персонажи и игровые ассеты через Blender
 плюс общая монтажная плата (`plate`) для сцены.
@@ -227,9 +227,9 @@ CLI сейчас содержит `run`, `run-report`, `eval`, `queue`, `skills`
 
 ## CODING-SPRINT. Версии 3D-моделей и изолированные кодинг-спринты (ветка sprint-canonical-studio-1, 30 ноября 2026)
 
-Коммит `ede8406`. Новый модуль `agentos/coding_sprint.py` (393 строки) подключён
-в `agentos/panel.py` (`coding_sprint.source_snapshot`, `coding_sprint.run`);
-новый `agentos/model_versions.py` — версионирование экспортированных 3D-моделей.
+Коммит `ede8406`. Новый модуль `agentos/agent/coding_sprint.py` (393 строки) подключён
+в `agentos/panel/worker.py` (`coding_sprint.source_snapshot`, `coding_sprint.run`);
+новый `agentos/studios/scene/model_versions.py` — версионирование экспортированных 3D-моделей.
 
 | Задача | Реализовано | Протестировано | Проверено вживую |
 |---|---|---|---|
