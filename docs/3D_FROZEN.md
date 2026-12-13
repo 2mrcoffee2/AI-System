@@ -49,9 +49,11 @@
 **Цель:** 3D-сцены и игровые персонажи по тексту или фото через Blender/OpenSCAD
 в Docker-песочнице без сети; общая монтажная плата и экспорт STL/GLB с проверкой
 геометрии.
-**Файлы:** `agentos/scene_pipeline.py`, `agentos/scene_tools.py`,
-`agentos/scene_asset.py`, `agentos/blender_asset.py`, `agentos/photo_scene.py`,
-`agentos/static/scene.js`, образ `sandbox/Dockerfile.3d-assets`. Описание маршрутов
+**Файлы:** `agentos/studios/scene/scene_pipeline.py`,
+`agentos/studios/scene/scene_tools.py`, `agentos/studios/scene/scene_asset.py`,
+`agentos/scripts_data/blender_asset.py`,
+`agentos/studios/scene/photo_scene.py`, `agentos/panel/static/scene.js`,
+образ `sandbox/Dockerfile.3d-assets`. Описание маршрутов
 — `docs/SCENE_WEB.md`.
 **Как проверить:** `pytest tests/test_scene_asset.py tests/test_mesh_checks.py
 tests/test_canonical_features.py`; `docker build -f sandbox/Dockerfile.3d-assets

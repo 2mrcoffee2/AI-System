@@ -15,7 +15,7 @@ HTML это ДИЗАЙН и сценарий взаимодействия, но 
   Использовать существующие языковые модели через существующий Router/роли (heavy/fast/small); не добавлять новые модели.
 - Не трогать: 3D (blender_*, character_*, scene_*, static/scene*.js), Image Studio, Video Studio, аналитику (кроме
   подготовки данных для неё, см. R5), CI (`.github/workflows/*`), `.env`, секреты. Общие файлы (panel.py, workspaces.js, panel-v3.css, config)
-  править минимально и точечно, основной код в новых модулях (agentos/research_*.py, agentos/static/research*.js, tests/test_research_*.py).
+  править минимально и точечно, основной код в новых модулях (agentos/research_*.py, agentos/panel/static/research*.js, tests/test_research_*.py).
 - Не делай push, merge, не устанавливай новые платные зависимости, не скачивай модели. Новые пакеты только по политике лицензий
   (docs/LICENSE_POLICY.md: MIT/Apache/BSD и т.п.); если нужен пакет, сначала запись в licenses/registry.yaml и обоснование.
 - Один коммит на задачу. Три попытки на критерий, затем запись в docs/RESEARCH_PROGRESS.md и переход дальше.

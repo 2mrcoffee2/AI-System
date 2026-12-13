@@ -59,15 +59,15 @@ SHA: `886ddeeca53dd94baaaec0cb131d7fec62e77f14` (база sprint-3d-2).
 ## 6. События
 
 - `Store._event(db, task_id, component, payload)`; чтение `Store.events`; API `/tasks/{id}/events`
-  (`panel.py` ~1155). Панель опрашивает события — живой статус исследования строим на этом.
+  (`panel/routes_tasks.py`). Панель опрашивает события — живой статус исследования строим на этом.
 
 ## 7. Frontend вкладки «Исследования»
 
-- `agentos/static/workspaces.js` — `spaces.research` (строки 8, 31–35): `tabsByScreen.research` все вкладки
+- `agentos/panel/static/workspaces.js` — `spaces.research` (строки 8, 31–35): `tabsByScreen.research` все вкладки
   («Новое исследование», «Собранные данные», «Отчёт», «История») сейчас показывают причину недоступности.
 - Рендер: `drawExtra` (204–232) → `renderData(key, title, project)`. Эталон полного модуля — `video.js`
   (`renderVideoTab`, импорт в workspaces.js строка 4). Стили — `panel-v3.css`.
-- **Решение:** новый `agentos/static/research.js` (`renderResearchTab`), регистрация в `workspaces.js`,
+- **Решение:** новый `agentos/panel/static/research.js` (`renderResearchTab`), регистрация в `workspaces.js`,
   точечное добавление `research` в `renderData`/`drawExtra` (как `video`).
 
 ## 8. Тестовые утилиты
@@ -84,6 +84,6 @@ SHA: `886ddeeca53dd94baaaec0cb131d7fec62e77f14` (база sprint-3d-2).
 | `Store` + миграции (добавить таблицы, bump SCHEMA_VERSION) | `agentos/studios/research/research_core.py` (модель данных, пресеты) |
 | `PanelWorker`/`panel_jobs`/отмена/восстановление | `agentos/studios/research/research_pipeline.py` (конвейер), `research_validate.py` (ссылки) |
 | `Router` роли (без новых моделей) | `agentos/panel/research_panel.py` (маршруты API) |
-| `ManagedMedia` (материалы/манифест/корзина) | `agentos/static/research.js` + правки `workspaces.js` |
+| `ManagedMedia` (материалы/манифест/корзина) | `agentos/panel/static/research.js` + правки `workspaces.js` |
 | События `Store.events` | `tests/test_research_*.py` |
 | `config.yaml` (пресеты глубины, лимиты) | адаптер разрешений (поиск/получение страниц) |

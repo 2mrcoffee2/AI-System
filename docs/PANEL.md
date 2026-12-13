@@ -33,7 +33,7 @@
 пройдена; `cancelled` — отмена; `interrupted` — выполнение прервано; `error`
 и `verify_failed` — сбой (карточка «что случилось / почему / что делать»).
 
-Статика лежит в `agentos/static/` и раздаётся по `/static/...` с теми же
+Статика лежит в `agentos/panel/static/` и раздаётся по `/static/...` с теми же
 проверками Host/Origin; страница запрещает внешние ресурсы через CSP. Смоук в
 браузере: `cd tests/e2e && npm install && node panel_smoke.cjs` (из Windows,
 нужен Edge или Chrome); с `--screenshots` он обновляет `docs/panel-screenshots/`.

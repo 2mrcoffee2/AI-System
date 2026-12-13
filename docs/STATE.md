@@ -119,7 +119,7 @@ mirror-проекте прошёл до отчёта с тестовым исп�
 
 `agentos/core/config.py`, `router.py`, `engine.py` задают настройки, Ollama и цикл агента. `agentos/tools/` содержит файловые операции, Docker без сети и git-снапшоты вне рабочей папки. `state.py` хранит задачи, действия, события, чекпоинты, шаги, сводки, рецепты и использование инструментов в SQLite. `orchestrator.py`, `planner.py`, `execution.py`, `critic.py`, `escalation.py`, `delivery.py` реализуют путь от запроса до отчёта и архива.
 
-`memory.py`, `code_index.py`, `recipes.py` отвечают за поиск и память. `forge.py`, `tool_forge.py`, `generated_registry.py`, `tool_lifecycle.py` — за сгенерированные инструменты. `web_tools.py`, `docs_research.py`, `cloud.py` — за внешний поиск, документы и подтверждаемое облако. `panel.py` и `panel.html` — за локальную панель. `dependencies.py` — за пакеты. `scene_tools.py`, `scene_pipeline.py`, `photo_scene.py` — за 3D. `communications.py`, `drafting.py`, `outbox.py`, `connectors.py` — за контакты и сообщения в отдельной БД.
+`memory.py`, `code_index.py`, `recipes.py` отвечают за поиск и память. `forge.py`, `tool_forge.py`, `generated_registry.py`, `tool_lifecycle.py` — за сгенерированные инструменты. `web_tools.py`, `docs_research.py`, `cloud.py` — за внешний поиск, документы и подтверждаемое облако. `panel/app.py`, `panel/worker.py` и `panel.html` — за локальную панель. `dependencies.py` — за пакеты. `scene_tools.py`, `scene_pipeline.py`, `photo_scene.py` — за 3D. `communications.py`, `drafting.py`, `outbox.py`, `connectors.py` — за контакты и сообщения в отдельной БД.
 
 CLI сейчас содержит `run`, `run-report`, `eval`, `queue`, `skills`, `ping`, `roles`, `chat`, `bench`, `cloud`, `tools`, `tool`, `sandbox`, `panel`, `scene`, `message`. Установка: `pip install -e ".[dev]"` в `.venv` WSL. Эта команда в текущем цикле не выполнялась.
 
@@ -250,7 +250,7 @@ CLI сейчас содержит `run`, `run-report`, `eval`, `queue`, `skills`
 | Версионирование 3D-моделей при повторном экспорте | да, `ede8406` | tests/test_canonical_features.py::test_concurrent_version_numbers_and_casefold_collision | не подтверждено |
 | Изолированный кодинг-спринт: группировка по модулю, карта зависимостей | да, `ede8406` | tests/test_canonical_features.py::test_planning_groups_same_module_and_maps_dependencies | не подтверждено |
 | Ремонт ограничен запланированными файлами | да, `ede8406` | tests/test_canonical_features.py::test_integration_repair_is_scoped_to_planned_files | не подтверждено |
-| Снапшот источника и запуск спринта из панели | код, `ede8406` (`panel.py` вызывает `coding_sprint.source_snapshot`/`.run`) | tests/test_panel_media.py (упоминает `coding_sprint`) | не подтверждено |
+| Снапшот источника и запуск спринта из панели | код, `ede8406` (`panel/worker.py` вызывает `coding_sprint.source_snapshot`/`.run`) | tests/test_panel_media.py (упоминает `coding_sprint`) | не подтверждено |
 
 Эти два раздела — внеплановая работа без строк в `ROADMAP.md`; раздел
 «3D Studio (игровые ассеты)» и «Оркестратор разработки» добавлены туда (F1.3).

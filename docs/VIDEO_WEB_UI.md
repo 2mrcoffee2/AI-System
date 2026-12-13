@@ -8,10 +8,10 @@
 
 | Файл | Назначение |
 |---|---|
-| `agentos/static/video.js` | форма запуска, пакет, галерея, предпросмотр, состояние и отмена |
-| `agentos/static/workspaces.js` | вкладки Video Studio и карточки в панели «Параметры» |
-| `agentos/static/panel-v3.css` | компоновка `.v3-video`: форма слева, предпросмотр и состояние справа |
-| `agentos/static/panel.js` | `watchEvents(..., extra)` — SSE задачи с `project_id` |
+| `agentos/panel/static/video.js` | форма запуска, пакет, галерея, предпросмотр, состояние и отмена |
+| `agentos/panel/static/workspaces.js` | вкладки Video Studio и карточки в панели «Параметры» |
+| `agentos/panel/static/panel-v3.css` | компоновка `.v3-video`: форма слева, предпросмотр и состояние справа |
+| `agentos/panel/static/panel.js` | `watchEvents(..., extra)` — SSE задачи с `project_id` |
 | `agentos/panel/app.py` | `media-src 'self' blob:` в политике страницы (без неё плеер не покажет MP4) |
 | `tests/test_panel_video_ui.py` | соответствие интерфейса контракту и инвариантам |
 | `tests/e2e/video_stub.py` | подставной backend видео, только для разработки |
